@@ -1,0 +1,48 @@
+{
+  "name": "wire-works-cad",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Production CAD foundation for cold-connected copper wire jewellery",
+  "author": "dagi9",
+  "type": "module",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "desktop": "electron .",
+    "desktop:pack": "npm run build && electron-builder --config electron-builder.yml --dir",
+    "dist:win": "npm run build && electron-builder --config electron-builder.yml --publish never",
+    "release:win": "npm run build && electron-builder --config electron-builder.yml --publish always"
+  },
+  "dependencies": {
+    "@react-three/drei": "^10.7.7",
+    "@react-three/fiber": "^9.4.2",
+    "electron-updater": "^6.8.11",
+    "mathjs": "^14.2.0",
+    "opencascade.js": "^1.1.1",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "three": "^0.187.0",
+    "zustand": "^5.0.2"
+  },
+  "devDependencies": {
+    "@testing-library/jest-dom": "^6.6.3",
+    "@testing-library/react": "^16.3.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@types/three": "^0.187.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
+    "jsdom": "^26.0.0",
+    "typescript": "^5.7.3",
+    "vite": "^7.0.0",
+    "vitest": "^5.1.2"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true
+  }
+}

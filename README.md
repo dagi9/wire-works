@@ -1,0 +1,59 @@
+# Wire Works CAD — Production Build
+
+This repository is the clean production implementation. The earlier browser prototype is preserved under `reference/prototype/` and is not part of the build.
+
+## Status
+
+- **E0 PASS** — specification and runnable test baseline: `docs/e0-gate.md`
+- **E1A PASS** — command shell, undo/redo, autosave, jobs, config: `docs/e1a-gate.md`
+- **E1B PASS** — geometry-kernel boundary, analytic curves, OCCT WASM spike: `docs/e1b-gate.md`
+- **E1C PASS** — sketch/feature commands, parametric expressions, live 2D SVG viewport: `docs/e1c-gate.md`
+- **E1D PASS** — lazy hybrid 3D wire-preview viewport: `docs/e1d-gate.md`
+- **E1E PASS** — material batches, calibration coverage, calibrated wire predictions: `docs/e1e-gate.md`
+- **E1F PASS** — export manifests and 1:1 SVG with verification bar: `docs/e1f-gate.md`
+- **E2 PASS** — strands, mirrored pairs, explainable MDF/peg jigs: `docs/e2-gate.md`
+- **E3 PASS (proof scope)** — G02 freeform earring pair end-to-end: `docs/e3-gate.md`
+- **E4 PASS (interchange scope)** — CSV/STL/STEP-boundary exports with manifests: `docs/e4-gate.md`
+- **E5 PASS** — ring/pendant/cuff product generators: `docs/e5-gate.md`
+- **E6 PASS** — weave crossing/over-under/collision core: `docs/e6-gate.md`
+- **E7 PASS (release-candidate scope)** — earrings + pendants + rings + cuffs/weave + jig + interchange: `docs/e7-gate.md`
+- **E8 PASS (first validation slice)** — calibration measurements, physical sign-off guard, release-label gating, springback, sweep start: `docs/e8-gate.md`
+- **E13 PASS (design track)** — interactive canvas: pan/zoom, selection, marquee, snap grid, live readout: `docs/e13-gate.md`
+- **E14 PASS (design track)** — pen tool with smooth Bézier nodes, direct anchor/handle editing, node-aware commands: `docs/e14-gate.md`
+- **E15 PASS (design track)** — snap/guides, affine transforms, array, offset/fillet/split, arrange panel: `docs/e15-gate.md`
+- **E16 PASS (design track)** — unified 2D↔3D: click-select in 3D, view presets, plane badge, make-strand from selection: `docs/e16-gate.md`
+- **E17 PASS (design track)** — shape tools (rect/ellipse/polygon/star), knife tool, SVG import to sketch, CLI `shape` commands: `docs/e17-gate.md`
+- **E18 PASS (design track)** — internal clipboard (cut/copy/paste/duplicate), `?` shortcut sheet, per-curve visibility, adaptive cubic sampling with 257-point cap: `docs/e18-gate.md`
+- **E19 PASS** — embedded Guide with quick start, recipes, searchable manufacturing/export guidance, safe examples, shortcut reference: `docs/e19-guide-gate.md`
+
+Design track plan (E13–E18, Illustrator-grade freedom): `C:\Users\mahea\.opencode\plan\wire-works-design-freedom-e13-e18.md`
+
+- Requirements traceability: `docs/requirements/traceability.csv`
+- Object taxonomy: `docs/spec/object-taxonomy.md`
+- Units/tolerances: `docs/spec/units-tolerances.md`
+- Golden projects: `docs/spec/golden-projects.md`
+- Calibration protocol: `docs/spec/calibration-protocol.md`
+- Confidence labels: `docs/spec/confidence-labels.md`
+- Project schema: `docs/spec/project-schema.md`
+- Architecture decisions: `docs/adr/`
+
+## Windows package and updater
+
+The repository is configured for an unsigned Windows x64 NSIS installer and GitHub Releases updates. See `docs/packaging.md` for the full release runbook.
+
+```powershell
+powershell -ExecutionPolicy Bypass -Command "npm run dist:win"
+```
+
+The installer is emitted under `release/` together with `latest.yml`, which `electron-updater` uses to deliver updates from future releases. Installed copies check `dagi9/wire-works` on GitHub.
+
+## Commands
+
+```powershell
+powershell -ExecutionPolicy Bypass -Command "npm test"
+powershell -ExecutionPolicy Bypass -Command "npm run typecheck"
+powershell -ExecutionPolicy Bypass -Command "npm run dev"
+powershell -ExecutionPolicy Bypass -Command "npm run dist:win"
+```
+
+Canonical units are millimetres and degrees. Fabrication tolerances are separate from modelling tolerances.

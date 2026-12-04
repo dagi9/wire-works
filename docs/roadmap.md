@@ -1,0 +1,21 @@
+# Milestone roadmap
+
+- **E0** specification and test baseline — done
+- **E1** platform foundation: shell, document commands, geometry kernel boundary, 2D/3D viewport, materials/calibration, exports — done through E1F
+- **E2** core wire modelling: strand features, material assignment, mirrored pairs, deterministic geometry hash, STEP-ready kernel boundary
+- **E3** first useful release path: freeform earring pair proof (sketch → mirror → strand → material predictions → 1:1 SVG export → MDF/peg jig schedule), all Preview until physical validation — **PASS**, see `docs/e3-gate.md`
+- **E4** interchange and solid-export path: STEP AP242 through `GeometryKernel`, 1:1 SVG, CSV jig/peg schedules, manifest-carried STL — **PASS**, see `docs/e4-gate.md`
+- **E5** product families: ring, pendant with bail, cuff/bracelet and earring-pair generators driven by parameters and material batches — **PASS**, `docs/e5-gate.md`
+- **E6** wire-wrapped weave generator core: warp/weft crossings, over/under order, collision spacing — **PASS**, `docs/e6-gate.md`
+- **E7** first useful release integration: earrings + pendants + rings + cuffs/weave path, jig generation, interchange manifests, release regression — **PASS**, `docs/e7-gate.md`
+- **E8** ManufacturingValidated readiness, first slice: measurement records, sign-off guard, release-label gating, springback, sweep start — **PASS**, `docs/e8-gate.md`
+- **E13** design track: interactive 2D canvas — pan/zoom/fit, click/shift/marquee selection, mm grid + live readout, Select/Pan tools — **PASS**, `docs/e13-gate.md`
+- **E14** design track: pen tool with drag-placed Bézier handles, direct anchor/handle node editing with tangency preservation, numeric entry, per-curve wire diameter — **PASS**, `docs/e14-gate.md`
+- **E15** design track: snaps + guides, affine transforms (arc-safe), array, offset/fillet/split-at-intersection, align/distribute — **PASS**, `docs/e15-gate.md`
+- **E16** design track: unified 2D↔3D — 3D click-select synced with 2D, view presets, construction-plane badge, make-strand from selection — **PASS**, `docs/e16-gate.md`
+- **E17** design track: shape tools (rect/ellipse/polygon/star), knife, SVG import to sketch — **PASS**, `docs/e17-gate.md`
+- **E18** design track: clipboard (cut/copy/paste/duplicate, +2 mm step), `?` shortcut sheet, per-curve visibility, adaptive sampling guard — **PASS**, `docs/e18-gate.md`
+- **E19** in-app onboarding and reference: guided quick start, searchable recipes, tooling/manufacturing guidance, safe command examples — **PASS**, `docs/e19-guide-gate.md`
+- **E20** Windows desktop packaging: Electron shell, NSIS installer, GitHub Releases updater wiring — **PASS**, see `docs/packaging.md`
+- **E10/E11 (partial)**: curved-support weave mapping (`src/weave/curvedWeave.ts`) and DXF export (`src/export/dxf.ts`) landed with `tests/e10-e11.test.ts`
+- Later: 3MF, PDF packaging, desktop wrapper, ManufacturingValidated physical workflow

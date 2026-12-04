@@ -1,0 +1,70 @@
+id,requirement,status,verification,evidence
+REQ-001,Canonical model units are millimetres and degrees,E0-done,unit tests,tests/units.test.ts
+REQ-002,Modelling tolerance and fabrication tolerance are separate fields,E0-done,unit tests,tests/tolerance.test.ts
+REQ-003,Every domain object has a stable string id,E0-done,unit tests,tests/document.test.ts
+REQ-004,Project documents are versioned JSON packages,E0-done,schema tests,tests/document.test.ts
+REQ-005,Features carry Preview or ManufacturingValidated confidence,E0-done,unit tests,tests/confidence.test.ts
+REQ-006,Golden projects are defined before UI implementation,E0-done,document review,docs/spec/golden-projects.md
+REQ-007,Wire material predictions require material batch provenance,E0-done,spec review,docs/spec/calibration-protocol.md
+REQ-008,OpenCASCADE is isolated behind a geometry-kernel interface,E1B-done,analytic tests + WASM build,tests/geometry.test.ts; docs/e1b-gate.md
+REQ-009,Desktop shell communicates through typed commands,E1A-done,UI + parser tests,tests/commandLine.test.ts; docs/e1a-gate.md
+REQ-010,Document changes are command-based and replayable,E1A-done,undo/redo + replay tests,tests/history.test.ts; tests/document.test.ts
+REQ-011,Existing prototype is reference-only,E0-done,repository layout,reference/prototype
+REQ-012,Test runner is installed and runnable,E0-done,npm test + npm run typecheck,docs/e0-gate.md
+REQ-013,Sketch and feature objects are created by typed commands with stable ids,E1C-done,replay tests,tests/sketch.test.ts; docs/e1c-gate.md
+REQ-014,The 2D viewport renders command-created sketch curves and analytic lengths,E1C-done,geometry tests,tests/sketch.test.ts; src/app/SketchView.tsx
+REQ-015,Parameter expressions evaluate deterministically,E1C-done,unit tests,tests/expressions.test.ts
+REQ-016,The app provides a hybrid 2D and 3D viewport for the same document curves,E1D-done,build + derived-mesh tests,tests/viewport3d.test.ts; docs/e1d-gate.md
+REQ-017,Derived 3D meshes are non-authoritative and parameter-driven,E1D-done,unit tests,src/app/tubeSpec.ts; tests/viewport3d.test.ts
+REQ-018,Material batches carry provenance required for predictions,E1E-done,replay + parser tests,tests/material.test.ts
+REQ-019,Calibration coverage decides prediction confidence,E1E-done,unit tests,src/domain/wireMechanics.ts; tests/material.test.ts
+REQ-020,Predictions outside measured data warn and require a physical test,E1E-done,unit tests,tests/material.test.ts; docs/spec/calibration-protocol.md
+REQ-021,Every generated export file is recorded in an export manifest,E1F-done,replay tests,tests/export.test.ts
+REQ-022,1:1 SVG export carries millimetre scale and a 100 mm verification bar,E1F-done,unit tests,tests/export.test.ts; src/export/svg.ts
+REQ-023,Strands bind a continuous wire path to a sketch and material batch,E2-done,replay tests,tests/strand.test.ts
+REQ-024,Mirrored earring pairs preserve geometry under X mirroring,E2-done,unit tests,tests/strand.test.ts
+REQ-025,Jigs are generated from geometry and explain ordered MDF + 6 mm nail operations,E2-done,golden test,tests/e3-golden.test.ts; src/jig/jigGenerator.ts
+REQ-026,E3 G02 freeform earring pair path replays deterministically and exports 1:1,E3-done,golden test,tests/e3-golden.test.ts; docs/e3-gate.md
+REQ-027,Jig peg schedules export as CSV,E4-done,unit tests,tests/interchange.test.ts; src/export/interchange.ts
+REQ-028,STL exports carry an export manifest because STL has no units,E4-done,unit tests,tests/interchange.test.ts
+REQ-029,STEP AP242 export goes through the geometry-kernel boundary,E4-done,fake-kernel test,tests/interchange.test.ts; src/geometry/kernel.ts
+REQ-030,Ring, pendant and cuff generators are parameter-driven,E5-done,unit tests,tests/e5_products.test.ts
+REQ-031,Weave crossings carry explicit over/under order and collision checks,E6-done,unit tests,tests/e6_weave.test.ts
+REQ-032,E7 release candidate integrates all product families, weave, jigs and exports deterministically,E7-done,release test,tests/e7_release.test.ts; docs/e7-gate.md
+REQ-033,Calibration measurements carry batch, fixture, operator, specimen and validity,E8-done,replay tests,tests/e8-validation.test.ts
+REQ-034,Predictions consume measured records and report confidence,E8-done,unit tests,src/domain/wireMechanics.ts; tests/e8-validation.test.ts
+REQ-035,Physical test results are compared against fabrication tolerance before acceptance,E8-done,unit tests,tests/e8-validation.test.ts
+REQ-036,ManufacturingValidated requires accepted physical evidence,E8-done,guard tests,tests/e8-validation.test.ts
+REQ-037,Solid sweep has a deterministic kernel path started for G01,E8-done,kernel test,tests/g01-sweep.test.ts
+REQ-038,The 2D canvas supports pan, zoom-at-cursor, fit and a mm grid with live readout,E13-done,interaction tests,tests/e13-canvas.test.tsx; src/app/canvas/viewTransform.ts
+REQ-039,Curves can be selected by click shift-click and rubber-band marquee,E13-done,interaction tests,tests/e13-canvas.test.tsx; src/app/canvas/selection.ts
+REQ-040,Hit-testing picks the nearest curve within a pixel tolerance converted to mm,E13-done,unit tests,src/app/canvas/hitTest.ts; tests/e13-canvas.test.tsx
+REQ-041,Selection state is shared between canvas tree and inspector without touching the replayable document,E13-done,integration evidence,src/app/store.ts; src/app/SketchView.tsx
+REQ-042,Pen tool creates lines and cubics with mirrored handles through replayable commands,E14-done,interaction tests,tests/e14-pen.test.tsx; src/app/SketchView.tsx
+REQ-043,Anchors and handles drag with C1 tangency across neighbours and commit atomically,E14-done,unit tests,src/geometry/curveEdit.ts; tests/e14-pen.test.tsx
+REQ-044,Numeric entry edits any control point and per-curve wire diameter,E14-done,component logic,src/app/CurveInspector.tsx; docs/e14-gate.md
+REQ-045,Node edits replay deterministically through curve.setSegments,E14-done,replay tests,src/document/commands.ts; tests/e14-pen.test.tsx
+REQ-046,Pen commits are ordinary curve.add commands usable by later gates,E14-done,command tests,tests/e14-pen.test.tsx
+REQ-047,Snapping prioritises endpoints midpoints centres guides and grid with a visible indicator,E15-done,interaction tests,src/app/canvas/snap.ts; tests/e15-snap.test.ts; tests/e15-canvas.test.tsx
+REQ-048,Curves transform exactly under affine maps; arcs survive similarities and become cubics under non-uniform scale,E15-done,unit tests,src/geometry/affine.ts; tests/e15-geometry.test.ts
+REQ-049,Linear and radial arrays emit deterministic replayable commands,E15-done,command tests,src/document/commands.ts; tests/e15-commands.test.tsx
+REQ-050,Offset (line/arc) fillet (line-line) and split-at-intersection operate through one command pipeline,E15-done,command tests,src/document/commands.ts; tests/e15-commands.test.tsx
+REQ-051,Arrange panel align/distribute/array/mirror dispatch the same audited commands as the CLI,E15-done,component logic,src/app/ArrangePanel.tsx
+REQ-052,3D viewport click-select syncs with the 2D selection store (shift additive; empty click clears),E16-done,module+render wiring,src/app/Viewport3D.tsx; src/app/App.tsx
+REQ-053,View presets iso/front/left carry explicit up-vectors so no degenerate edge-on frame,E16-done,unit tests,src/app/viewPresets.ts; tests/e16-unified.test.tsx
+REQ-054,Construction plane indicated in 3D (XY z=0 badge; grid at z=-0.01),E16-done,browser screenshot,src/app/App.tsx; docs/e16-gate.md
+REQ-055,Selected curves can be copied into a new sketch and wrapped as a strand without touching the source,E16-done,command tests,src/app/makeStrand.ts; tests/e16-unified.test.tsx
+REQ-056,Per-curve wire diameter drives 3D tube radius with document default fallback,E16-done,render wiring,src/app/Viewport3D.tsx; src/app/tubeSpec.ts
+REQ-057,Shape tools (rect/ellipse/polygon/star) commit one atomic shape.add command with deterministic ids,E17-done,command tests,src/geometry/shapes.ts; src/document/commands.ts; tests/e17-shapes.test.ts
+REQ-058,Knife tool splits the clicked curve via closed-form nearest point (line/arc) or golden-section (cubic),E17-done,unit+interaction tests,src/app/canvas/snap.ts; tests/e17-canvas.test.tsx
+REQ-059,SVG import converts path/line/rect/circle/ellipse/polyline/polygon with transforms and y-flip into one atomic svg.import command,E17-done,parser+command tests,src/app/svgImport.ts; tests/e17-svg.test.ts
+REQ-060,Elliptical arcs and non-uniformly transformed arcs flatten to cubics instead of corrupting,E17-done,parser tests,src/app/svgImport.ts; tests/e17-svg.test.ts
+REQ-061,Internal clipboard cut/copy/paste/duplicate with +2mm stepping paste and single-command atomic undo,E18-done,store+command tests,src/app/clipboard.ts; src/app/store.ts; tests/e18-polish.test.tsx
+REQ-062,Paste replays as one curves.paste command with deterministic ids,E18-done,command tests,src/document/commands.ts; tests/e18-polish.test.tsx
+REQ-063,Per-curve visibility flag hides curves from canvas 3D hit-testing and snapping,E18-done,projection unit tests,src/app/sketchGeometry.ts; tests/e18-polish.test.tsx
+REQ-064,Cubic rendering uses adaptive flatness-based subdivision capped at 257 points,E18-done,unit tests,src/app/sketchGeometry.ts; tests/e18-polish.test.tsx
+REQ-065,Shortcut sheet documents every binding and toggles with the ? key,E18-done,manual+browser check,src/app/App.tsx; src/app/SketchView.tsx
+REQ-066,Embedded Guide covers quick start recipes tools manufacturing export troubleshooting and shortcuts,E19-done,component+browser tests,src/app/helpContent.ts; src/app/HelpPanel.tsx; tests/e19-guide.test.tsx
+REQ-067,Guide examples parse as real commands and Load fills but never dispatches commands,E19-done,parser+component tests,src/app/helpContent.ts; tests/e19-guide.test.tsx
+REQ-068,Windows x64 installable NSIS artifact with Electron desktop shell,E20-done,build+package test,electron/main.cjs; electron-builder.yml; package.json; docs/packaging.md
+REQ-069,Installed builds receive updates from public GitHub Releases via latest.yml and blockmap,E20-done,release config+smoke test,electron-updater; electron-builder.yml; electron/main.cjs

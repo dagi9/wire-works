@@ -1,0 +1,501 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { exportCurrentDocumentJson, importDocumentJson, useAppStore } from './store';
+import { HelpPanel } from './HelpPanel';
+import { DesktopUpdateStatus } from './DesktopUpdateStatus';
+import type { HelpTabId } from './helpContent';
+import { formatLengthMm } from '../domain/units';
+import { createOccKernelIfAvailable } from '../geometry/occKernel';
+import { logger } from '../platform/logging';
+import { evaluateParameters } from '../math/expressions';
+import { SketchView } from './SketchView';
+import { CurveInspector } from './CurveInspector';
+import { ArrangePanel } from './ArrangePanel';
+import { makeStrandFromSelection } from './makeStrand';
+import { VIEW_PRESETS, type ViewPreset } from './viewPresets';
+import { projectCurves, boundsOfCurves, type RenderedCurve } from './sketchGeometry';
+import { DEFAULT_VIEW } from './canvas/viewTransform';
+
+const Viewport3D = React.lazy(() => import('./Viewport3D').then((m) => ({ default: m.Viewport3D })));
+import type { SketchObject } from '../domain/objects';
+import { requiresPhysicalTest } from '../domain/confidence';
+import { massPerMeterPrediction, minimumBendRadiusPrediction, wireCutLengthPrediction } from '../domain/wireMechanics';
+import { createExportManifest } from '../export/manifest';
+import { svgDocumentForProject } from '../export/svg';
+import { csvJigSchedule, stlAsciiFromProject, stepAp242Bytes } from '../export/interchange';
+import { dxfFromProject } from '../export/dxf';
+import { jobManager } from '../platform/jobs';
+import { parseSvg } from './svgImport';
+import { createId } from '../domain/ids';
+import type { ShapeKind } from '../geometry/shapes';
+
+export function App() {
+  const {
+    doc,
+    future,
+    status,
+    jobs,
+    activeSketchId,
+    runCommandLine,
+    dispatchCommand,
+    setActiveSketch,
+    undo,
+    redo,
+    newDocument,
+    saveNow
+  } = useAppStore();
+  const [commandText, setCommandText] = useState('');
+  const commandInputRef = useRef<HTMLInputElement>(null);
+  const [helpPanel, setHelpPanel] = useState<{ open: boolean; tab: HelpTabId }>({ open: false, tab: 'quick-start' });
+  const [viewMode, setViewMode] = useState<'2d' | '3d'>('2d');
+  const [viewPreset, setViewPreset] = useState<ViewPreset>('iso');
+  const tool = useAppStore((s) => s.tool);
+  const setTool = useAppStore((s) => s.setTool);
+  const shapeKind = useAppStore((s) => s.shapeKind);
+  const setShapeKind = useAppStore((s) => s.setShapeKind);
+  const view = useAppStore((s) => s.view);
+  const setView = useAppStore((s) => s.setView);
+  const zoomCenterBy = useAppStore((s) => s.zoomCenterBy);
+  const fitViewTo = useAppStore((s) => s.fitViewTo);
+  const selectedCurveIds = useAppStore((s) => s.selectedCurveIds);
+  const toggleCurveSelected = useAppStore((s) => s.toggleCurveSelected);
+  const snapEnabled = useAppStore((s) => s.snapEnabled);
+  const toggleSnap = useAppStore((s) => s.toggleSnap);
+  const guidePlacement = useAppStore((s) => s.guidePlacement);
+  const setGuidePlacement = useAppStore((s) => s.setGuidePlacement);
+  const guides = useAppStore((s) => s.guides);
+  const clearGuides = useAppStore((s) => s.clearGuides);
+  const toggleCurveVisible = useAppStore((s) => s.toggleCurveVisible);
+  const openHelp = (tab: HelpTabId) => setHelpPanel({ open: true, tab });
+  const project = doc.project;
+  const parameters = useMemo(() => Object.values(project.parameters), [project.parameters]);
+  const evaluated = useMemo(() => evaluateParameters(project.parameters), [project.parameters]);
+  const sketches = useMemo(
+    () => project.objectIds.map((id) => project.objects[id]).filter((o): o is SketchObject => !!o && o.type === 'sketch'),
+    [project.objects, project.objectIds]
+  );
+  const curves = useMemo(() => projectCurves(sketches), [sketches]);
+  const primaryCurveId = selectedCurveIds[selectedCurveIds.length - 1];
+  const selectedCurve: RenderedCurve | undefined = useMemo(
+    () => curves.find((c) => c.id === primaryCurveId),
+    [curves, primaryCurveId]
+  );
+  const wireDiameterMm = evaluated.wireDiameter?.value ?? 0.8;
+  const materialBatch = useMemo(() => Object.values(project.materials)[0], [project.materials]);
+  const calibrationSet = useMemo(() => Object.values(project.calibrations)[0], [project.calibrations]);
+  const predictions = useMemo(() => {
+    if (!selectedCurve) return null;
+    const ctx = { batch: materialBatch, calibration: calibrationSet, diameterMm: materialBatch?.measuredDiameterMm ?? wireDiameterMm };
+    try {
+      return {
+        cutLength: wireCutLengthPrediction(selectedCurve.lengthMm),
+        bendRadius: minimumBendRadiusPrediction(ctx),
+        mass: massPerMeterPrediction(ctx)
+      };
+    } catch {
+      return null;
+    }
+  }, [selectedCurve, materialBatch, calibrationSet, wireDiameterMm]);
+
+  useEffect(() => {
+    createOccKernelIfAvailable().then((kernel) => {
+      logger.info('OpenCASCADE WASM spike', { available: kernel !== null });
+    });
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      const tag = t?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t?.isContentEditable) return;
+      if (e.key === '?') {
+        e.preventDefault();
+        setHelpPanel((current) =>
+          current.open && current.tab === 'shortcuts' ? { ...current, open: false } : { open: true, tab: 'shortcuts' }
+        );
+      } else if (e.key === 'Escape') {
+        setHelpPanel((current) => ({ ...current, open: false }));
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const submitCommand = () => {
+    if (runCommandLine(commandText)) setCommandText('');
+  };
+
+  const loadGuideExample = (command: string) => {
+    setCommandText(command);
+    setHelpPanel({ open: false, tab: 'quick-start' });
+    useAppStore.setState({ status: 'Guide example loaded — review it, then press Run' });
+    requestAnimationFrame(() => commandInputRef.current?.focus());
+  };
+
+  const exportJson = () => {
+    const blob = new Blob([exportCurrentDocumentJson()], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${project.name.replace(/\s+/g, '-').toLowerCase()}.wireworks.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const importJson = async (file: File) => {
+    importDocumentJson(await file.text());
+  };
+
+  const importSvg = async (file: File) => {
+    try {
+      const parsed = parseSvg(await file.text(), file.name.replace(/\.svg$/i, ''));
+      if (parsed.curves.length === 0) {
+        useAppStore.setState({ status: 'SVG import: no drawable geometry found' });
+        return;
+      }
+      dispatchCommand({
+        type: 'svg.import',
+        projectId: project.id,
+        name: parsed.name,
+        curves: parsed.curves,
+        idSeed: createId('svg'),
+        at: new Date().toISOString()
+      });
+    } catch (error) {
+      useAppStore.setState({ status: `SVG import failed: ${error instanceof Error ? error.message : String(error)}` });
+    }
+  };
+
+  const pickShape = (kind: ShapeKind) => {
+    setShapeKind(kind);
+    setTool('shape');
+  };
+
+  const downloadText = (fileName: string, text: string, type: string) => {
+    const blob = new Blob([text], { type });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div className="app">
+      <div className="toolbar">
+        <strong>Wire Works CAD</strong>
+        <button onClick={() => newDocument()}>New</button>
+        <button onClick={undo} disabled={doc.commands.length === 0}>Undo</button>
+        <button onClick={redo} disabled={future.length === 0}>Redo</button>
+        <button onClick={saveNow}>Save</button>
+        <button onClick={exportJson}>Export JSON</button>
+        <button
+          onClick={() => {
+            const svg = svgDocumentForProject(project, { title: project.name });
+            const blob = new Blob([svg], { type: 'image/svg+xml' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `${project.name.replace(/\s+/g, '-').toLowerCase()}-1to1.svg`;
+            a.click();
+            URL.revokeObjectURL(url);
+            dispatchCommand({ type: 'export.add', projectId: project.id, manifest: createExportManifest('svg', a.download, project), at: new Date().toISOString() });
+          }}
+        >
+          Export SVG 1:1
+        </button>
+        <button
+          onClick={() => {
+            const fileName = `${project.name.replace(/\s+/g, '-').toLowerCase()}-jig-schedule.csv`;
+            downloadText(fileName, csvJigSchedule(project), 'text/csv');
+            dispatchCommand({ type: 'export.add', projectId: project.id, manifest: createExportManifest('csv', fileName, project), at: new Date().toISOString() });
+          }}
+        >
+          Export CSV
+        </button>
+        <button
+          onClick={() => {
+            const fileName = `${project.name.replace(/\s+/g, '-').toLowerCase()}.stl`;
+            downloadText(fileName, stlAsciiFromProject(project, wireDiameterMm), 'model/stl');
+            dispatchCommand({
+              type: 'export.add',
+              projectId: project.id,
+              manifest: createExportManifest('stl', fileName, project, { note: 'STL has no units; manifest records millimetres' }),
+              at: new Date().toISOString()
+            });
+          }}
+        >
+          Export STL
+        </button>
+        <button
+          onClick={() => {
+            const fileName = `${project.name.replace(/\s+/g, '-').toLowerCase()}.dxf`;
+            downloadText(fileName, dxfFromProject(project), 'application/dxf');
+            dispatchCommand({ type: 'export.add', projectId: project.id, manifest: createExportManifest('dxf', fileName, project), at: new Date().toISOString() });
+          }}
+        >
+          Export DXF
+        </button>
+        <button
+          onClick={async () => {
+            const kernel = await createOccKernelIfAvailable();
+            if (!kernel) {
+              useAppStore.setState({ status: 'STEP export needs the OCCT WASM kernel; native sweep still pending' });
+              return;
+            }
+            try {
+              const bytes = await jobManager.run('STEP AP242 export', (ctx) => stepAp242Bytes(kernel, project));
+              const fileName = `${project.name.replace(/\s+/g, '-').toLowerCase()}.step`;
+              const blob = new Blob([bytes as unknown as BlobPart], { type: 'model/step' });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              a.href = url;
+              a.download = fileName;
+              a.click();
+              URL.revokeObjectURL(url);
+              dispatchCommand({ type: 'export.add', projectId: project.id, manifest: createExportManifest('step-ap242', fileName, project), at: new Date().toISOString() });
+            } catch (error) {
+              useAppStore.setState({ status: `STEP export failed: ${error instanceof Error ? error.message : String(error)}` });
+            }
+          }}
+        >
+          Export STEP AP242
+        </button>
+        <span style={{ color: 'var(--muted)' }}>Quick:</span>
+        <button onClick={() => runCommandLine(`ring finger=17 wire=${wireDiameterMm} jig=true${materialBatch ? ` material=${materialBatch.id}` : ''}`)}>Ring</button>
+        <button onClick={() => runCommandLine(`pendant width=30 height=40 bail=6 corner=5 wire=${wireDiameterMm}${materialBatch ? ` material=${materialBatch.id}` : ''}`)}>Pendant</button>
+        <button onClick={() => runCommandLine(`cuff wrist=60 wire=${wireDiameterMm} gapDeg=45 jig=true${materialBatch ? ` material=${materialBatch.id}` : ''}`)}>Cuff</button>
+        <button onClick={() => runCommandLine(`weave width=40 height=20 warp=8 weft=6 wire=${wireDiameterMm} pattern=twill2 name=Cuff weave`)}>Weave</button>
+        <label className="row" style={{ margin: 0 }}>
+          <span style={{ color: 'var(--muted)' }}>Import</span>
+          <input type="file" accept=".json,application/json" onChange={(e) => e.target.files?.[0] && importJson(e.target.files[0])} />
+        </label>
+        <label className="row" style={{ margin: 0 }} title="Import an SVG file as a new sketch (1 unit = 1 mm, y flipped to world)">
+          <span style={{ color: 'var(--muted)' }}>SVG</span>
+          <input type="file" accept=".svg,image/svg+xml" onChange={(e) => e.target.files?.[0] && importSvg(e.target.files[0])} />
+        </label>
+        <div className="spacer" />
+        <span className="mono">{project.id}</span>
+      </div>
+
+      <div className="commandbar">
+        <span style={{ color: 'var(--muted)' }}>:</span>
+        <input
+          ref={commandInputRef}
+          className="mono"
+          style={{ flex: 1 }}
+          value={commandText}
+          placeholder="sketch Earring · circle 0 0 12 · arc 0 0 8 0 90 · line -5 0 5 0 · shape rect 0 0 20 30 · param wireDiameter = 0.8"
+          onChange={(e) => setCommandText(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && submitCommand()}
+        />
+        <button onClick={submitCommand}>Run</button>
+      </div>
+
+      <div className="workspace">
+        <aside className="sidebar">
+          <h3>Feature tree</h3>
+          <div className="panel-section">
+            <div className="row"><strong>{project.name}</strong></div>
+            {parameters.length === 0 && <div style={{ color: 'var(--muted)' }}>No parameters yet.</div>}
+            {parameters.map((p) => {
+              const value = evaluated[p.name];
+              return (
+                <div key={p.id} className="row" title={value?.error}>
+                  <span className="mono">{p.name}</span>
+                  <span style={{ color: 'var(--muted)' }}>=</span>
+                  <span className="mono">{p.expression}</span>
+                  <span className={value?.value === undefined ? 'error' : 'mono'} style={{ marginLeft: 'auto' }}>
+                    {value?.value === undefined ? '?' : value.value}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+          <div className="panel-section">
+            <h3>Sketches</h3>
+            {sketches.length === 0 && <div style={{ color: 'var(--muted)' }}>No sketches yet.</div>}
+            {sketches.map((sketch) => (
+              <div key={sketch.id}>
+                <button
+                  style={{ width: '100%', textAlign: 'left', marginBottom: 4, borderColor: sketch.id === activeSketchId ? 'var(--accent)' : undefined }}
+                  onClick={() => setActiveSketch(sketch.id)}
+                >
+                  {sketch.name} {sketch.id === activeSketchId ? '•' : ''}
+                </button>
+                {sketch.curveIds.map((curveId) => (
+                  <div key={curveId} className="row" style={{ paddingLeft: 10, opacity: sketch.curves[curveId]?.visible === false ? 0.45 : 1 }}>
+                    <button
+                      className="mono"
+                      style={{ flex: 1, textAlign: 'left', borderColor: selectedCurveIds.includes(curveId) ? '#ffd166' : undefined }}
+                      onClick={(e) => {
+                        setActiveSketch(sketch.id);
+                        toggleCurveSelected(curveId, e.shiftKey);
+                      }}
+                    >
+                      {sketch.curves[curveId]?.kind} {curveId.slice(-6)}
+                    </button>
+                    <button
+                      title={sketch.curves[curveId]?.visible === false ? 'Show curve' : 'Hide curve'}
+                      style={{ width: 34, padding: '2px 0' }}
+                      onClick={() => toggleCurveVisible(curveId)}
+                    >
+                      {sketch.curves[curveId]?.visible === false ? 'Show' : 'Hide'}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
+          <div className="panel-section">
+            <h3>Jigs</h3>
+            {Object.keys(project.jigs).length === 0 && <div style={{ color: 'var(--muted)' }}>No jigs yet. Run: <span className="mono">jig</span></div>}
+            {Object.values(project.jigs).map((jig) => (
+              <div key={jig.id} className="row">
+                <span>{jig.name}</span>
+                <span className="mono" style={{ marginLeft: 'auto' }}>{jig.widthMm.toFixed(0)}×{jig.heightMm.toFixed(0)} mm · {jig.pegIds.length} pegs</span>
+              </div>
+            ))}
+          </div>
+          <div className="panel-section">
+            <h3>Jobs</h3>
+            {jobs.length === 0 && <div style={{ color: 'var(--muted)' }}>No background jobs.</div>}
+            {jobs.map((j) => (
+              <div key={j.id} className="row">
+                <span>{j.name}</span>
+                <span className="mono" style={{ color: j.status === 'failed' ? 'var(--danger)' : 'var(--muted)' }}>{j.status} {j.progress}%</span>
+              </div>
+            ))}
+          </div>
+        </aside>
+
+        <main className="viewport">
+          <div className="viewport-tools">
+            {viewMode === '2d' && (
+              <>
+                <button className={tool === 'select' ? 'active' : ''} title="Select (V)" onClick={() => setTool('select')}>Select</button>
+                <button className={tool === 'pen' ? 'active' : ''} title="Pen (P)" onClick={() => setTool('pen')}>Pen</button>
+                <button className={tool === 'pan' ? 'active' : ''} title="Pan (H or Space)" onClick={() => setTool('pan')}>Pan</button>
+                <button className={tool === 'knife' ? 'active' : ''} title="Knife: click a curve to split it at that point (K)" onClick={() => setTool('knife')}>Knife</button>
+                <button className={tool === 'shape' && shapeKind === 'rect' ? 'active' : ''} title="Rectangle: drag corner-to-corner (R)" onClick={() => pickShape('rect')}>Rect</button>
+                <button className={tool === 'shape' && shapeKind === 'ellipse' ? 'active' : ''} title="Ellipse: drag corner-to-corner (E)" onClick={() => pickShape('ellipse')}>Ellipse</button>
+                <button className={tool === 'shape' && shapeKind === 'polygon' ? 'active' : ''} title="Polygon (hexagon): click centre, drag for radius (N)" onClick={() => pickShape('polygon')}>Poly</button>
+                <button className={tool === 'shape' && shapeKind === 'star' ? 'active' : ''} title="Star (5-point): click centre, drag for radius (S)" onClick={() => pickShape('star')}>Star</button>
+                <button className={snapEnabled ? 'active' : ''} title="Snap to endpoints, midpoints, centres, grid and guides (G)" onClick={toggleSnap}>Snap</button>
+                <button className={guidePlacement === 'v' ? 'active' : ''} title="Place vertical guide: click on canvas; right-click a guide to remove" onClick={() => setGuidePlacement(guidePlacement === 'v' ? null : 'v')}>Guide V</button>
+                <button className={guidePlacement === 'h' ? 'active' : ''} title="Place horizontal guide: click on canvas; right-click a guide to remove" onClick={() => setGuidePlacement(guidePlacement === 'h' ? null : 'h')}>Guide H</button>
+                {guides.length > 0 && <button title="Clear all guides" onClick={clearGuides}>Guides ×{guides.length}</button>}
+                <button onClick={() => zoomCenterBy(1 / 1.25)} title="Zoom out">−</button>
+                <span className="zoom-label">{Math.round(view.scale * 100)}%</span>
+                <button onClick={() => zoomCenterBy(1.25)} title="Zoom in">+</button>
+                <button
+                  title="Fit to curves"
+                  onClick={() => {
+                    const bounds = boundsOfCurves(curves);
+                    if (bounds) fitViewTo(bounds);
+                    else setView(DEFAULT_VIEW);
+                  }}
+                >
+                  Fit
+                </button>
+              </>
+            )}
+            {viewMode === '3d' &&
+              VIEW_PRESETS.map((p) => (
+                <button key={p.id} className={viewPreset === p.id ? 'active' : ''} title={p.title} onClick={() => setViewPreset(p.id)}>
+                  {p.label}
+                </button>
+              ))}
+            <button className={viewMode === '2d' ? 'active' : ''} onClick={() => setViewMode('2d')}>2D</button>
+            <button className={viewMode === '3d' ? 'active' : ''} onClick={() => setViewMode('3d')}>3D</button>
+            <button title="Open the embedded guide and manufacturing walkthrough" onClick={() => openHelp('quick-start')}>Guide</button>
+            <button title="Keyboard shortcuts (?)" onClick={() => openHelp('shortcuts')}>?</button>
+          </div>
+          {viewMode === '2d' ? (
+            <SketchView curves={curves} onOpenGuide={() => openHelp('quick-start')} />
+          ) : (
+            <div className="viewport-3d">
+              <React.Suspense fallback={<div className="placeholder">Loading 3D viewport…</div>}>
+                <Viewport3D
+                  curves={curves}
+                  wireDiameterMm={wireDiameterMm}
+                  selectedCurveId={primaryCurveId}
+                  viewPreset={viewPreset}
+                  onSelectCurve={(id, additive) => toggleCurveSelected(id, additive)}
+                  onMissSelection={() => useAppStore.getState().clearSelection()}
+                />
+              </React.Suspense>
+              <div className="plane-badge">XY plane · z = 0 mm</div>
+            </div>
+          )}
+        </main>
+
+        <aside className="inspector">
+          <h3>Project</h3>
+          <div className="row"><label>Name</label><span>{project.name}</span></div>
+          <div className="row"><label>Units</label><span>{project.units.length} / {project.units.angle}</span></div>
+          <div className="panel-section">
+            <h3>Selection{selectedCurveIds.length > 0 ? ` (${selectedCurveIds.length})` : ''}</h3>
+            <div className="row"><label>Wire Ø</label><span>{formatLengthMm(wireDiameterMm)}</span></div>
+            {selectedCurve ? (
+              <CurveInspector curve={selectedCurve} />
+            ) : (
+              <div style={{ color: 'var(--muted)' }}>Click a curve in the tree or canvas — shift-click or marquee to multi-select. Press <kbd>P</kbd> for the pen.</div>
+            )}
+          </div>
+          <ArrangePanel curves={curves} />
+          {selectedCurveIds.length > 0 && (
+            <div className="panel-section">
+              <button
+                style={{ width: '100%' }}
+                title="Copy the selected curves into a new sketch and wrap it as a strand feature"
+                onClick={() => makeStrandFromSelection(dispatchCommand, project.id, curves.filter((c) => selectedCurveIds.includes(c.id)), 'Selection')}
+              >
+                Make strand from {selectedCurveIds.length} selected
+              </button>
+            </div>
+          )}
+          <div className="panel-section">
+            <h3>Wire predictions</h3>
+            {predictions ? (
+              <>
+                <div className="row"><label>Cut length</label><span>{formatLengthMm(predictions.cutLength.value)} <em>({predictions.cutLength.confidence})</em></span></div>
+                <div className="row"><label>Min bend R</label><span>{formatLengthMm(predictions.bendRadius.value)} <em>({predictions.bendRadius.confidence})</em></span></div>
+                <div className="row"><label>Mass</label><span>{predictions.mass.value.toFixed(3)} g/m <em>({predictions.mass.confidence})</em></span></div>
+                {requiresPhysicalTest(predictions.bendRadius.confidence) || requiresPhysicalTest(predictions.mass.confidence) ? (
+                  <div className="warn">Outside measured data: run a physical test piece before fabrication.</div>
+                ) : (
+                  <div>Inside calibration coverage; still label Preview until a physical part agrees.</div>
+                )}
+              </>
+            ) : (
+              <div style={{ color: 'var(--muted)' }}>Select a curve to predict cut length, bend radius and mass.</div>
+            )}
+            <div className="row"><label>Batch</label><span className="mono">{materialBatch ? `${materialBatch.productName} ${materialBatch.lot}` : 'none'}</span></div>
+            <div className="row"><label>Calibration</label><span className="mono">{calibrationSet ? `${calibrationSet.materialFamily} ${calibrationSet.diameterRangeMm.min}–${calibrationSet.diameterRangeMm.max} mm` : 'none'}</span></div>
+          </div>
+          <div className="panel-section">
+            <h3>Tolerances</h3>
+            <div className="row"><label>Modelling</label><span>{formatLengthMm(project.tolerances.modellingMm)}</span></div>
+            <div className="row"><label>Fabrication</label><span>{formatLengthMm(project.tolerances.fabricationMm)}</span></div>
+            <div className="row"><label>Print scale</label><span>{project.tolerances.printScaleMmPer100Mm} mm / 100 mm</span></div>
+          </div>
+          <div className="panel-section">
+            <h3>Confidence policy</h3>
+            <div>Sketches and derived lengths are <strong>Preview</strong> until a material batch and calibration support them.</div>
+            <div className="warn">ManufacturingValidated requires measured material evidence and physical agreement.</div>
+          </div>
+        </aside>
+      </div>
+
+      <div className="statusbar">
+        <span>{status}</span>
+        <div className="spacer" />
+        <DesktopUpdateStatus />
+        <span>commands: {doc.commands.length}</span>
+      </div>
+
+      {helpPanel.open && <HelpPanel initialTab={helpPanel.tab} onClose={() => setHelpPanel((current) => ({ ...current, open: false }))} onLoadExample={loadGuideExample} />}
+    </div>
+  );
+}

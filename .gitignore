@@ -1,0 +1,19 @@
+# Dependencies and generated output
+node_modules/
+dist/
+dist-electron/
+release/
+out/
+coverage/
+
+# Logs and local configuration
+*.log
+.env
+.env.*
+!.env.example
+.vscode/
+
+# OS metadata
+.DS_Store
+Thumbs.db
+desktop.ini

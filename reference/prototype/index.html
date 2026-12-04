@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Wire Works CAD</title>
+  <style>
+    :root {
+      --bg-primary: #0a0a0a;
+      --bg-secondary: #1a1a1a;
+      --bg-tertiary: #2a2a2a;
+      --text-primary: #e0e0e0;
+      --text-muted: #888888;
+      --accent: #00c2cb;
+      --wire-copper: #b87333;
+      --jig-wood: #8b4513;
+      --grid-line: #333333;
+      --bend-ok: #00c288;
+      --bend-warning: #f7931a;
+      --bend-error: #ff4444;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body, #app { height: 100%; width: 100%; font-family: 'Segoe UI', system-ui, sans-serif; }
+    body { background: var(--bg-primary); color: var(--text-primary); }
+    .wire-works-app { display: flex; flex-direction: column; height: 100%; }
+    #toolbar { height: 56px; background: var(--bg-secondary); display: flex; gap: 8px; padding: 4px 8px; align-items: center; }
+    .btn { background: var(--bg-tertiary); border: 1px solid var(--accent); border-radius: 4px; padding: 6px 12px; font-size: 12px; cursor: pointer; color: var(--text-primary); display: flex; align-items: center; gap: 4px; transition: background 0.15s; }
+    .btn:hover { background: var(--accent); }
+    .btn.active { background: var(--accent); }
+    .spacer { flex: 1; }
+    .unit-display { font-size: 12px; color: var(--text-muted); }
+    #workspace { flex: 1; display: flex; }
+    #sidebar { width: 240px; background: var(--bg-secondary); padding: 8px; overflow-y: auto; }
+    .panel { padding: 8px; border-bottom: 1px solid #333; }
+    .panel h3 { font-size: 12px; margin-bottom: 8px; color: #888; }
+    #main-view { flex: 1; display: flex; flex-direction: column; }
+    #header { height: 32px; background: var(--bg-tertiary); padding: 0 12px; align-items: center; display: flex; }
+    #svg-container { flex: 1; position: relative; }
+    #grid { position: absolute; pointer-events: none; background-image: linear-gradient(to right, var(--grid-line) 1px, transparent 1px), linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px); background-size: 10px 10px; }
+    #status-bar { height: 24px; background: var(--bg-secondary); display: flex; align-items: center; padding: 0 8px; font-size: 12px; color: var(--text-muted); }
+    .property-item { font-size: 11px; padding: 4px; }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+  
+  <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script>
+    const { createApp, reactive, ref, computed } = Vue;
+    
+    const store = reactive({
+      project: { id: crypto.randomUUID(), name: 'New Project', unit: 'mm', toleranceMm: 0.01, elements: [] },
+      selectedId: null,
+      grid: { visible: true, spacingMm: 10 }
+    });
+    
+    function arcLength(points, steps = 100) {
+      if (points.length < 2) return 0;
+      let total = 0;
+      for (let i = 0; i < points.length - 1; i++) {
+        const a = points[i], b = points[i+1];
+        const endPos = b.position;
+        if (a.type === 'curve' && a.position && endPos) {
+          const p0 = a.position, p1 = a.control1 || a.position, p2 = b.control2 || b.position, p3 = endPos;
+          for (let j = 0; j < steps; j++) {
+            const t = j/steps, dt = 1/steps;
+            const dx1 = 3*(1-t)*(1-t)*t*(p1.x-p0.x) + 3*(1-t)*t*t*(p2.x-p1.x) + t*t*t*(p3.x-p2.x);
+            const dy1 = 3*(1-t)*(1-t)*t*(p1.y-p0.y) + 3*(1-t)*t*t*(p2.y-p1.y) + t*t*t*(p3.y-p2.y);
+            total += Math.sqrt(dx1*dx1 + dy1*dy1) * dt;
+          }
+        } else if (a.position && endPos) {
+          const d = Math.sqrt((endPos.x-a.position.x)**2 + (endPos.y-a.position.y)**2);
+          total += d;
+        }
+      }
+      return total;
+    }
+    
+    function pathToSvg(p) {
+      let d = '';
+      for (let i = 0; i < p.points.length; i++) {
+        const pt = p.points[i];
+        switch (pt.type) {
+          case 'move': d += `M ${pt.position?.x||0} ${pt.position?.y||0}`; break;
+          case 'line': d += ` L ${pt.position?.x||0} ${pt.position?.y||0}`; break;
+          case 'curve': d += ` C ${pt.control1?.x||0} ${pt.control1?.y||0} ${pt.control2?.x||0} ${pt.control2?.y||0} ${pt.position?.x||0} ${pt.position?.y||0}`; break;
+          case 'arc': d += ` A ${pt.radius||10} ${pt.radius||10} 0 ${pt.largeArc?1:0} ${pt.sweep?1:0} ${pt.position?.x||0} ${pt.position?.y||0}`; break;
+          case 'close': d += ' Z'; break;
+        }
+      }
+      return d;
+    }
+    
+    const WIRE_GAUGES = {
+      "0000": 11.68, "000": 10.16, "00": 8.26, "0": 6.35,
+      "1": 5.54, "2": 5.08, "3": 4.57, "4": 4.11, "5": 3.96,
+      "6": 4.11, "7": 3.66, "8": 3.26, "9": 2.95, "10": 2.59,
+      "11": 2.31, "12": 2.05, "13": 1.83, "14": 1.63, "15": 1.45,
+      "16": 1.29, "17": 1.14, "18": 1.02, "19": 0.91, "20": 0.81,
+      "21": 0.72, "22": 0.64, "23": 0.57, "24": 0.51, "25": 0.46,
+      "26": 0.41, "27": 0.36, "28": 0.32, "29": 0.29, "30": 0.26,
+      "31": 0.23, "32": 0.20, "33": 0.18, "34": 0.16, "35": 0.14,
+      "36": 0.13, "37": 0.11, "38": 0.10, "39": 0.09, "40": 0.08
+    };
+    
+    const HUMAN_FACTORS = { minPegSpacingMm: 12, minPegToEdgeMm: 10, minFingerHookMm: 6, maxToolWidthMm: 25, boardThicknessMm: 12 };
+    const BEND_RADIUS = { 'dead-soft': 0.0, 'half-hard': 0.5, 'full-hard': 2.0 };
+    const WEAVE_TYPES = ['e41', 'bellchime', 'rwg', 'herringbone', 'box', 'chainmaille', 'spiral', 'tarnish-resistant'];
+    
+    const App = {
+      template: `
+        <div class="wire-works-app">
+          <div id="toolbar">
+            <button class="btn" @click="addPath">Add Path</button>
+            <button class="btn" @click="addJig">Add Jig</button>
+            <button class="btn" @click="addWirePath">Add Wire</button>
+            <button class="btn" @click="addResinPour">Add Resin</button>
+            <button class="btn" @click="addWeave">Add Weave</button>
+            <button class="btn" @click="exportSVG">Export SVG</button>
+            <button class="btn" @click="exportPDF">Export PDF</button>
+            <button class="btn" @click="generateCutList">Cut List</button>
+            <button class="btn" @click="toggleGrid">Grid</button>
+            <div class="spacer"></div>
+            <span class="unit-display">Elements: {{ project.elements.length }}</span>
+          </div>
+          
+          <div id="workspace">
+            <div id="sidebar">
+              <div class="panel"><h3>Project</h3><p><strong>Name:</strong> {{ project.name }}</p><p><strong>Elements:</strong> {{ project.elements.length }}</p></div>
+              <div class="panel">
+                <h3>Selected: {{ selectedId?.substring(0,8) || 'none' }}</h3>
+                <div v-if="selectedElement" class="property-item">
+                  <span class="property-label">{{ selectedElement.type }}</span>
+                  <div v-if="selectedElement.type === 'path'" style="margin-top: 4px;"><label>Closed: <input type="checkbox" v-model="selectedElement.closed" /></label></div>
+                  <div v-if="selectedElement.type === 'jig'" style="margin-top: 4px;"><p>Pegs: {{ selectedElement.pegs.length }}</p><button class="btn" @click="exportJigPDF">Export Jig PDF</button></div>
+                  <div v-if="selectedElement.type === 'wire'" style="margin-top: 4px;"><p>Length: {{ selectedElement.totalLengthMm }} mm</p></div>
+                  <div v-if="selectedElement.type === 'resin'" style="margin-top: 4px;"><p>Depth: {{ selectedElement.depthMm }} mm</p><p>Volume: {{ selectedElement.volumeMl }} ml</p></div>
+                  <div v-if="selectedElement.type === 'weave'" style="margin-top: 4px;"><p>Type: {{ selectedElement.weaveType }}</p><p>Rows: {{ selectedElement.rows }}</p></div>
+                </div>
+              </div>
+            </div>
+            
+            <div id="main-view">
+              <div id="header">Wire Works CAD - Jig Builder</div>
+              <div id="svg-container">
+                <div id="grid" v-if="grid.visible"></div>
+                <svg :width="canvasSize.width" :height="canvasSize.height" style="position:absolute;background:#0a0a0a;" @click="startDraw">
+                  <g v-for="path in paths" :key="path.id">
+                    <path :d="pathToSvg(path)" :stroke="pathStyle(path)" :stroke-width="2" :fill="path.closed ? 'rgba(0,255,130,0.2)' : 'none'" :class="{ selected: path.selected }" />
+                  </g>
+                  <g v-for="board in jigBoards" :key="board.id">
+                    <rect :x="board.x" :y="board.y" :width="board.widthMm" :height="board.heightMm" fill="#8b4513" stroke="#555" stroke-width="2" />
+                    <g v-for="peg in board.pegs" :key="peg.id">
+                      <circle :cx="peg.x" :cy="peg.y" :r="3" fill="#c0c0c0" />
+                      <circle :cx="peg.x" :cy="peg.y" :r="peg.protrusionMm/2" fill="none" stroke="#ff0000" stroke-dasharray="1 1" />
+                    </g>
+                    <circle :cx="board.x + 10" :cy="board.y + 10" r="1.5" fill="#ff0000" />
+                    <line :x1="board.x + 5" :y1="board.y - 10" :x2="board.x + 105" :y2="board.y - 10" stroke="#000" stroke-width="0.5" />
+                  </g>
+                </svg>
+              </div>
+              <div id="status-bar"><span>{{ statusMessage }}</span></div>
+            </div>
+          </div>
+        </div>
+      `
+    };
+    
+    App.setup = function() {
+      const project = computed(() => store.project);
+      const selectedId = computed(() => store.selectedId);
+      const grid = computed(() => store.grid);
+      const canvasSize = ref({ width: window.innerWidth - 280, height: window.innerHeight });
+      const statusMessage = ref('Ready. Click buttons to add paths, jigs, or wires.');
+      const selectedElement = computed(() => project.value.elements.find(el => el.id === selectedId.value));
+      const paths = computed(() => project.value.elements.filter(e => e.type === 'path'));
+      const jigBoards = computed(() => project.value.elements.filter(e => e.type === 'jig').map(b => ({ ...b, x: 50, y: 50 })));
+      const wirePaths = computed(() => project.value.elements.filter(e => e.type === 'wire'));
+      const resinPours = computed(() => project.value.elements.filter(e => e.type === 'resin'));
+      const weaves = computed(() => project.value.elements.filter(e => e.type === 'weave'));
+      
+      function addPath() {
+        const name = `Path ${1 + paths.value.length}`;
+        const newPath = {
+          id: crypto.randomUUID(), name: name, type: 'path',
+          points: [
+            { type: 'move', position: { x: 100, y: 100 } },
+            { type: 'line', position: { x: 200, y: 100 } },
+            { type: 'line', position: { x: 200, y: 200 } },
+            { type: 'line', position: { x: 100, y: 200 } },
+            { type: 'close' }
+          ],
+          closed: true, selected: true
+        };
+        store.project.elements.push(newPath);
+        store.selectedId = newPath.id;
+        statusMessage.value = `${name} added. Total: ${store.project.elements.length} elements.`;
+        newPath.wireLengthMm = arcLength(newPath.points).toFixed(2);
+      }
+      
+      function addJig() {
+        const newJig = {
+          id: crypto.randomUUID(), name: `Jig ${1 + jigBoards.value.length}`, type: 'jig',
+          widthMm: 300, heightMm: 200, thicknessMm: 12,
+          pegs: [
+            { id: crypto.randomUUID(), x: 60, y: 60, role: 'anchor', protrusionMm: 48, cutToMm: 48 },
+            { id: crypto.randomUUID(), x: 240, y: 60, role: 'pivot', protrusionMm: 48, cutToMm: 48 },
+            { id: crypto.randomUUID(), x: 150, y: 140, role: 'anchor', protrusionMm: 38, cutToMm: 38 }
+          ],
+          selected: true
+        };
+        store.project.elements.push(newJig);
+        store.selectedId = newJig.id;
+        statusMessage.value = 'Jig board added with 3 pegs. Click circles to add more.';
+      }
+      
+      function addWirePath() {
+        const path = project.value.elements.find(e => e.type === 'path');
+        if (!path) { addPath(); return; }
+        const gauge = '20';
+        const wire = {
+          id: crypto.randomUUID(), type: 'wire', curveId: path.id,
+          wire: { gauge: gauge, temper: 'half-hard', finish: 'bright' },
+          totalLengthMm: arcLength(path.points).toFixed(2), bendWarnings: [],
+          selected: true
+        };
+        store.project.elements.push(wire);
+        store.selectedId = wire.id;
+        statusMessage.value = `Wire (20 AWG, half-hard) added - ${wire.totalLengthMm}mm`;
+        path.selected = false;
+        selectedId.value = wire.id;
+      }
+      
+      function addResinPour() {
+        const path = project.value.elements.find(e => e.type === 'path' && e.closed);
+        if (!path) { alert('Need a closed path for resin pour!'); return; }
+        const resin = {
+          id: crypto.randomUUID(), type: 'resin', boundaryPathId: path.id,
+          depthMm: 2.0, volumeMl: 0, cureSchedule: [],
+          selected: true
+        };
+        store.project.elements.push(resin);
+        store.selectedId = resin.id;
+        statusMessage.value = 'Resin pour added (Mode A: pour-on-frame).';
+      }
+      
+      function addWeave() {
+        const weave = {
+          id: crypto.randomUUID(), type: 'weave',
+          name: `Weave ${1 + weaves.value.length}`,
+          weaveType: 'e41', rows: 8, tension: 'medium',
+          dimensions: { width: 50, height: 50 },
+          selected: true
+        };
+        store.project.elements.push(weave);
+        store.selectedId = weave.id;
+        statusMessage.value = 'Weave added: ' + weave.name;
+      }
+      
+      function toggleGrid() { store.grid.visible = !store.grid.visible; }
+      function pathStyle(p) { return p.selected ? 'lime' : '#00c2cb'; }
+      function startDraw() { addPath(); }
+      
+      function exportSVG() {
+        const svgEl = document.querySelector('#svg-container svg');
+        const svgContent = svgEl.outerHTML;
+        const blob = new Blob([svgContent], { type: 'image/svg+xml' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = 'wire-works-design.svg';
+        a.click(); URL.revokeObjectURL(url);
+        statusMessage.value = 'SVG exported.';
+      }
+      
+      function exportPDF() {
+        const doc = new jsPDF();
+        doc.setFontSize(24); doc.text('Wire Works Design', 20, 20);
+        doc.setFontSize(12); doc.text(`Project: ${store.project.name}`, 20, 40);
+        doc.text(`Elements: ${store.project.elements.length}`, 20, 50);
+        
+        let y = 70;
+        doc.text('CUT LIST', 20, y); y += 10;
+        for (const wire of wirePaths.value) {
+          const path = project.value.elements.find(e => e.id === wire.curveId);
+          if (path) { doc.text(`Wire ${wire.wire.gauge}AWG (${wire.wire.temper}): ${wire.totalLengthMm} mm`, 20, y); y += 8; }
+        }
+        
+        const jigs = jigBoards.value;
+        if (jigs.length > 0) {
+          doc.text('JIG SHEET', 20, y + 10); y += 20;
+          for (const jig of jigs) {
+            doc.text(`Jig: ${jig.name}`, 20, y);
+            doc.text(`  Size: ${jig.widthMm} × ${jig.heightMm} mm`, 30, y + 6);
+            doc.text(`  Thickness: ${jig.thicknessMm} mm`, 30, y + 12);
+            doc.text(`  Pegs: ${jig.pegs.length}`, 30, y + 18); y += 24;
+          }
+        }
+        
+        const resins = resinPours.value;
+        if (resins.length > 0) {
+          doc.text('RESIN POURS', 20, y + 10); y += 20;
+          for (const r of resins) { doc.text(`Pour ${r.depthMm}mm depth, ${r.volumeMl}ml volume`, 20, y); y += 8; }
+        }
+        
+        const weavesList = weaves.value;
+        if (weavesList.length > 0) {
+          doc.text('WOVEN PATTERNS', 20, y + 10); y += 20;
+          for (const w of weavesList) { doc.text(`${w.name}: ${w.weaveType}, ${w.rows} rows`, 20, y); y += 8; }
+        }
+        
+        doc.save('wire-works-design.pdf'); statusMessage.value = 'PDF exported.';
+      }
+      
+      function generateCutList() {
+        const total = wirePaths.value.reduce((sum, w) => sum + parseFloat(w.totalLengthMm), 0);
+        alert(`Total wire length: ${total.toFixed(2)} mm`); statusMessage.value = 'Cut list generated.';
+      }
+      
+      function exportJigPDF() {
+        const doc = new jsPDF();
+        const jig = selectedElement.value;
+        doc.setFontSize(20); doc.text(jig.name, 20, 20);
+        doc.setFontSize(12); doc.text(`Size: ${jig.widthMm} × ${jig.heightMm} mm`, 20, 35);
+        doc.text(`Thickness: ${jig.thicknessMm} mm`, 20, 45);
+        doc.setFontSize(10); doc.text('Scale: 1:1 (Actual size)', 20, 60);
+        
+        let y = 70;
+        doc.text('Peg', 20, y); doc.text('X(mm)', 50, y); doc.text('Y(mm)', 80, y);
+        doc.text('Role', 110, y); doc.text('Protrusion', 160, y); doc.text('Cut To', 220, y);
+        y += 8;
+        for (const peg of jig.pegs) {
+          doc.text(peg.id.substring(0, 8), 20, y);
+          doc.text(peg.x.toString(), 50, y);
+          doc.text(peg.y.toString(), 80, y);
+          doc.text(peg.role, 110, y);
+          doc.text(peg.protrusionMm.toString(), 160, y);
+          doc.text(peg.cutToMm?.toString() || 'N/A', 220, y);
+          y += 8;
+        }
+        doc.save(`jig-${jig.name}.pdf`); statusMessage.value = 'Jig PDF exported.';
+      }
+      
+      window.addEventListener('resize', () => {
+        canvasSize.value = { width: window.innerWidth - 280, height: window.innerHeight };
+      });
+      
+      return {
+        project, selectedId, grid,
+        canvasSize, statusMessage,
+        selectedElement, paths, jigBoards, wirePaths, resinPours, weaves,
+        pathToSvg, pathStyle,
+        addPath, addJig, addWirePath, addResinPour, addWeave, toggleGrid,
+        exportSVG, exportPDF, generateCutList, exportJigPDF,
+        startDraw
+      };
+    };
+    
+    createApp(App).mount('#app');
+  </script>
+</body>
+</html>

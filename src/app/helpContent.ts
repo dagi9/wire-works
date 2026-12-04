@@ -1,0 +1,248 @@
+export type HelpTabId =
+  | 'quick-start'
+  | 'recipes'
+  | 'tools'
+  | 'import-export'
+  | 'manufacturing'
+  | 'troubleshooting'
+  | 'shortcuts';
+
+export interface GuideCommand {
+  label: string;
+  command: string;
+}
+
+export interface GuideEntry {
+  id: string;
+  title: string;
+  body: string;
+  bullets?: string[];
+  commands?: GuideCommand[];
+  warning?: string;
+}
+
+export interface GuideSection {
+  id: HelpTabId;
+  label: string;
+  intro: string;
+  entries: GuideEntry[];
+}
+
+export const QUICK_START_STEPS: GuideEntry[] = [
+  {
+    id: 'start-sketch',
+    title: '1. Give the piece a named sketch',
+    body: 'A sketch is the editable 2D profile that later becomes a strand. Start with a name you will recognise in the feature tree.',
+    commands: [{ label: 'Create Earring sketch', command: 'sketch Earring' }]
+  },
+  {
+    id: 'draw-profile',
+    title: '2. Draw the profile',
+    body: 'Use the pen for free-form curves, or the shape tools for exact geometry. Click for a corner, drag for a smooth cubic. Alt breaks handle symmetry for a cusp.',
+    commands: [
+      { label: 'Starter circle', command: 'circle 0 0 9' },
+      { label: 'Star example', command: 'shape star 0 0 8 3.2 5' }
+    ]
+  },
+  {
+    id: 'edit-profile',
+    title: '3. Refine the wire path',
+    body: 'V selects, K splits at the clicked point, R/E/N/S switch shape tools. Drag anchors or handles directly, or use the inspector for exact numbers. G toggles snapping; Guide V/H place reference guides.'
+  },
+  {
+    id: 'set-wire',
+    title: '4. Set the wire diameter',
+    body: 'Select a curve and enter its diameter in the inspector. A per-curve override is useful when a pendant has a frame and a decorative accent; clear it to inherit the project wire parameter.'
+  },
+  {
+    id: 'make-strand',
+    title: '5. Turn the drawing into a strand',
+    body: 'Select the curves that should become one continuous wire, then press Make strand from selection. The selection is copied into a new sketch and wrapped as a strand, leaving the original sketch intact for edits.'
+  },
+  {
+    id: 'save-export',
+    title: '6. Keep a replayable file',
+    body: 'Use Export JSON as the source of truth. SVG is for 1:1 printing, STEP/STL are for downstream CAD/printing, and CSV is the jig/peg schedule. Exporting never changes the confidence label.'
+  },
+  {
+    id: 'validate',
+    title: '7. Treat the result as Preview first',
+    body: 'A generated body or a clean export is not proof it will survive forming. Add the material batch and calibration, then make a physical specimen before requesting ManufacturingValidated.'
+  }
+];
+
+export const HELP_SECTIONS: GuideSection[] = [
+  {
+    id: 'quick-start',
+    label: 'Quick Start',
+    intro: 'From an empty project to a first printable, replayable wire design.',
+    entries: QUICK_START_STEPS
+  },
+  {
+    id: 'recipes',
+    label: 'Recipes',
+    intro: 'Small starting points. Load an example, review it in the command line, then press Run only if it is what you want.',
+    entries: [
+      {
+        id: 'recipe-hoop',
+        title: 'Simple hoop earring',
+        body: 'Create the sketch, make a circle, wrap it as a strand. Select the strand afterwards and enter the wire diameter in the inspector.',
+        commands: [
+          { label: 'New hoop sketch', command: 'sketch Hoop' },
+          { label: '36 mm diameter hoop', command: 'circle 0 0 18' },
+          { label: 'Wrap active sketch as strand', command: 'strand Hoop' }
+        ]
+      },
+      {
+        id: 'recipe-starburst',
+        title: 'Starburst pendant',
+        body: 'A five-point star gives a compact pendant blank. Draw it, select it, then use Arrange → radial array for satellites or Export SVG for a cutting template.',
+        commands: [
+          { label: 'New starburst sketch', command: 'sketch Starburst' },
+          { label: '5-point star', command: 'shape star 0 0 11 4.4 5' }
+        ]
+      },
+      {
+        id: 'recipe-pendant-frame',
+        title: 'Rounded pendant frame',
+        body: 'Start with a rectangle, add an inner accent, select the outer rectangle and use Fillet for soft corners. Wire predictions appear as soon as a curve is selected.',
+        commands: [
+          { label: 'Outer frame', command: 'shape rect 0 0 30 18' },
+          { label: 'Inner accent', command: 'shape rect 0 0 18 8' }
+        ]
+      },
+      {
+        id: 'recipe-ring',
+        title: 'Parametric ring',
+        body: 'The generator creates the finger ring and optional jig. Change finger and wire values before pressing Run; the project remains replayable.',
+        warning: 'Generated rings are Preview until a measured mandrel and a physical ring agree.',
+        commands: [{ label: '17 mm finger ring', command: 'ring finger=17 wire=0.8 jig=true' }]
+      },
+      {
+        id: 'recipe-cuff',
+        title: 'Cuff bracelet',
+        body: 'The cuff generator creates the stock, opening, jig and metadata in one command. Adjust wrist and gap before running.',
+        warning: 'Use a padded mandrel for spring-hard wire; never release it from the jig before checking the spring.',
+        commands: [{ label: '60 mm cuff with 45° gap', command: 'cuff wrist=60 wire=0.8 gapDeg=45 jig=true' }]
+      },
+      {
+        id: 'recipe-weave',
+        title: 'Plain or twill weave panel',
+        body: 'Generate a warp/weft crossing plan. Inspect the crossing order and collision warnings before using it for a bracelet or pendant.',
+        commands: [{ label: 'Twill cuff weave', command: 'weave width=40 height=20 warp=8 weft=6 wire=0.8 pattern=twill2 name=CuffWeave' }]
+      },
+      {
+        id: 'recipe-pair',
+        title: 'Mirrored matching pair',
+        body: 'Finish one half of a design, keep it as the active sketch, then create the mirrored counterpart. The mirrored sketch is independent and can be edited without changing the original.',
+        commands: [{ label: 'Mirror active sketch', command: 'mirror' }]
+      },
+      {
+        id: 'recipe-svg',
+        title: 'Trace a supplied SVG',
+        body: 'Use Import → SVG for logos and technical drawings. Circles stay arcs, cubic paths stay cubics, and one file becomes one sketch. Select the imported curves afterwards and make a strand.'
+      },
+      {
+        id: 'recipe-clean',
+        title: 'Clean up stray geometry',
+        body: 'Select all with Ctrl+A, then hide supporting construction curves from the sidebar instead of deleting them until the design is approved.',
+        commands: [{ label: 'Wire parameter', command: 'param wireDiameter = 0.8' }]
+      }
+    ]
+  },
+  {
+    id: 'tools',
+    label: 'Tools & editing',
+    intro: 'What each tool is for, and the sharp edges worth knowing.',
+    entries: [
+      { id: 'tool-select', title: 'Select (V)', body: 'Click one curve. Shift-click toggles more. Drag empty canvas for a marquee; Esc or a click in empty space clears the selection.' },
+      { id: 'tool-pen', title: 'Pen (P)', body: 'Click for a corner point; click-drag for a smooth cubic with mirrored handles. Alt breaks symmetry; Enter or Esc finishes. Snap to endpoints before connecting.' },
+      { id: 'tool-knife', title: 'Knife (K)', body: 'Click a curve away from its endpoints to split it. Lines and arcs use an exact projection; cubics use a refined nearest-point search.' },
+      { id: 'tool-shapes', title: 'Shape tools (R/E/N/S)', body: 'Drag to size a rectangle or ellipse. Polygon/star are anchored at the centre and drag outward. A tiny drag places a default 20 mm shape.' },
+      { id: 'tool-snap', title: 'Snapping (G)', body: 'Snapping prioritises endpoints, midpoints, arc centres, guides, then grid. It is a drawing aid, not a constraint solver; numeric fields remain the source of exact intent.' },
+      { id: 'tool-guides', title: 'Guides', body: 'Guide V and Guide H arm placement; click to drop a guide. Right-click a guide to remove it. Guides snap and never export or print.' },
+      { id: 'tool-arrange', title: 'Arrange panel', body: 'Move, rotate, scale, flip, align, distribute, array, offset, fillet and split. Arcs survive similarity transforms. Fillet is intentionally limited to two lines; offset is limited to lines/arcs.' },
+      { id: 'tool-visibility', title: 'Curve visibility', body: 'Hide construction or failed-layout curves from the canvas and 3D view without deleting them. They remain in the project and its JSON export for audit; Show restores them.' },
+      { id: 'tool-3d', title: '3D inspector', body: 'The 3D viewport shows the XY plane at z=0. Use it to inspect proportion and select curves. It is not a solid-body designer; authored geometry remains the 2D sketch.' },
+      { id: 'tool-clipboard', title: 'Clipboard', body: 'Ctrl+C/X/V copy, cut and paste. Ctrl+D duplicates with +2 mm offset. Pastes are atomic, deterministic and replayable in the project log.' }
+    ]
+  },
+  {
+    id: 'import-export',
+    label: 'Import & export',
+    intro: 'What every file is for, and what it does not prove.',
+    entries: [
+      { id: 'io-json', title: 'Export JSON — the project master', body: 'This is the only lossless, replayable project file. It contains the command log and parameters, not merely the current picture. Keep it with the jewellery project folder.' },
+      { id: 'io-svg', title: 'Export SVG 1:1', body: 'Vector output for jigs and printable templates. Print at 100% / “actual size”, disable fit-to-page, and verify the built-in scale bar before cutting material.' },
+      { id: 'io-csv', title: 'Export CSV', body: 'Peg/jig cut list with positions, diameters and assembly order. Use it to check drilled jigs before any permanent cut.' },
+      { id: 'io-step', title: 'Export STEP AP242', body: 'Interchange for CAD review. Availability depends on the OpenCASCADE kernel loading successfully; failure is reported in the status/log, not silently ignored.' },
+      { id: 'io-stl', title: 'Export STL', body: 'Mesh output for 3D printing checks and preview. It is not a validation of springback, work hardening or solder-free joint behaviour.' },
+      { id: 'io-dxf', title: 'Export DXF', body: '2D interchange for workshop drawing programs. Like SVG, verify units and scale on import into the receiving application.' },
+      { id: 'io-svg-import', title: 'SVG import', body: 'One SVG becomes one sketch. Units are mm, 1 unit = 1 mm, and y is flipped to the document coordinate system. viewBox is not rescaled. Circular arcs remain arcs; elliptical arcs become cubics. Unsupported text/images/CSS are ignored.' },
+      { id: 'io-provenance', title: 'Name before sharing', body: 'Set a real project name and add relevant notes/parameters. Every export manifest carries version, units, tolerances, schema, material and calibration references where available.' }
+    ]
+  },
+  {
+    id: 'manufacturing',
+    label: 'Manufacturing',
+    intro: 'The app is a production assistant, not a release authority.',
+    entries: [
+      { id: 'mfg-preview', title: 'Preview is the default', body: 'Sketches, strands, weaves and generated products remain Preview until evidence exists. Do not treat an exported file, successful offset or pretty render as proof of formability.' },
+      { id: 'mfg-material', title: 'Material batch first', body: 'Record supplier, product, lot, alloy, temper, surface, nominal diameter and, when measured, actual diameter/ovality/mass. Predictions without a batch are clearly labelled low confidence.' },
+      { id: 'mfg-calibration', title: 'Calibration and fixtures', body: 'Create a diameter-range calibration with surfaces/tempers and the fixture used. Measure springback and minimum bend radius before trusting derived bend values.' },
+      { id: 'mfg-physical', title: 'Physical test gate', body: 'ManufacturingValidated requires an accepted physical result tied to the feature or its material batch. The app enforces this in the release command; bypassing it is not supported.' },
+      { id: 'mfg-springback', title: 'Springback', body: 'Enter measured unload angle or radius from a test strip. The calculator can flag “over-bend” only within the calibrated material/diameter range; outside it, test first.' },
+      { id: 'mfg-cutlength', title: 'Cut length', body: 'Cut-length predictions are geometry plus material behaviour. They help order stock; they do not replace a trial bend and remeasure loop.' },
+      { id: 'mfg-jigs', title: 'Jigs', body: 'CSV jig manifests are drilling instructions, not an instruction to make metal. Check peg diameters, board thickness and clamping order against the actual wire before use.' }
+    ]
+  },
+  {
+    id: 'troubleshooting',
+    label: 'Troubleshooting',
+    intro: 'Common failure modes and the quickest safe response.',
+    entries: [
+      { id: 'fix-svg-empty', title: 'SVG import found nothing', body: 'Check that the file contains visible path/shape elements and is not only <defs>, <style> or text. Convert text to outlines in the drawing program before importing.' },
+      { id: 'fix-svg-flipped', title: 'Imported SVG appears mirrored', body: 'SVG y is down; the importer flips it to y-up. If the drawing was authored in a y-down CAD convention, mirror after import rather than editing coordinates by hand.' },
+      { id: 'fix-svg-scale', title: 'SVG import scale looks wrong', body: 'The importer does not apply viewBox scaling. Set the source SVG width/height in mm or scale the shapes to known dimensions before import.' },
+      { id: 'fix-offset', title: 'Offset fails', body: 'Offset supports lines and arcs only, and the offset must be non-zero. Convert cubics to editable Bézier segments first or redraw the boundary with lines/arcs.' },
+      { id: 'fix-fillet', title: 'Fillet fails', body: 'Fillet requires two line curves sharing (or nearly sharing) an endpoint and a radius shorter than both free ends. Fillet arc-to-line and impossible radii are intentionally rejected.' },
+      { id: 'fix-split', title: 'Split at intersection does nothing', body: 'Cubic/cubic intersections are not guessed. Split one cubic at a line/arc crossing first, or divide it manually with Knife.' },
+      { id: 'fix-print', title: 'Printed SVG is not 100%', body: 'Use actual size / 100%, disable “fit to page”, and verify the printed calibration/scale bar before trusting a jig or layout.' },
+      { id: 'fix-document', title: 'Browser shows stale geometry', body: 'Autosave is local to this browser profile. Use Export JSON as a backup. Reloading picks up the last autosaved command log for this browser.' }
+    ]
+  },
+  {
+    id: 'shortcuts',
+    label: 'Shortcuts',
+    intro: 'Keyboard-first operation. Shortcuts are ignored while typing in inputs.',
+    entries: []
+  }
+];
+
+export const SHORTCUT_ROWS: Array<[string, string]> = [
+  ['V', 'Select tool'],
+  ['H', 'Pan tool'],
+  ['P', 'Pen — click = corner, drag = curve'],
+  ['K', 'Knife — split curve at click point'],
+  ['R / E / N / S', 'Rect / Ellipse / Polygon / Star tool'],
+  ['G', 'Toggle snapping'],
+  ['Space / middle-drag', 'Pan'],
+  ['Wheel', 'Zoom at cursor'],
+  ['Ctrl+A', 'Select all visible curves'],
+  ['Ctrl+C / Ctrl+X', 'Copy / cut selection'],
+  ['Ctrl+V', 'Paste at +2 mm; repeats step further'],
+  ['Ctrl+D', 'Duplicate at +2 mm'],
+  ['Ctrl+Z / Ctrl+Shift+Z', 'Undo / redo; Ctrl+Y also redoes'],
+  ['Delete / Backspace', 'Delete selected curves'],
+  ['Enter / Esc', 'Finish / cancel pen stroke'],
+  ['Esc', 'Clear selection or close this panel'],
+  ['?', 'Toggle this guide']
+];
+
+export function allHelpEntries(): GuideEntry[] {
+  return HELP_SECTIONS.flatMap((section) => section.entries);
+}
+
+export function allGuideCommands(): string[] {
+  return allHelpEntries().flatMap((entry) => entry.commands?.map((command) => command.command) ?? []);
+}

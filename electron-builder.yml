@@ -1,0 +1,42 @@
+appId: com.dagi9.wireworks
+productName: Wire Works CAD
+copyright: Copyright (c) 2026 dagi9
+
+files:
+  - package.json
+  - electron/**/*.cjs
+  - dist/**/*
+  - build/icon.ico
+  - build/icon.png
+  - "!dist/**/*.map"
+
+asar: true
+asarUnpack:
+  - dist/assets/*.wasm
+
+directories:
+  output: release
+
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: Wire Works CAD
+  runAfterFinish: true
+  deleteAppDataOnUninstall: false
+  artifactName: ${productName}-Setup-${version}-${arch}.${ext}
+
+publish:
+  provider: github
+  owner: dagi9
+  repo: wire-works
+  releaseType: release

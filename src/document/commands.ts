@@ -1,0 +1,1208 @@
+import type { ObjectId } from '../domain/ids';
+import { mirrorSegmentX, type CurveSegment } from '../geometry/curves';
+import { arcToCubics, splitAtMany, splitSegment } from '../geometry/curveEdit';
+import { shapePieces, type ShapeKind, type ShapeParams } from '../geometry/shapes';
+import type { ImportedCurve } from '../app/svgImport';
+import { det as affineDet, isSimilarity, rotateAbout, transformSegment, translate, type Affine } from '../geometry/affine';
+import { curveIntersections } from '../geometry/intersect';
+import { filletLines } from '../geometry/fillet';
+import { DEFAULT_JIG_OPTIONS, generateJigFromSketch } from '../jig/jigGenerator';
+import { generateProductSpec, type ProductKind } from '../products/generators';
+import { generateWeave } from '../weave/weaveGenerator';
+import { hasAcceptedResultForBatch, type CalibrationFixture, type CalibrationMeasurement, type PhysicalTestResult, type PhysicalTestSpecimen } from '../domain/validation';
+import type { FeatureReleaseLabel } from '../domain/confidence';
+import type { CalibrationSet, WireBatch } from '../domain/material';
+import { validateWireBatch } from '../domain/material';
+import type { ExportManifest, Feature, JigBoard, SketchObject, StrandObject, WeaveObject } from '../domain/objects';
+import type { Project } from '../domain/project';
+import { validateTolerances, type Tolerances } from '../domain/tolerance';
+
+export type ToleranceKey = keyof Tolerances;
+
+export type Command =
+  | { type: 'project.setName'; projectId: ObjectId; name: string; at: string }
+  | { type: 'project.setTolerances'; projectId: ObjectId; tolerances: Tolerances; at: string }
+  | { type: 'project.setTolerance'; projectId: ObjectId; key: ToleranceKey; value: number; at: string }
+  | {
+      type: 'parameter.add';
+      projectId: ObjectId;
+      parameterId?: ObjectId;
+      name: string;
+      expression: string;
+      at: string;
+    }
+  | {
+      type: 'sketch.add';
+      projectId: ObjectId;
+      sketchId?: ObjectId;
+      featureId?: ObjectId;
+      name: string;
+      at: string;
+    }
+  | {
+      type: 'sketch.rename';
+      projectId: ObjectId;
+      sketchId: ObjectId;
+      name: string;
+      at: string;
+    }
+  | {
+      type: 'curve.add';
+      projectId: ObjectId;
+      sketchId: ObjectId;
+      curveId?: ObjectId;
+      kind: 'line' | 'arc' | 'cubic';
+      closed?: boolean;
+      segment: CurveSegment;
+      at: string;
+    }
+  | {
+      type: 'curve.setSegments';
+      projectId: ObjectId;
+      sketchId: ObjectId;
+      segments: { curveId: ObjectId; segment: CurveSegment }[];
+      at: string;
+    }
+  | {
+      type: 'curve.split';
+      projectId: ObjectId;
+      sketchId: ObjectId;
+      curveId: ObjectId;
+      t: number;
+      newCurveId?: ObjectId;
+      at: string;
+    }
+  | {
+      type: 'curve.remove';
+      projectId: ObjectId;
+      sketchId: ObjectId;
+      curveId: ObjectId;
+      at: string;
+    }
+  | {
+      type: 'curve.setWireDiameter';
+      projectId: ObjectId;
+      sketchId: ObjectId;
+      curveId: ObjectId;
+      /** Undefined clears the override and inherits the project wire parameter. */
+      diameterMm?: number;
+      at: string;
+    }
+  | {
+      type: 'curve.transform';
+      projectId: ObjectId;
+      sketchId: ObjectId;
+      curveIds: ObjectId[];
+      /** Column-major 2x3 affine matrix [a, b, c, d, tx, ty]. */
+      matrix: [number, number, number, number, number, number];
+      idSeed?: string;
+      at: string;
+    }
+  | {
+      type: 'curve.array';
+      projectId: ObjectId;
+      sketchId: ObjectId;
+      curveIds: ObjectId[];
+      mode: 'linear' | 'radial';
+      count: number;
+      dx: number;
+      dy: number;
+      centerX: number;
+      centerY: number;
+      angleStepDeg: number;
+      idSeed?: string;
+      at: string;
+    }
+  | {
+      type: 'curve.offset';
+      projectId: ObjectId;
+      sketchId: ObjectId;
+      curveId: ObjectId;
+      offsetId?: ObjectId;
+      distanceMm: number;
+      at: string;
+    }
+  | {
+      type: 'curve.fillet';
+      projectId: ObjectId;
+      sketchId: ObjectId;
+      curveIds: [ObjectId, ObjectId];
+      radiusMm: number;
+      idSeed?: string;
+      at: string;
+    }
+  | {
+      type: 'curve.splitAtIntersections';
+      projectId: ObjectId;
+      sketchId: ObjectId;
+      curveIds: [ObjectId, ObjectId];
+      idSeed?: string;
+      at: string;
+    }
+  | {
+      type: 'shape.add';
+      projectId: ObjectId;
+      sketchId: ObjectId;
+      shape: ShapeKind;
+      params: ShapeParams;
+      idSeed?: string;
+      at: string;
+    }
+  | {
+      /** Imports parsed SVG geometry as one new sketch (one atomic command, one undo step). */
+      type: 'svg.import';
+      projectId: ObjectId;
+      sketchId?: ObjectId;
+      featureId?: ObjectId;
+      name: string;
+      curves: ImportedCurve[];
+      idSeed?: string;
+      at: string;
+    }
+  | {
+      type: 'curves.paste';
+      projectId: ObjectId;
+      sketchId: ObjectId;
+      curves: ImportedCurve[];
+      /** Translation applied to every copied curve. */
+      offsetX: number;
+      offsetY: number;
+      idSeed?: string;
+      at: string;
+    }
+  | {
+      type: 'curve.setVisible';
+      projectId: ObjectId;
+      sketchId: ObjectId;
+      curveId: ObjectId;
+      visible: boolean;
+      at: string;
+    }
+  | {
+      type: 'material.batch.add';
+      projectId: ObjectId;
+      batchId?: ObjectId;
+      batch: Omit<WireBatch, 'id'>;
+      at: string;
+    }
+  | {
+      type: 'calibration.add';
+      projectId: ObjectId;
+      calibrationId?: ObjectId;
+      calibration: Omit<CalibrationSet, 'id'>;
+      at: string;
+    }
+  | {
+      type: 'export.add';
+      projectId: ObjectId;
+      exportId?: ObjectId;
+      manifest: Omit<ExportManifest, 'id'>;
+      at: string;
+    }
+  | {
+      type: 'strand.add';
+      projectId: ObjectId;
+      strandId?: ObjectId;
+      featureId?: ObjectId;
+      sketchId: ObjectId;
+      name?: string;
+      materialBatchId?: ObjectId;
+      at: string;
+    }
+  | {
+      type: 'sketch.mirrorX';
+      projectId: ObjectId;
+      sourceSketchId: ObjectId;
+      targetSketchId?: ObjectId;
+      featureId?: ObjectId;
+      name?: string;
+      at: string;
+    }
+  | {
+      type: 'jig.generate';
+      projectId: ObjectId;
+      jigId?: ObjectId;
+      featureId?: ObjectId;
+      sketchId: ObjectId;
+      name?: string;
+      marginMm?: number;
+      pegSpacingMm?: number;
+      at: string;
+    }
+  | {
+      type: 'product.generate';
+      projectId: ObjectId;
+      kind: ProductKind;
+      name?: string;
+      params: Record<string, number>;
+      materialBatchId?: ObjectId;
+      jig?: boolean;
+      sketchId?: ObjectId;
+      strandId?: ObjectId;
+      sketchFeatureId?: ObjectId;
+      strandFeatureId?: ObjectId;
+      jigId?: ObjectId;
+      jigFeatureId?: ObjectId;
+      at: string;
+    }
+  | {
+      type: 'weave.generate';
+      projectId: ObjectId;
+      weaveId?: ObjectId;
+      featureId?: ObjectId;
+      name?: string;
+      widthMm: number;
+      heightMm: number;
+      warpCount: number;
+      weftCount: number;
+      wireDiameterMm: number;
+      pattern: 'plain' | 'twill2';
+      at: string;
+    }
+  | { type: 'fixture.add'; projectId: ObjectId; fixtureId?: ObjectId; fixture: Omit<CalibrationFixture, 'id'>; at: string }
+  | {
+      type: 'calibration.measurement.add';
+      projectId: ObjectId;
+      measurementId?: ObjectId;
+      measurement: Omit<CalibrationMeasurement, 'id'>;
+      at: string;
+    }
+  | {
+      type: 'calibration.measurement.setValidity';
+      projectId: ObjectId;
+      measurementId: ObjectId;
+      valid: boolean;
+      rejectionReason?: string;
+      at: string;
+    }
+  | {
+      type: 'physicalTest.specimen.add';
+      projectId: ObjectId;
+      specimenId?: ObjectId;
+      specimen: Omit<PhysicalTestSpecimen, 'id'>;
+      at: string;
+    }
+  | {
+      type: 'physicalTest.result.record';
+      projectId: ObjectId;
+      resultId?: ObjectId;
+      specimenId: ObjectId;
+      measuredValue: number;
+      unit: string;
+      accepted: boolean;
+      reason?: string;
+      at: string;
+    }
+  | {
+      type: 'feature.setReleaseLabel';
+      projectId: ObjectId;
+      featureId: ObjectId;
+      label: FeatureReleaseLabel;
+      at: string;
+    };
+
+export interface CommandEnvelope {
+  seq: number;
+  command: Command;
+}
+
+/**
+ * Fill in deterministic ids for create commands so the serialized command log
+ * is self-contained and replays to exactly the same project state.
+ */
+export function normalizeCommand(project: Project, seq: number, command: Command): Command {
+  const suffix = `${project.id}_${seq}`;
+  switch (command.type) {
+    case 'parameter.add':
+      return { ...command, parameterId: command.parameterId ?? `par_${suffix}` };
+    case 'sketch.add':
+      return {
+        ...command,
+        sketchId: command.sketchId ?? `sk_${suffix}`,
+        featureId: command.featureId ?? `feat_${suffix}`
+      };
+    case 'curve.add':
+      return { ...command, curveId: command.curveId ?? `crv_${suffix}` };
+    case 'curve.split':
+      return { ...command, newCurveId: command.newCurveId ?? `crv_${suffix}` };
+    case 'curve.offset':
+      return { ...command, offsetId: command.offsetId ?? `crv_${suffix}` };
+    case 'curve.transform':
+    case 'curve.array':
+    case 'curve.fillet':
+    case 'curve.splitAtIntersections':
+      return { ...command, idSeed: command.idSeed ?? `ops_${suffix}` };
+    case 'shape.add':
+      return { ...command, idSeed: command.idSeed ?? `shape_${suffix}` };
+    case 'svg.import':
+      return {
+        ...command,
+        sketchId: command.sketchId ?? `sk_${suffix}`,
+        featureId: command.featureId ?? `feat_${suffix}`,
+        idSeed: command.idSeed ?? `svg_${suffix}`
+      };
+    case 'curves.paste':
+      return { ...command, idSeed: command.idSeed ?? `paste_${suffix}` };
+    case 'material.batch.add':
+      return { ...command, batchId: command.batchId ?? `mat_${suffix}` };
+    case 'calibration.add':
+      return { ...command, calibrationId: command.calibrationId ?? `cal_${suffix}` };
+    case 'export.add':
+      return { ...command, exportId: command.exportId ?? `exp_${suffix}` };
+    case 'strand.add':
+      return {
+        ...command,
+        strandId: command.strandId ?? `str_${suffix}`,
+        featureId: command.featureId ?? `feat_${suffix}`
+      };
+    case 'sketch.mirrorX':
+      return {
+        ...command,
+        targetSketchId: command.targetSketchId ?? `sk_${suffix}`,
+        featureId: command.featureId ?? `feat_${suffix}`
+      };
+    case 'jig.generate':
+      return {
+        ...command,
+        jigId: command.jigId ?? `jig_${suffix}`,
+        featureId: command.featureId ?? `feat_${suffix}`
+      };
+    case 'product.generate':
+      return {
+        ...command,
+        sketchId: command.sketchId ?? `sk_${suffix}`,
+        strandId: command.strandId ?? `str_${suffix}`,
+        sketchFeatureId: command.sketchFeatureId ?? `feat_sk_${suffix}`,
+        strandFeatureId: command.strandFeatureId ?? `feat_str_${suffix}`,
+        jigId: command.jig ? command.jigId ?? `jig_${suffix}` : command.jigId,
+        jigFeatureId: command.jig ? command.jigFeatureId ?? `feat_jig_${suffix}` : command.jigFeatureId
+      };
+    case 'weave.generate':
+      return {
+        ...command,
+        weaveId: command.weaveId ?? `wv_${suffix}`,
+        featureId: command.featureId ?? `feat_${suffix}`
+      };
+    case 'fixture.add':
+      return { ...command, fixtureId: command.fixtureId ?? `fix_${suffix}` };
+    case 'calibration.measurement.add':
+      return { ...command, measurementId: command.measurementId ?? `msr_${suffix}` };
+    case 'physicalTest.specimen.add':
+      return { ...command, specimenId: command.specimenId ?? `spc_${suffix}` };
+    case 'physicalTest.result.record':
+      return { ...command, resultId: command.resultId ?? `res_${suffix}` };
+    default:
+      return command;
+  }
+}
+
+function finitePoint(point: { x: number; y: number }, label: string): void {
+  if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) {
+    throw new Error(`${label} must have finite x/y coordinates`);
+  }
+}
+
+function validateSegment(kind: 'line' | 'arc' | 'cubic', segment: CurveSegment): void {
+  if (segment.type !== kind) throw new Error(`Segment type ${segment.type} does not match curve kind ${kind}`);
+  if (segment.type === 'line') {
+    finitePoint(segment.start, 'line start');
+    finitePoint(segment.end, 'line end');
+    return;
+  }
+  if (segment.type === 'arc') {
+    finitePoint(segment.center, 'arc center');
+    if (!Number.isFinite(segment.radiusMm) || segment.radiusMm <= 0) {
+      throw new Error('Arc radius must be a positive finite number');
+    }
+    if (!Number.isFinite(segment.startAngleRad) || !Number.isFinite(segment.sweepAngleRad)) {
+      throw new Error('Arc angles must be finite');
+    }
+    return;
+  }
+  finitePoint(segment.p0, 'cubic p0');
+  finitePoint(segment.p1, 'cubic p1');
+  finitePoint(segment.p2, 'cubic p2');
+  finitePoint(segment.p3, 'cubic p3');
+}
+
+function featureMaterialBatchId(project: Project, featureId: ObjectId): ObjectId | undefined {
+  const feature = project.features[featureId];
+  if (!feature) return undefined;
+  const object = project.objects[feature.objectId];
+  if (object?.type === 'strand') return object.materialBatchId;
+  if (object?.type === 'sketch') {
+    const strand = Object.values(project.objects).find((o) => o.type === 'strand' && o.sketchId === object.id);
+    return strand?.type === 'strand' ? strand.materialBatchId : undefined;
+  }
+  return undefined;
+}
+
+function assertCanSetReleaseLabel(project: Project, featureId: ObjectId, label: FeatureReleaseLabel): void {
+  const feature = project.features[featureId];
+  if (!feature) throw new Error(`Unknown feature: ${featureId}`);
+  if (label === 'Preview') return;
+  const batchId = featureMaterialBatchId(project, featureId);
+  const directAccepted = Object.values(project.testResults).some((r) => {
+    if (!r.accepted) return false;
+    const specimen = project.specimens[r.specimenId];
+    return specimen && (specimen.featureId === featureId || (specimen.strandId && project.objects[specimen.strandId]?.id === feature.objectId));
+  });
+  const batchAccepted = batchId ? hasAcceptedResultForBatch(project.specimens, project.testResults, batchId) : false;
+  if (!directAccepted && !batchAccepted) {
+    throw new Error('ManufacturingValidated requires an accepted physical test result for the feature or its material batch');
+  }
+}
+
+export function applyCommand(project: Project, command: Command): Project {
+  if (command.projectId !== project.id) {
+    throw new Error(`Command project ${command.projectId} does not match document ${project.id}`);
+  }
+  switch (command.type) {
+    case 'project.setName':
+      return { ...project, name: command.name, modifiedAt: command.at };
+    case 'project.setTolerances':
+      validateTolerances(command.tolerances);
+      return { ...project, tolerances: { ...command.tolerances }, modifiedAt: command.at };
+    case 'project.setTolerance': {
+      const tolerances = { ...project.tolerances, [command.key]: command.value };
+      validateTolerances(tolerances);
+      return { ...project, tolerances, modifiedAt: command.at };
+    }
+    case 'parameter.add': {
+      const id = command.parameterId!;
+      if (Object.values(project.parameters).some((p) => p.name === command.name)) {
+        throw new Error(`Parameter name already exists: ${command.name}`);
+      }
+      return {
+        ...project,
+        modifiedAt: command.at,
+        parameters: {
+          ...project.parameters,
+          [id]: { id, name: command.name, expression: command.expression }
+        }
+      };
+    }
+    case 'sketch.add': {
+      const sketchId = command.sketchId!;
+      const featureId = command.featureId!;
+      if (project.objects[sketchId]) throw new Error(`Object id already exists: ${sketchId}`);
+      if (project.features[featureId]) throw new Error(`Feature id already exists: ${featureId}`);
+      const name = command.name.trim();
+      if (!name) throw new Error('Sketch name is required');
+      const sketch: SketchObject = {
+        type: 'sketch',
+        id: sketchId,
+        name,
+        curveIds: [],
+        curves: {},
+        confidence: 'Preview'
+      };
+      const feature: Feature = {
+        id: featureId,
+        kind: 'sketch',
+        name,
+        objectId: sketchId,
+        confidence: 'Preview',
+        calculationConfidence: 'Exact'
+      };
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objectIds: [...project.objectIds, sketchId],
+        objects: { ...project.objects, [sketchId]: sketch },
+        featureIds: [...project.featureIds, featureId],
+        features: { ...project.features, [featureId]: feature }
+      };
+    }
+    case 'sketch.rename': {
+      const sketch = project.objects[command.sketchId];
+      if (!sketch || sketch.type !== 'sketch') throw new Error(`Unknown sketch: ${command.sketchId}`);
+      const name = command.name.trim();
+      if (!name) throw new Error('Sketch name is required');
+      const renamed: SketchObject = { ...sketch, name };
+      const feature = Object.values(project.features).find((f) => f.objectId === command.sketchId);
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: { ...project.objects, [command.sketchId]: renamed },
+        features: feature ? { ...project.features, [feature.id]: { ...feature, name } } : project.features
+      };
+    }
+    case 'curve.add': {
+      const sketch = project.objects[command.sketchId];
+      if (!sketch || sketch.type !== 'sketch') throw new Error(`Unknown sketch: ${command.sketchId}`);
+      const curveId = command.curveId!;
+      if (sketch.curves[curveId]) throw new Error(`Curve id already exists in sketch: ${curveId}`);
+      validateSegment(command.kind, command.segment);
+      const closed = command.closed ?? (command.segment.type === 'arc' && Math.abs(Math.abs(command.segment.sweepAngleRad) - 2 * Math.PI) < 1e-9);
+      const updated: SketchObject = {
+        ...sketch,
+        curveIds: [...sketch.curveIds, curveId],
+        curves: {
+          ...sketch.curves,
+          [curveId]: { id: curveId, kind: command.kind, closed, segment: command.segment }
+        }
+      };
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: { ...project.objects, [sketch.id]: updated }
+      };
+    }
+    case 'curve.setSegments': {
+      const sketch = project.objects[command.sketchId];
+      if (!sketch || sketch.type !== 'sketch') throw new Error(`Unknown sketch: ${command.sketchId}`);
+      if (command.segments.length === 0) throw new Error('curve.setSegments requires at least one segment');
+      for (const { curveId, segment } of command.segments) {
+        const curve = sketch.curves[curveId];
+        if (!curve) throw new Error(`Unknown curve in sketch: ${curveId}`);
+        if (segment.type !== curve.kind) throw new Error(`Segment type ${segment.type} does not match curve kind ${curve.kind}`);
+        validateSegment(curve.kind, segment);
+      }
+      const curves = { ...sketch.curves };
+      for (const { curveId, segment } of command.segments) {
+        curves[curveId] = { ...curves[curveId], segment };
+      }
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: { ...project.objects, [sketch.id]: { ...sketch, curves } }
+      };
+    }
+    case 'curve.split': {
+      const sketch = project.objects[command.sketchId];
+      if (!sketch || sketch.type !== 'sketch') throw new Error(`Unknown sketch: ${command.sketchId}`);
+      const curve = sketch.curves[command.curveId];
+      if (!curve) throw new Error(`Unknown curve in sketch: ${command.curveId}`);
+      if (!(command.t > 0 && command.t < 1)) throw new Error('curve.split t must be between 0 and 1 (exclusive)');
+      const parts = splitSegment(curve.segment, command.t);
+      if (!parts) throw new Error(`Curve kind ${curve.kind} cannot be split`);
+      const newId = command.newCurveId!;
+      if (sketch.curves[newId]) throw new Error(`Curve id already exists in sketch: ${newId}`);
+      const index = sketch.curveIds.indexOf(command.curveId);
+      const curveIds = [...sketch.curveIds];
+      curveIds.splice(index + 1, 0, newId);
+      const curves: SketchObject['curves'] = {
+        ...sketch.curves,
+        [curve.id]: { ...curve, segment: parts[0] },
+        [newId]: { id: newId, kind: curve.kind, closed: false, segment: parts[1], wireDiameterMm: curve.wireDiameterMm }
+      };
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: { ...project.objects, [sketch.id]: { ...sketch, curves, curveIds } }
+      };
+    }
+    case 'curve.remove': {
+      const sketch = project.objects[command.sketchId];
+      if (!sketch || sketch.type !== 'sketch') throw new Error(`Unknown sketch: ${command.sketchId}`);
+      if (!sketch.curves[command.curveId]) throw new Error(`Unknown curve in sketch: ${command.curveId}`);
+      const curves = { ...sketch.curves };
+      delete curves[command.curveId];
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: { ...project.objects, [sketch.id]: { ...sketch, curves, curveIds: sketch.curveIds.filter((id) => id !== command.curveId) } }
+      };
+    }
+    case 'curve.setWireDiameter': {
+      const sketch = project.objects[command.sketchId];
+      if (!sketch || sketch.type !== 'sketch') throw new Error(`Unknown sketch: ${command.sketchId}`);
+      const curve = sketch.curves[command.curveId];
+      if (!curve) throw new Error(`Unknown curve in sketch: ${command.curveId}`);
+      if (command.diameterMm !== undefined && (!Number.isFinite(command.diameterMm) || command.diameterMm <= 0 || command.diameterMm > 10)) {
+        throw new Error('Wire diameter must be within (0, 10] mm');
+      }
+      const updated = { ...curve };
+      if (command.diameterMm === undefined) delete updated.wireDiameterMm;
+      else updated.wireDiameterMm = command.diameterMm;
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: { ...project.objects, [sketch.id]: { ...sketch, curves: { ...sketch.curves, [curve.id]: updated } } }
+      };
+    }
+    case 'curve.transform': {
+      const sketch = project.objects[command.sketchId];
+      if (!sketch || sketch.type !== 'sketch') throw new Error(`Unknown sketch: ${command.sketchId}`);
+      if (command.curveIds.length === 0) throw new Error('curve.transform requires at least one curve');
+      const [a, b, c, d, tx, ty] = command.matrix;
+      if (![a, b, c, d, tx, ty].every(Number.isFinite)) throw new Error('curve.transform matrix must be finite');
+      const m: Affine = { a, b, c, d, tx, ty };
+      if (Math.abs(affineDet(m)) < 1e-12) throw new Error('curve.transform matrix is singular');
+      const similarity = isSimilarity(m);
+      const idSeed = command.idSeed ?? 'ops';
+      let expandCounter = 0;
+      const nextExpandedId = () => `${idSeed}_x${(expandCounter += 1)}`;
+      for (const id of command.curveIds) {
+        if (!sketch.curves[id]) throw new Error(`Unknown curve in sketch: ${id}`);
+      }
+      const curvesOut: SketchObject['curves'] = {};
+      const curveIds: ObjectId[] = [];
+      for (const curveId of sketch.curveIds) {
+        const record = sketch.curves[curveId];
+        if (!record) throw new Error(`Sketch ${sketch.id} references missing curve ${curveId}`);
+        if (!command.curveIds.includes(curveId)) {
+          curvesOut[curveId] = record;
+          curveIds.push(curveId);
+          continue;
+        }
+        if (record.segment.type === 'arc' && !similarity) {
+          const pieces = arcToCubics(record.segment).map((piece) => transformSegment(piece, m));
+          // First piece keeps the original id/kind; the rest become new curves inserted right after it.
+          curvesOut[curveId] = { ...record, kind: 'cubic', closed: false, segment: pieces[0] };
+          curveIds.push(curveId);
+          for (const piece of pieces.slice(1)) {
+            const newId = nextExpandedId();
+            curvesOut[newId] = { ...record, id: newId, kind: 'cubic', closed: false, segment: piece };
+            curveIds.push(newId);
+          }
+        } else {
+          const segment = transformSegment(record.segment, m);
+          curvesOut[curveId] = { ...record, kind: segment.type, segment };
+          curveIds.push(curveId);
+        }
+      }
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: { ...project.objects, [sketch.id]: { ...sketch, curves: curvesOut, curveIds } }
+      };
+    }
+    case 'curve.array': {
+      const sketch = project.objects[command.sketchId];
+      if (!sketch || sketch.type !== 'sketch') throw new Error(`Unknown sketch: ${command.sketchId}`);
+      if (!Number.isInteger(command.count) || command.count < 1 || command.count > 256) {
+        throw new Error('curve.array count must be an integer between 1 and 256');
+      }
+      if (![command.dx, command.dy, command.centerX, command.centerY, command.angleStepDeg].every(Number.isFinite)) {
+        throw new Error('curve.array parameters must be finite');
+      }
+      const idSeed = command.idSeed ?? 'array';
+      const curvesOut: SketchObject['curves'] = { ...sketch.curves };
+      const curveIds = [...sketch.curveIds];
+      for (let k = 1; k <= command.count; k += 1) {
+        const m: Affine =
+          command.mode === 'linear'
+            ? translate(command.dx * k, command.dy * k)
+            : rotateAbout(command.centerX, command.centerY, ((command.angleStepDeg * k) * Math.PI) / 180);
+        for (const sourceId of command.curveIds) {
+          const record = sketch.curves[sourceId];
+          if (!record) throw new Error(`Unknown curve in sketch: ${sourceId}`);
+          const newId = `${idSeed}_${k}_${sourceId.slice(-6)}`;
+          if (curvesOut[newId]) throw new Error(`Array id collision: ${newId}`);
+          curvesOut[newId] = { ...record, id: newId, segment: transformSegment(record.segment, m) };
+          curveIds.push(newId);
+        }
+      }
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: { ...project.objects, [sketch.id]: { ...sketch, curves: curvesOut, curveIds } }
+      };
+    }
+    case 'curve.offset': {
+      const sketch = project.objects[command.sketchId];
+      if (!sketch || sketch.type !== 'sketch') throw new Error(`Unknown sketch: ${command.sketchId}`);
+      const record = sketch.curves[command.curveId];
+      if (!record) throw new Error(`Unknown curve in sketch: ${command.curveId}`);
+      if (!Number.isFinite(command.distanceMm) || command.distanceMm === 0) throw new Error('Offset distance must be a non-zero finite number');
+      const d = command.distanceMm;
+      let segment: CurveSegment;
+      if (record.segment.type === 'line') {
+        const s = record.segment;
+        const dx = s.end.x - s.start.x;
+        const dy = s.end.y - s.start.y;
+        const len = Math.hypot(dx, dy);
+        if (len < 1e-9) throw new Error('Cannot offset a zero-length line');
+        const nx = (-dy / len) * d;
+        const ny = (dx / len) * d;
+        segment = { type: 'line', start: { x: s.start.x + nx, y: s.start.y + ny }, end: { x: s.end.x + nx, y: s.end.y + ny } };
+      } else if (record.segment.type === 'arc') {
+        const radiusMm = record.segment.radiusMm + Math.sign(record.segment.sweepAngleRad || 1) * d;
+        if (radiusMm <= 1e-6) throw new Error('Offset consumes the arc (radius would not stay positive)');
+        segment = { ...record.segment, radiusMm };
+      } else {
+        throw new Error('Offset of cubics is not available yet');
+      }
+      const id = command.offsetId!;
+      if (sketch.curves[id]) throw new Error(`Curve id already exists in sketch: ${id}`);
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: {
+          ...project.objects,
+          [sketch.id]: {
+            ...sketch,
+            curveIds: [...sketch.curveIds, id],
+            curves: { ...sketch.curves, [id]: { ...record, id, segment } }
+          }
+        }
+      };
+    }
+    case 'curve.fillet': {
+      const sketch = project.objects[command.sketchId];
+      if (!sketch || sketch.type !== 'sketch') throw new Error(`Unknown sketch: ${command.sketchId}`);
+      const [aId, bId] = command.curveIds;
+      if (aId === bId) throw new Error('Fillet needs two distinct curves');
+      const a = sketch.curves[aId];
+      const b = sketch.curves[bId];
+      if (!a || !b) throw new Error('Unknown curve for fillet');
+      if (a.segment.type !== 'line' || b.segment.type !== 'line') throw new Error('Fillet requires two line segments');
+      const { lineA, lineB, arc } = filletLines(a.segment, b.segment, command.radiusMm);
+      const idSeed = command.idSeed ?? 'ops';
+      const arcId = `${idSeed}_arc`;
+      if (sketch.curves[arcId]) throw new Error(`Curve id already exists in sketch: ${arcId}`);
+      const curves: SketchObject['curves'] = {
+        ...sketch.curves,
+        [aId]: { ...a, segment: lineA },
+        [bId]: { ...b, segment: lineB },
+        [arcId]: { id: arcId, kind: 'arc', closed: false, segment: arc, wireDiameterMm: a.wireDiameterMm ?? b.wireDiameterMm }
+      };
+      const index = Math.max(sketch.curveIds.indexOf(aId), sketch.curveIds.indexOf(bId));
+      const curveIds = [...sketch.curveIds.slice(0, index + 1), arcId, ...sketch.curveIds.slice(index + 1)];
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: { ...project.objects, [sketch.id]: { ...sketch, curves, curveIds } }
+      };
+    }
+    case 'curve.splitAtIntersections': {
+      const sketch = project.objects[command.sketchId];
+      if (!sketch || sketch.type !== 'sketch') throw new Error(`Unknown sketch: ${command.sketchId}`);
+      const [aId, bId] = command.curveIds;
+      if (aId === bId) throw new Error('splitAtIntersections needs two distinct curves');
+      const a = sketch.curves[aId];
+      const b = sketch.curves[bId];
+      if (!a || !b) throw new Error('Unknown curve for intersection split');
+      if (a.segment.type === 'cubic' && b.segment.type === 'cubic') {
+        throw new Error('Cubic–cubic intersections are not supported yet; split one side at a line or arc intersection first');
+      }
+      const { hits } = curveIntersections(a.segment, b.segment);
+      if (hits.length === 0) throw new Error('No intersections between the selected curves');
+      const idSeed = command.idSeed ?? 'split';
+      const tsA = [...new Set(hits.map((h) => Math.round(h.t1 * 1e9) / 1e9))].sort((x, y) => x - y);
+      const tsB = [...new Set(hits.map((h) => Math.round(h.t2 * 1e9) / 1e9))].sort((x, y) => x - y);
+      const expand = (record: SketchObject['curves'][string], ts: number[], tag: string) => {
+        const parts = splitAtMany(record.segment, ts);
+        return parts.map((segment, i) => ({
+          id: i === 0 ? record.id : `${idSeed}_${tag}${i}`,
+          record: { ...record, id: i === 0 ? record.id : `${idSeed}_${tag}${i}`, kind: segment.type, closed: false, segment }
+        }));
+      };
+      const partsA = expand(a, tsA, 'a');
+      const partsB = expand(b, tsB, 'b');
+      const replace = (ids: ObjectId[], target: ObjectId, parts: { id: string }[]) => {
+        const out: ObjectId[] = [];
+        for (const id of ids) {
+          if (id === target) for (const p of parts) out.push(p.id);
+          else out.push(id);
+        }
+        return out;
+      };
+      const curves: SketchObject['curves'] = { ...sketch.curves };
+      delete curves[aId];
+      delete curves[bId];
+      for (const p of [...partsA, ...partsB]) curves[p.id] = p.record;
+      const curveIds = replace(replace(sketch.curveIds, aId, partsA), bId, partsB);
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: { ...project.objects, [sketch.id]: { ...sketch, curves, curveIds } }
+      };
+    }
+    case 'shape.add': {
+      const sketch = project.objects[command.sketchId];
+      if (!sketch || sketch.type !== 'sketch') throw new Error(`Unknown sketch: ${command.sketchId}`);
+      const pieces = shapePieces(command.shape, command.params); // throws on invalid params
+      const idSeed = command.idSeed!;
+      const curves: SketchObject['curves'] = { ...sketch.curves };
+      const curveIds = [...sketch.curveIds];
+      pieces.forEach((piece, i) => {
+        const id = `${idSeed}_${i}` as ObjectId;
+        if (curves[id]) throw new Error(`Curve id already exists in sketch: ${id}`);
+        validateSegment(piece.kind, piece.segment);
+        curves[id] = { id, kind: piece.kind, closed: false, segment: piece.segment };
+        curveIds.push(id);
+      });
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: { ...project.objects, [sketch.id]: { ...sketch, curves, curveIds } }
+      };
+    }
+    case 'svg.import': {
+      const sketchId = command.sketchId!;
+      const featureId = command.featureId!;
+      if (project.objects[sketchId]) throw new Error(`Object id already exists: ${sketchId}`);
+      if (project.features[featureId]) throw new Error(`Feature id already exists: ${featureId}`);
+      const name = command.name.trim();
+      if (!name) throw new Error('Import name is required');
+      if (command.curves.length === 0) throw new Error('svg.import needs at least one curve');
+      if (command.curves.length > 4096) throw new Error('svg.import is limited to 4096 curves per file');
+      const idSeed = command.idSeed!;
+      const curves: SketchObject['curves'] = {};
+      const curveIds: ObjectId[] = [];
+      command.curves.forEach((curve, i) => {
+        const id = `${idSeed}_${i}` as ObjectId;
+        validateSegment(curve.kind, curve.segment);
+        curves[id] = { id, kind: curve.kind, closed: curve.closed ?? false, segment: curve.segment };
+        curveIds.push(id);
+      });
+      const sketch: SketchObject = { type: 'sketch', id: sketchId, name, curveIds, curves, confidence: 'Preview' };
+      const feature: Feature = { id: featureId, kind: 'sketch', name, objectId: sketchId, confidence: 'Preview', calculationConfidence: 'Exact' };
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objectIds: [...project.objectIds, sketchId],
+        objects: { ...project.objects, [sketchId]: sketch },
+        featureIds: [...project.featureIds, featureId],
+        features: { ...project.features, [featureId]: feature }
+      };
+    }
+    case 'curves.paste': {
+      const sketch = project.objects[command.sketchId];
+      if (!sketch || sketch.type !== 'sketch') throw new Error(`Unknown sketch: ${command.sketchId}`);
+      if (command.curves.length === 0) throw new Error('curves.paste needs at least one curve');
+      if (command.curves.length > 512) throw new Error('curves.paste is limited to 512 curves');
+      if (![command.offsetX, command.offsetY].every(Number.isFinite)) throw new Error('curves.paste offsets must be finite');
+      const idSeed = command.idSeed!;
+      const translateSeg = (segment: CurveSegment): CurveSegment => {
+        const dx = command.offsetX;
+        const dy = command.offsetY;
+        if (segment.type === 'line') {
+          return { ...segment, start: { x: segment.start.x + dx, y: segment.start.y + dy }, end: { x: segment.end.x + dx, y: segment.end.y + dy } };
+        }
+        if (segment.type === 'arc') return { ...segment, center: { x: segment.center.x + dx, y: segment.center.y + dy } };
+        return {
+          type: 'cubic',
+          p0: { x: segment.p0.x + dx, y: segment.p0.y + dy },
+          p1: { x: segment.p1.x + dx, y: segment.p1.y + dy },
+          p2: { x: segment.p2.x + dx, y: segment.p2.y + dy },
+          p3: { x: segment.p3.x + dx, y: segment.p3.y + dy }
+        };
+      };
+      const curves: SketchObject['curves'] = { ...sketch.curves };
+      const curveIds = [...sketch.curveIds];
+      command.curves.forEach((curve, i) => {
+        const id = `${idSeed}_${i}` as ObjectId;
+        if (curves[id]) throw new Error(`Curve id already exists in sketch: ${id}`);
+        const segment = translateSeg(curve.segment);
+        validateSegment(curve.kind, segment);
+        const record = { id, kind: curve.kind, closed: curve.closed ?? false, segment } as SketchObject['curves'][string];
+        if (curve.wireDiameterMm !== undefined) record.wireDiameterMm = curve.wireDiameterMm;
+        curves[id] = record;
+        curveIds.push(id);
+      });
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: { ...project.objects, [sketch.id]: { ...sketch, curves, curveIds } }
+      };
+    }
+    case 'curve.setVisible': {
+      const sketch = project.objects[command.sketchId];
+      if (!sketch || sketch.type !== 'sketch') throw new Error(`Unknown sketch: ${command.sketchId}`);
+      const curve = sketch.curves[command.curveId];
+      if (!curve) throw new Error(`Unknown curve in sketch: ${command.curveId}`);
+      const next = { ...curve };
+      if (command.visible) delete next.visible;
+      else next.visible = false;
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: { ...project.objects, [sketch.id]: { ...sketch, curves: { ...sketch.curves, [curve.id]: next } } }
+      };
+    }
+    case 'material.batch.add': {
+      const id = command.batchId!;
+      if (project.materials[id]) throw new Error(`Material id already exists: ${id}`);
+      const batch: WireBatch = { ...command.batch, id };
+      validateWireBatch(batch);
+      return { ...project, modifiedAt: command.at, materials: { ...project.materials, [id]: batch } };
+    }
+    case 'calibration.add': {
+      const id = command.calibrationId!;
+      if (project.calibrations[id]) throw new Error(`Calibration id already exists: ${id}`);
+      const range = command.calibration.diameterRangeMm;
+      if (!Number.isFinite(range.min) || !Number.isFinite(range.max) || range.min <= 0 || range.max <= range.min) {
+        throw new Error('Calibration diameter range must be positive with max > min');
+      }
+      if (!command.calibration.materialFamily.trim()) throw new Error('Calibration materialFamily is required');
+      const calibration: CalibrationSet = { ...command.calibration, id };
+      return { ...project, modifiedAt: command.at, calibrations: { ...project.calibrations, [id]: calibration } };
+    }
+    case 'export.add': {
+      const id = command.exportId!;
+      if (project.exports[id]) throw new Error(`Export id already exists: ${id}`);
+      const manifest: ExportManifest = { ...command.manifest, id };
+      return {
+        ...project,
+        modifiedAt: command.at,
+        exportIds: [...project.exportIds, id],
+        exports: { ...project.exports, [id]: manifest }
+      };
+    }
+    case 'strand.add': {
+      const strandId = command.strandId!;
+      const featureId = command.featureId!;
+      const sketch = project.objects[command.sketchId];
+      if (!sketch || sketch.type !== 'sketch') throw new Error(`Unknown sketch: ${command.sketchId}`);
+      if (command.materialBatchId && !project.materials[command.materialBatchId]) {
+        throw new Error(`Unknown material batch: ${command.materialBatchId}`);
+      }
+      if (project.objects[strandId]) throw new Error(`Object id already exists: ${strandId}`);
+      const name = (command.name ?? `${sketch.name} strand`).trim();
+      const strand: StrandObject = {
+        type: 'strand',
+        id: strandId,
+        name,
+        sketchId: command.sketchId,
+        materialBatchId: command.materialBatchId,
+        confidence: 'Preview'
+      };
+      const feature: Feature = {
+        id: featureId,
+        kind: 'strand',
+        name,
+        objectId: strandId,
+        confidence: 'Preview',
+        calculationConfidence: 'Exact'
+      };
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objectIds: [...project.objectIds, strandId],
+        objects: { ...project.objects, [strandId]: strand },
+        featureIds: [...project.featureIds, featureId],
+        features: { ...project.features, [featureId]: feature }
+      };
+    }
+    case 'sketch.mirrorX': {
+      const source = project.objects[command.sourceSketchId];
+      if (!source || source.type !== 'sketch') throw new Error(`Unknown sketch: ${command.sourceSketchId}`);
+      const targetId = command.targetSketchId!;
+      const featureId = command.featureId!;
+      if (project.objects[targetId]) throw new Error(`Object id already exists: ${targetId}`);
+      const name = (command.name ?? `${source.name} mirrored`).trim();
+      const curves: SketchObject['curves'] = {};
+      const curveIds: ObjectId[] = [];
+      for (const curveId of source.curveIds) {
+        const curve = source.curves[curveId];
+        const mirroredId = `crv_${targetId}_${curveId}`;
+        curveIds.push(mirroredId);
+        curves[mirroredId] = { ...curve, id: mirroredId, segment: mirrorSegmentX(curve.segment) };
+      }
+      const target: SketchObject = {
+        type: 'sketch',
+        id: targetId,
+        name,
+        curveIds,
+        curves,
+        confidence: 'Preview'
+      };
+      const feature: Feature = { id: featureId, kind: 'sketch', name, objectId: targetId, confidence: 'Preview', calculationConfidence: 'Exact' };
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objectIds: [...project.objectIds, targetId],
+        objects: { ...project.objects, [targetId]: target },
+        featureIds: [...project.featureIds, featureId],
+        features: { ...project.features, [featureId]: feature }
+      };
+    }
+    case 'jig.generate': {
+      const jigId = command.jigId!;
+      const featureId = command.featureId!;
+      const sketch = project.objects[command.sketchId];
+      if (!sketch || sketch.type !== 'sketch') throw new Error(`Unknown sketch: ${command.sketchId}`);
+      if (project.jigs[jigId]) throw new Error(`Jig id already exists: ${jigId}`);
+      const options = {
+        ...DEFAULT_JIG_OPTIONS,
+        marginMm: command.marginMm ?? DEFAULT_JIG_OPTIONS.marginMm,
+        pegSpacingMm: command.pegSpacingMm ?? DEFAULT_JIG_OPTIONS.pegSpacingMm
+      };
+      if (options.marginMm <= 0 || options.pegSpacingMm <= options.pegDiameterMm) {
+        throw new Error('Jig margin must be positive and peg spacing must exceed peg diameter');
+      }
+      const generated = generateJigFromSketch(sketch, jigId, options);
+      const jig: JigBoard = {
+        type: 'jigBoard',
+        id: jigId,
+        name: (command.name ?? `${sketch.name} jig`).trim(),
+        boardThicknessMm: options.boardThicknessMm,
+        pegDiameterMm: options.pegDiameterMm,
+        widthMm: generated.widthMm,
+        heightMm: generated.heightMm,
+        pegIds: generated.pegs.map((p) => p.id),
+        pegs: Object.fromEntries(generated.pegs.map((p) => [p.id, p])),
+        operations: generated.operations,
+        confidence: 'Preview'
+      };
+      const feature: Feature = { id: featureId, kind: 'jig', name: jig.name, objectId: jigId, confidence: 'Preview' };
+      return {
+        ...project,
+        modifiedAt: command.at,
+        jigs: { ...project.jigs, [jigId]: jig },
+        featureIds: [...project.featureIds, featureId],
+        features: { ...project.features, [featureId]: feature }
+      };
+    }
+    case 'product.generate': {
+      const sketchId = command.sketchId!;
+      const strandId = command.strandId!;
+      const sketchFeatureId = command.sketchFeatureId!;
+      const strandFeatureId = command.strandFeatureId!;
+      if (project.objects[sketchId]) throw new Error(`Object id already exists: ${sketchId}`);
+      if (project.objects[strandId]) throw new Error(`Object id already exists: ${strandId}`);
+      if (command.materialBatchId && !project.materials[command.materialBatchId]) throw new Error(`Unknown material batch: ${command.materialBatchId}`);
+      const spec = generateProductSpec(command.kind, command.params, command.name);
+      const curves: SketchObject['curves'] = {};
+      const curveIds: ObjectId[] = [];
+      spec.curves.forEach((curveSpec, index) => {
+        const curveId = `crv_${sketchId}_${index + 1}`;
+        curveIds.push(curveId);
+        curves[curveId] = { id: curveId, kind: curveSpec.kind, closed: curveSpec.closed, segment: curveSpec.segment };
+      });
+      const sketch: SketchObject = { type: 'sketch', id: sketchId, name: spec.name, curveIds, curves, confidence: 'Preview' };
+      const strand: StrandObject = { type: 'strand', id: strandId, name: `${spec.name} strand`, sketchId, materialBatchId: command.materialBatchId, confidence: 'Preview' };
+      const sketchFeature: Feature = { id: sketchFeatureId, kind: 'sketch', name: spec.name, objectId: sketchId, confidence: 'Preview', calculationConfidence: 'Exact' };
+      const strandFeature: Feature = { id: strandFeatureId, kind: 'strand', name: strand.name, objectId: strandId, confidence: 'Preview', calculationConfidence: 'Exact' };
+      let next: Project = {
+        ...project,
+        modifiedAt: command.at,
+        objectIds: [...project.objectIds, sketchId, strandId],
+        objects: { ...project.objects, [sketchId]: sketch, [strandId]: strand },
+        featureIds: [...project.featureIds, sketchFeatureId, strandFeatureId],
+        features: { ...project.features, [sketchFeatureId]: sketchFeature, [strandFeatureId]: strandFeature }
+      };
+      if (command.jig) {
+        const jigId = command.jigId!;
+        const jigFeatureId = command.jigFeatureId!;
+        if (next.jigs[jigId]) throw new Error(`Jig id already exists: ${jigId}`);
+        const generated = generateJigFromSketch(sketch, jigId, DEFAULT_JIG_OPTIONS);
+        const jig: JigBoard = {
+          type: 'jigBoard',
+          id: jigId,
+          name: `${spec.name} jig`,
+          boardThicknessMm: DEFAULT_JIG_OPTIONS.boardThicknessMm,
+          pegDiameterMm: DEFAULT_JIG_OPTIONS.pegDiameterMm,
+          widthMm: generated.widthMm,
+          heightMm: generated.heightMm,
+          pegIds: generated.pegs.map((p) => p.id),
+          pegs: Object.fromEntries(generated.pegs.map((p) => [p.id, p])),
+          operations: generated.operations,
+          confidence: 'Preview'
+        };
+        const jigFeature: Feature = { id: jigFeatureId, kind: 'jig', name: jig.name, objectId: jigId, confidence: 'Preview' };
+        next = {
+          ...next,
+          jigs: { ...next.jigs, [jigId]: jig },
+          featureIds: [...next.featureIds, jigFeatureId],
+          features: { ...next.features, [jigFeatureId]: jigFeature }
+        };
+      }
+      return next;
+    }
+    case 'weave.generate': {
+      const weaveId = command.weaveId!;
+      const featureId = command.featureId!;
+      if (project.objects[weaveId]) throw new Error(`Object id already exists: ${weaveId}`);
+      const generated = generateWeave(weaveId, {
+        widthMm: command.widthMm,
+        heightMm: command.heightMm,
+        warpCount: command.warpCount,
+        weftCount: command.weftCount,
+        wireDiameterMm: command.wireDiameterMm,
+        pattern: command.pattern
+      });
+      const weave: WeaveObject = {
+        type: 'weave',
+        id: weaveId,
+        name: command.name ?? `Weave ${command.widthMm}x${command.heightMm} mm`,
+        widthMm: command.widthMm,
+        heightMm: command.heightMm,
+        warpCount: command.warpCount,
+        weftCount: command.weftCount,
+        wireDiameterMm: command.wireDiameterMm,
+        pattern: command.pattern,
+        crossingIds: generated.crossings.map((c) => c.id),
+        crossings: Object.fromEntries(generated.crossings.map((c) => [c.id, c])),
+        confidence: 'Preview'
+      };
+      const feature: Feature = { id: featureId, kind: 'weave', name: weave.name, objectId: weaveId, confidence: 'Preview', calculationConfidence: 'Exact' };
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objectIds: [...project.objectIds, weaveId],
+        objects: { ...project.objects, [weaveId]: weave },
+        featureIds: [...project.featureIds, featureId],
+        features: { ...project.features, [featureId]: feature }
+      };
+    }
+    case 'fixture.add': {
+      const id = command.fixtureId!;
+      if (project.fixtures[id]) throw new Error(`Fixture id already exists: ${id}`);
+      const fixture: CalibrationFixture = { ...command.fixture, id };
+      if (!fixture.name.trim()) throw new Error('Fixture name is required');
+      return { ...project, modifiedAt: command.at, fixtures: { ...project.fixtures, [id]: fixture } };
+    }
+    case 'calibration.measurement.add': {
+      const id = command.measurementId!;
+      if (project.measurements[id]) throw new Error(`Measurement id already exists: ${id}`);
+      if (!project.materials[command.measurement.materialBatchId]) throw new Error(`Unknown material batch: ${command.measurement.materialBatchId}`);
+      if (!project.fixtures[command.measurement.fixtureId]) throw new Error(`Unknown fixture: ${command.measurement.fixtureId}`);
+      if (command.measurement.calibrationSetId && !project.calibrations[command.measurement.calibrationSetId]) {
+        throw new Error(`Unknown calibration set: ${command.measurement.calibrationSetId}`);
+      }
+      const measurement: CalibrationMeasurement = { ...command.measurement, id, createdAt: command.measurement.createdAt || command.at };
+      return { ...project, modifiedAt: command.at, measurements: { ...project.measurements, [id]: measurement } };
+    }
+    case 'calibration.measurement.setValidity': {
+      const measurement = project.measurements[command.measurementId];
+      if (!measurement) throw new Error(`Unknown measurement: ${command.measurementId}`);
+      const updated: CalibrationMeasurement = { ...measurement, valid: command.valid, rejectionReason: command.valid ? undefined : command.rejectionReason };
+      return { ...project, modifiedAt: command.at, measurements: { ...project.measurements, [command.measurementId]: updated } };
+    }
+    case 'physicalTest.specimen.add': {
+      const id = command.specimenId!;
+      if (project.specimens[id]) throw new Error(`Specimen id already exists: ${id}`);
+      if (!project.materials[command.specimen.materialBatchId]) throw new Error(`Unknown material batch: ${command.specimen.materialBatchId}`);
+      if (command.specimen.strandId && (!project.objects[command.specimen.strandId] || project.objects[command.specimen.strandId]?.type !== 'strand')) {
+        throw new Error(`Unknown strand: ${command.specimen.strandId}`);
+      }
+      const specimen: PhysicalTestSpecimen = { ...command.specimen, id, createdAt: command.specimen.createdAt || command.at };
+      return { ...project, modifiedAt: command.at, specimens: { ...project.specimens, [id]: specimen } };
+    }
+    case 'physicalTest.result.record': {
+      const id = command.resultId!;
+      const specimen = project.specimens[command.specimenId];
+      if (!specimen) throw new Error(`Unknown specimen: ${command.specimenId}`);
+      if (project.testResults[id]) throw new Error(`Test result id already exists: ${id}`);
+      const expected = specimen.expected?.value;
+      const error = expected !== undefined ? command.measuredValue - expected : undefined;
+      const withinTolerance = error !== undefined ? Math.abs(error) <= project.tolerances.fabricationMm : undefined;
+      if (command.accepted && withinTolerance === false) {
+        throw new Error(`Cannot accept result outside fabrication tolerance: error ${error} mm > ${project.tolerances.fabricationMm} mm`);
+      }
+      const result: PhysicalTestResult = {
+        id,
+        specimenId: command.specimenId,
+        measuredValue: command.measuredValue,
+        unit: command.unit,
+        expectedValue: expected,
+        error,
+        withinTolerance,
+        accepted: command.accepted,
+        reason: command.reason,
+        recordedAt: command.at
+      };
+      return { ...project, modifiedAt: command.at, testResults: { ...project.testResults, [id]: result } };
+    }
+    case 'feature.setReleaseLabel': {
+      assertCanSetReleaseLabel(project, command.featureId, command.label);
+      const feature = project.features[command.featureId];
+      return { ...project, modifiedAt: command.at, features: { ...project.features, [command.featureId]: { ...feature, confidence: command.label } } };
+    }
+  }
+}

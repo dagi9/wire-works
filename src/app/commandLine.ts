@@ -1,0 +1,495 @@
+import type { Command } from '../document/commands';
+import type { ObjectId } from '../domain/ids';
+import { degreesToRadians } from '../domain/units';
+
+export type ParseResult =
+  | { ok: true; command: Omit<Command, 'projectId' | 'at'> }
+  | { ok: false; error: string };
+
+const ACTIVE = '@active';
+
+export function parseCommandLine(input: string, now = new Date().toISOString()): ParseResult & { at: string } {
+  const at = now;
+  const text = input.trim();
+  if (!text) return { ok: false, error: 'Empty command', at };
+
+  const nameMatch = text.match(/^name\s+(.+)$/i);
+  if (nameMatch) {
+    return { ok: true, at, command: { type: 'project.setName', name: nameMatch[1].trim() } as any };
+  }
+
+  const tolMatch = text.match(/^tol\s+(modelling|fabrication|print)\s+(\d+(?:\.\d+)?)$/i);
+  if (tolMatch) {
+    const key = tolMatch[1].toLowerCase();
+    const value = Number(tolMatch[2]);
+    const keys = {
+      modelling: 'modellingMm',
+      fabrication: 'fabricationMm',
+      print: 'printScaleMmPer100Mm'
+    } as const;
+    return {
+      ok: true,
+      at,
+      command: { type: 'project.setTolerance', key: keys[key as keyof typeof keys], value } as any
+    };
+  }
+
+  const curveSplitMatch = text.match(/^curve\s+split\s+(\S+)(?:\s+([\d.]+))?$/i);
+  if (curveSplitMatch) {
+    const t = curveSplitMatch[2] === undefined ? 0.5 : Number(curveSplitMatch[2]);
+    if (!Number.isFinite(t) || t <= 0 || t >= 1) return { ok: false, error: 'curve split t must be between 0 and 1 (exclusive)', at };
+    return { ok: true, at, command: { type: 'curve.split', sketchId: ACTIVE, curveId: curveSplitMatch[1], t } as any };
+  }
+
+  const curveOffsetMatch = text.match(/^curve\s+offset\s+(\S+)\s+(-?\d+(?:\.\d+)?)$/i);
+  if (curveOffsetMatch) {
+    const distanceMm = Number(curveOffsetMatch[2]);
+    if (!Number.isFinite(distanceMm) || distanceMm === 0) return { ok: false, error: 'offset distance must be non-zero', at };
+    return { ok: true, at, command: { type: 'curve.offset', sketchId: ACTIVE, curveId: curveOffsetMatch[1], distanceMm } as any };
+  }
+
+  const curveFilletMatch = text.match(/^curve\s+fillet\s+(\S+)\s+(\S+)\s+(\d+(?:\.\d+)?)$/i);
+  if (curveFilletMatch) {
+    const radiusMm = Number(curveFilletMatch[3]);
+    if (!Number.isFinite(radiusMm) || radiusMm <= 0) return { ok: false, error: 'fillet radius must be positive', at };
+    return { ok: true, at, command: { type: 'curve.fillet', sketchId: ACTIVE, curveIds: [curveFilletMatch[1], curveFilletMatch[2]], radiusMm } as any };
+  }
+
+  const curveSplitAtMatch = text.match(/^curve\s+splitat\s+(\S+)\s+(\S+)$/i);
+  if (curveSplitAtMatch) {
+    return { ok: true, at, command: { type: 'curve.splitAtIntersections', sketchId: ACTIVE, curveIds: [curveSplitAtMatch[1], curveSplitAtMatch[2]] } as any };
+  }
+
+  const curveDeleteMatch = text.match(/^curve\s+delete\s+(\S+)$/i);
+  if (curveDeleteMatch) {
+    return { ok: true, at, command: { type: 'curve.remove', sketchId: ACTIVE, curveId: curveDeleteMatch[1] } as any };
+  }
+
+  const curveWireMatch = text.match(/^curve\s+wire\s+(\S+)\s+(off|\d+(?:\.\d+)?)$/i);
+  if (curveWireMatch) {
+    const raw = curveWireMatch[2].toLowerCase();
+    const diameterMm = raw === 'off' ? undefined : Number(raw);
+    if (diameterMm !== undefined && (!Number.isFinite(diameterMm) || diameterMm <= 0 || diameterMm > 10)) {
+      return { ok: false, error: 'wire diameter must be within (0, 10] mm', at };
+    }
+    return { ok: true, at, command: { type: 'curve.setWireDiameter', sketchId: ACTIVE, curveId: curveWireMatch[1], diameterMm } as any };
+  }
+
+  const shapeMatch = text.match(/^shape\s+(rect|ellipse|polygon|star)\s+(.+)$/i);
+  if (shapeMatch) {
+    const kind = shapeMatch[1].toLowerCase() as 'rect' | 'ellipse' | 'polygon' | 'star';
+    const nums = shapeMatch[2].trim().split(/\s+/).map(Number);
+    if (nums.some((v) => !Number.isFinite(v))) return { ok: false, error: 'shape expects finite numbers', at };
+    const need: Record<string, number> = { rect: 4, ellipse: 4, polygon: 3, star: 4 };
+    const max: Record<string, number> = { rect: 4, ellipse: 4, polygon: 4, star: 5 };
+    if (nums.length < need[kind] || nums.length > max[kind]) {
+      return { ok: false, error: `shape ${kind} expects ${need[kind]}${max[kind] > need[kind] ? `–${max[kind]}` : ''} numbers (cx cy …)`, at };
+    }
+    const [cx, cy, a, b, c] = nums;
+    let params: Record<string, number>;
+    if (kind === 'rect') params = { cx, cy, w: a, h: b };
+    else if (kind === 'ellipse') params = { cx, cy, rx: a, ry: b };
+    else if (kind === 'polygon') params = { cx, cy, r: a, sides: c ?? 6 };
+    else params = { cx, cy, r: a, rInner: b, points: c ?? 5 };
+    return { ok: true, at, command: { type: 'shape.add', sketchId: ACTIVE, shape: kind, params } as any };
+  }
+
+  const paramMatch = text.match(/^param\s+([A-Za-z_]\w*)\s*=\s*(.+)$/);
+  if (paramMatch) {
+    return {
+      ok: true,
+      at,
+      command: { type: 'parameter.add', name: paramMatch[1], expression: paramMatch[2].trim() } as any
+    };
+  }
+
+  const materialMatch = text.match(/^material\s+(.+)$/i);
+  if (materialMatch) {
+    const kv = parseKeyValues(materialMatch[1]);
+    if (!kv.ok) return { ok: false, error: kv.error, at };
+    const required = ['supplier', 'product', 'lot', 'alloy', 'temper', 'surface', 'nominal'] as const;
+    for (const key of required) {
+      if (!kv.values[key]) return { ok: false, error: `material requires ${key}=...`, at };
+    }
+    const temper = kv.values.temper as string;
+    const surface = kv.values.surface as string;
+    if (!['dead-soft', 'half-hard', 'full-hard', 'unknown'].includes(temper)) {
+      return { ok: false, error: `Unsupported temper: ${temper}`, at };
+    }
+    if (!['bare', 'coated'].includes(surface)) return { ok: false, error: `Unsupported surface: ${surface}`, at };
+    const nominal = Number(kv.values.nominal);
+    const batch = {
+      supplier: kv.values.supplier!,
+      productName: kv.values.product!,
+      lot: kv.values.lot!,
+      alloy: kv.values.alloy!,
+      temper,
+      surface,
+      nominalDiameterMm: nominal,
+      measuredDiameterMm: kv.values.measured !== undefined ? Number(kv.values.measured) : undefined,
+      ovalityMm: kv.values.ovality !== undefined ? Number(kv.values.ovality) : undefined,
+      measuredMassPerMeterG: kv.values.mass !== undefined ? Number(kv.values.mass) : undefined,
+      coating: kv.values.coating,
+      purchasedAt: kv.values.purchasedAt,
+      notes: kv.values.notes
+    } as any;
+    return { ok: true, at, command: { type: 'material.batch.add', batch } as any };
+  }
+
+  const calibrationMatch = text.match(/^calibration\s+(\S+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+([A-Za-z,-]+)(?:\s+([A-Za-z,-]+))?$/i);
+  if (calibrationMatch) {
+    const surfaces = calibrationMatch[4].split(',').map((s) => s.trim().toLowerCase());
+    if (surfaces.some((s) => !['bare', 'coated'].includes(s))) {
+      return { ok: false, error: `calibration surfaces must be bare/coated: ${calibrationMatch[4]}`, at };
+    }
+    const tempers = calibrationMatch[5]?.split(',').map((s) => s.trim().toLowerCase());
+    if (tempers?.some((s) => !['dead-soft', 'half-hard', 'full-hard', 'unknown'].includes(s))) {
+      return { ok: false, error: `calibration tempers must be dead-soft/half-hard/full-hard/unknown: ${calibrationMatch[5]}`, at };
+    }
+    return {
+      ok: true,
+      at,
+      command: {
+        type: 'calibration.add',
+        calibration: {
+          version: 1,
+          materialFamily: calibrationMatch[1],
+          diameterRangeMm: { min: Number(calibrationMatch[2]), max: Number(calibrationMatch[3]) },
+          surfaces: surfaces as any,
+          tempers: tempers as any,
+          createdAt: at,
+          measurements: []
+        }
+      } as any
+    };
+  }
+
+  const strandMatch = text.match(/^strand(?:\s+(.+))?$/i);
+  if (strandMatch) {
+    const rest = (strandMatch[1] ?? '').trim();
+    const tokens = rest ? rest.split(/\s+/) : [];
+    let sketchId = ACTIVE;
+    let name: string | undefined;
+    if (tokens[0]?.startsWith('sk_')) {
+      sketchId = tokens[0];
+      name = tokens.slice(1).join(' ') || undefined;
+    } else if (rest) {
+      name = rest;
+    }
+    return { ok: true, at, command: { type: 'strand.add', sketchId, name } as any };
+  }
+
+  const mirrorMatch = text.match(/^mirror(?:\s+(.+))?$/i);
+  if (mirrorMatch) {
+    const rest = (mirrorMatch[1] ?? '').trim();
+    const tokens = rest ? rest.split(/\s+/) : [];
+    let sourceSketchId = ACTIVE;
+    let name: string | undefined;
+    if (tokens[0]?.startsWith('sk_')) {
+      sourceSketchId = tokens[0];
+      name = tokens.slice(1).join(' ') || undefined;
+    } else if (rest) {
+      name = rest;
+    }
+    return { ok: true, at, command: { type: 'sketch.mirrorX', sourceSketchId, name } as any };
+  }
+
+  const productMatch = text.match(/^(ring|pendant|cuff|weave)\s+(.+)$/i);
+  if (productMatch) {
+    const kind = productMatch[1].toLowerCase();
+    const kv = parseKeyValues(productMatch[2]);
+    if (!kv.ok) return { ok: false, error: kv.error, at };
+    if (kind === 'weave') {
+      const required = ['width', 'height', 'warp', 'weft', 'wire'] as const;
+      for (const key of required) if (kv.values[key] === undefined) return { ok: false, error: `weave requires ${key}=...`, at };
+      const pattern = (kv.values.pattern ?? 'plain').toLowerCase();
+      if (!['plain', 'twill2'].includes(pattern)) return { ok: false, error: `Unsupported weave pattern: ${pattern}`, at };
+      return {
+        ok: true,
+        at,
+        command: {
+          type: 'weave.generate',
+          name: kv.values.name,
+          widthMm: Number(kv.values.width),
+          heightMm: Number(kv.values.height),
+          warpCount: Number(kv.values.warp),
+          weftCount: Number(kv.values.weft),
+          wireDiameterMm: Number(kv.values.wire),
+          pattern
+        } as any
+      };
+    }
+    const params: Record<string, number> = {};
+    for (const [key, value] of Object.entries(kv.values)) {
+      if (key === 'name' || key === 'material' || key === 'jig') continue;
+      const n = Number(value);
+      if (!Number.isFinite(n)) return { ok: false, error: `${kind} parameter ${key} must be numeric`, at };
+      params[key] = n;
+    }
+    const jigValue = (kv.values.jig ?? 'false').toLowerCase();
+    if (!['true', 'false'].includes(jigValue)) return { ok: false, error: 'jig must be true or false', at };
+    return {
+      ok: true,
+      at,
+      command: {
+        type: 'product.generate',
+        kind,
+        name: kv.values.name,
+        params,
+        materialBatchId: kv.values.material,
+        jig: jigValue === 'true'
+      } as any
+    };
+  }
+
+  const fixtureMatch = text.match(/^fixture\s+(\S+)\s+(\S+)(?:\s+(.+))?$/i);
+  if (fixtureMatch) {
+    const type = fixtureMatch[2].toLowerCase();
+    const allowed = ['mandrel', 'angle-bend', 'coil', 'pull-through', 'surface', 'other'];
+    if (!allowed.includes(type)) return { ok: false, error: `Unknown fixture type: ${type}`, at };
+    let mandrelDiametersMm: number[] | undefined;
+    const kv: any = fixtureMatch[3] ? parseKeyValues(fixtureMatch[3]) : { ok: true, values: {} };
+    if (!kv.ok) return { ok: false, error: kv.error, at };
+    if (kv.values.mandrels) mandrelDiametersMm = kv.values.mandrels.split(',').map(Number);
+    return {
+      ok: true,
+      at,
+      command: { type: 'fixture.add', fixture: { name: fixtureMatch[1], type: type as any, mandrelDiametersMm, notes: kv.values.notes } } as any
+    };
+  }
+
+  const measureMatch = text.match(/^measure\s+(.+)$/i);
+  if (measureMatch) {
+    const kv = parseKeyValues(measureMatch[1]);
+    if (!kv.ok) return { ok: false, error: kv.error, at };
+    const required = ['batch', 'fixture', 'type', 'date', 'operator', 'specimen', 'method'] as const;
+    for (const key of required) if (!kv.values[key]) return { ok: false, error: `measure requires ${key}=...`, at };
+    const raw: Record<string, number | string> = {};
+    const derived: Record<string, number> = {};
+    for (const [key, value] of Object.entries(kv.values)) {
+      if (key.startsWith('raw_')) raw[key.slice(4)] = Number.isFinite(Number(value)) ? Number(value) : value;
+      if (key.startsWith('derived_')) derived[key.slice(8)] = Number(value);
+    }
+    return {
+      ok: true,
+      at,
+      command: {
+        type: 'calibration.measurement.add',
+        measurement: {
+          calibrationSetId: kv.values.calibration,
+          materialBatchId: kv.values.batch,
+          fixtureId: kv.values.fixture,
+          testType: kv.values.type as any,
+          date: kv.values.date,
+          operator: kv.values.operator,
+          specimenId: kv.values.specimen,
+          method: kv.values.method,
+          raw,
+          derived,
+          valid: (kv.values.valid ?? 'true').toLowerCase() !== 'false',
+          createdAt: at
+        }
+      } as any
+    };
+  }
+
+  const measureReject = text.match(/^measure\s+reject\s+(msr_\S+)\s+(.+)$/i);
+  if (measureReject) {
+    return { ok: true, at, command: { type: 'calibration.measurement.setValidity', measurementId: measureReject[1], valid: false, rejectionReason: measureReject[2] } as any };
+  }
+
+  const specimenMatch = text.match(/^specimen\s+(.+)$/i);
+  if (specimenMatch) {
+    const kv = parseKeyValues(specimenMatch[1]);
+    if (!kv.ok) return { ok: false, error: kv.error, at };
+    if (!kv.values.batch) return { ok: false, error: 'specimen requires batch=...', at };
+    return {
+      ok: true,
+      at,
+      command: {
+        type: 'physicalTest.specimen.add',
+        specimen: {
+          description: kv.values.desc ?? 'physical test specimen',
+          strandId: kv.values.strand,
+          featureId: kv.values.feature,
+          materialBatchId: kv.values.batch,
+          calibrationSetId: kv.values.calibration,
+          expected: kv.values.expected !== undefined ? { value: Number(kv.values.expected), unit: kv.values.unit ?? 'mm', confidence: (kv.values.confidence as any) ?? 'Heuristic' } : undefined,
+          createdAt: at
+        }
+      } as any
+    };
+  }
+
+  const testResultMatch = text.match(/^test\s+result\s+(spc_\S+)\s+(.+)$/i);
+  if (testResultMatch) {
+    const kv = parseKeyValues(testResultMatch[2]);
+    if (!kv.ok) return { ok: false, error: kv.error, at };
+    if (kv.values.value === undefined) return { ok: false, error: 'test result requires value=...', at };
+    return {
+      ok: true,
+      at,
+      command: {
+        type: 'physicalTest.result.record',
+        specimenId: testResultMatch[1],
+        measuredValue: Number(kv.values.value),
+        unit: kv.values.unit ?? 'mm',
+        accepted: (kv.values.accepted ?? 'false').toLowerCase() === 'true',
+        reason: kv.values.reason
+      } as any
+    };
+  }
+
+  const releaseMatch = text.match(/^release\s+(feat_\S+)\s+(Preview|ManufacturingValidated)$/i);
+  if (releaseMatch) {
+    return { ok: true, at, command: { type: 'feature.setReleaseLabel', featureId: releaseMatch[1], label: releaseMatch[2] as any } as any };
+  }
+
+  const jigMatch = text.match(/^jig(?:\s+(.+))?$/i);
+  if (jigMatch) {
+    const rest = (jigMatch[1] ?? '').trim();
+    const tokens = rest ? rest.split(/\s+/) : [];
+    let sketchId = ACTIVE;
+    let name: string | undefined;
+    if (tokens[0]?.startsWith('sk_')) {
+      sketchId = tokens[0];
+      name = tokens.slice(1).join(' ') || undefined;
+    } else if (rest) {
+      name = rest;
+    }
+    return { ok: true, at, command: { type: 'jig.generate', sketchId, name } as any };
+  }
+
+  const sketchMatch = text.match(/^sketch\s+(.+)$/i);
+  if (sketchMatch) {
+    return { ok: true, at, command: { type: 'sketch.add', name: sketchMatch[1].trim() } as any };
+  }
+
+  const renameMatch = text.match(/^rename\s+(sk_\S+)\s+(.+)$/i);
+  if (renameMatch) {
+    return { ok: true, at, command: { type: 'sketch.rename', sketchId: renameMatch[1], name: renameMatch[2].trim() } as any };
+  }
+
+  const lineMatch = curveTokens(text, 'line', 4);
+  if (lineMatch.ok) {
+    const [x1, y1, x2, y2] = lineMatch.nums;
+    return {
+      ok: true,
+      at,
+      command: {
+        type: 'curve.add',
+        sketchId: lineMatch.sketchId,
+        kind: 'line',
+        segment: { type: 'line', start: { x: x1, y: y1 }, end: { x: x2, y: y2 } }
+      } as any
+    };
+  }
+  if (lineMatch.error) return { ok: false, error: lineMatch.error, at };
+
+  const circleMatch = curveTokens(text, 'circle', 3);
+  if (circleMatch.ok) {
+    const [cx, cy, r] = circleMatch.nums;
+    return {
+      ok: true,
+      at,
+      command: {
+        type: 'curve.add',
+        sketchId: circleMatch.sketchId,
+        kind: 'arc',
+        closed: true,
+        segment: { type: 'arc', center: { x: cx, y: cy }, radiusMm: r, startAngleRad: 0, sweepAngleRad: 2 * Math.PI }
+      } as any
+    };
+  }
+  if (circleMatch.error) return { ok: false, error: circleMatch.error, at };
+
+  const arcMatch = curveTokens(text, 'arc', 5);
+  if (arcMatch.ok) {
+    const [cx, cy, r, startDeg, sweepDeg] = arcMatch.nums;
+    return {
+      ok: true,
+      at,
+      command: {
+        type: 'curve.add',
+        sketchId: arcMatch.sketchId,
+        kind: 'arc',
+        segment: {
+          type: 'arc',
+          center: { x: cx, y: cy },
+          radiusMm: r,
+          startAngleRad: degreesToRadians(startDeg),
+          sweepAngleRad: degreesToRadians(sweepDeg)
+        }
+      } as any
+    };
+  }
+  if (arcMatch.error) return { ok: false, error: arcMatch.error, at };
+
+  const cubicMatch = curveTokens(text, 'cubic', 8);
+  if (cubicMatch.ok) {
+    const [x0, y0, x1, y1, x2, y2, x3, y3] = cubicMatch.nums;
+    return {
+      ok: true,
+      at,
+      command: {
+        type: 'curve.add',
+        sketchId: cubicMatch.sketchId,
+        kind: 'cubic',
+        segment: {
+          type: 'cubic',
+          p0: { x: x0, y: y0 },
+          p1: { x: x1, y: y1 },
+          p2: { x: x2, y: y2 },
+          p3: { x: x3, y: y3 }
+        }
+      } as any
+    };
+  }
+  if (cubicMatch.error) return { ok: false, error: cubicMatch.error, at };
+
+  return { ok: false, error: `Unknown command: ${text}`, at };
+}
+
+function parseKeyValues(input: string): { ok: true; values: Record<string, string> } | { ok: false; error: string } {
+  const values: Record<string, string> = {};
+  for (const part of input.trim().split(/\s+/)) {
+    const match = part.match(/^([A-Za-z_]\w*)=(.*)$/);
+    if (!match) return { ok: false, error: `Expected key=value pairs, got: ${part}` };
+    const key = match[1].startsWith('raw_') || match[1].startsWith('derived_') ? match[1] : match[1].toLowerCase();
+    values[key] = match[2];
+  }
+  if (Object.keys(values).length === 0) return { ok: false, error: 'Expected at least one key=value pair' };
+  return { ok: true, values };
+}
+
+function curveTokens(text: string, keyword: string, count: number): { ok: true; sketchId: string; nums: number[] } | { ok: false; error?: string } {
+  const prefix = new RegExp(`^${keyword}\\s+(.+)$`, 'i');
+  const match = text.match(prefix);
+  if (!match) return { ok: false };
+  const tokens = match[1].trim().split(/\s+/);
+  let sketchId = ACTIVE;
+  let rest = tokens;
+  if (tokens[0]?.startsWith('sk_')) {
+    sketchId = tokens[0];
+    rest = tokens.slice(1);
+  }
+  if (rest.length !== count) return { ok: false, error: `${keyword} expects ${count} numbers${tokens[0]?.startsWith('sk_') ? ' after the sketch id' : ''}` };
+  const nums = rest.map((token) => Number(token));
+  if (nums.some((value) => !Number.isFinite(value))) return { ok: false, error: `${keyword} expects finite numbers` };
+  return { ok: true, sketchId, nums };
+}
+
+export function withProject(command: ParseResult & { at: string }, projectId: ObjectId, activeSketchId?: ObjectId) {
+  if (!command.ok) return command;
+  const raw = command.command as any;
+  const next = { ...raw, projectId, at: command.at };
+  if (typeof next.sketchId === 'string' && next.sketchId === ACTIVE) {
+    if (!activeSketchId) return { ok: false, error: 'No active sketch; run: sketch <name>', at: command.at } as any;
+    next.sketchId = activeSketchId;
+  }
+  if (typeof next.sourceSketchId === 'string' && next.sourceSketchId === ACTIVE) {
+    if (!activeSketchId) return { ok: false, error: 'No active sketch; run: sketch <name>', at: command.at } as any;
+    next.sourceSketchId = activeSketchId;
+  }
+  return { ...command, command: next as Command };
+}

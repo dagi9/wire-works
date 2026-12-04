@@ -1,0 +1,30 @@
+{
+  "name": "wire-works-cad",
+  "version": "1.0.0",
+  "description": "CAD application for no-solder copper wire jewelry design with jigs and UV resin planning",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "serve": "npx vite"
+  },
+  "keywords": ["cad", "jewelry", "wire-work", "copper", "jig", "resin", "bead", "rhino", "illustrator", "maker"],
+  "author": "Wire Works Studio",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "three": "^0.168.0",
+    "mathjs": "^14.2.0",
+    "pdf-lib": "^1.17.1",
+    "svg-path-parser": "^3.0.0"
+  },
+  "devDependencies": {
+    "vite": "^5.2.11",
+    "typescript": "^5.4.5",
+    "eslint": "^9.5.0",
+    "@vue/compiler-sfc": "^3.4.0"
+  }
+}

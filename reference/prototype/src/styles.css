@@ -1,0 +1,86 @@
+/* Wire Works CAD Styles */
+:root {
+  --bg-primary: #0a0a0a;
+  --bg-secondary: #1a1a1a;
+  --bg-tertiary: #2a2a2a;
+  --text-primary: #e0e0e0;
+  --text-muted: #888888;
+  --accent: #00c2cb;
+  --accent-dark: #0099a0;
+  --warning: #f7931a;
+  --error: #ff4444;
+  --success: #00c288;
+  --wire-copper: #b87333;
+  --bead-glass: #dddddd;
+  --resin-clear: #d4f1f9;
+  --resin-cured: #7ec8e3;
+  --jig-wood: #8b4513;
+  --jig-nail: #c0c0c0;
+  --grid-line: #333333;
+  --dim-line: #555555;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body, #app { height: 100%; width: 100%; font-family: 'Segoe UI', system-ui, sans-serif; }
+body { background: var(--bg-primary); color: var(--text-primary); }
+
+/* Layout components */
+#app { display: flex; flex-direction: column; }
+#toolbar { height: 48px; background: var(--bg-secondary); display: flex; gap: 8px; padding: 4px 8px; align-items: center; }
+#workspace { flex: 1; display: flex; }
+#sidebar { width: 240px; background: var(--bg-secondary); padding: 8px; overflow-y: auto; }
+#main-view { flex: 1; display: flex; flex-direction: column; }
+#header { height: 40px; background: var(--bg-tertiary); padding: 0 12px; align-items: center; display: flex; }
+#3d-canvas, #svg-container { flex: 1; position: relative; }
+#status-bar { height: 24px; background: var(--bg-secondary); display: flex; align-items: center; padding: 0 8px; font-size: 12px; color: var(--text-muted); }
+
+/* Toolbar buttons */
+.btn {
+  background: var(--bg-tertiary); border: 1px solid var(--accent); border-radius: 4px; padding: 6px 12px; font-size: 12px; cursor: pointer; color: var(--text-primary); display: flex; align-items: center; gap: 4px; transition: background 0.15s;
+}
+.btn:hover { background: var(--accent); }
+.btn.active, .btn.selected { background: var(--accent); }
+
+/* Grid overlay */
+#grid { position: absolute; pointer-events: none; background-image: linear-gradient(to right, var(--grid-line) 1px, transparent 1px), linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px); background-size: 10px 10px; }
+
+/* Units display */
+.unit-display { background: var(--bg-tertiary); border: 1px solid var(--accent); border-radius: 4px; padding: 4px 8px; font-size: 11px; }
+.measure-input { background: transparent; border: 1px solid var(--accent); color: var(--text-primary); padding: 2px 4px; font-size: 12px; }
+.measure-input:focus { outline: none; }
+
+/* Property panel */
+.property-item { display: flex; flex-direction: column; gap: 2px; margin-bottom: 12px; }
+.property-label { font-size: 11px; color: var(--text-muted); }
+.property-control { display: flex; align-items: center; gap: 8px; }
+
+/* Wire properties */
+.wire-gauge { width: 80px; }
+.wire-temper { width: 100px; }
+.wire-finish { width: 120px; }
+
+/* Material swatches */
+.swatch { width: 24px; height: 24px; border-radius: 3px; border: 1px solid var(--text-muted); cursor: pointer; }
+.copper { background: var(--wire-copper); }
+.bead { background: var(--bead-glass); }
+.resin { background: var(--resin-clear); }
+
+/* Jig controls */
+.jig-board { width: 100%; height: 150px; background: var(--jig-wood); border: 1px solid var(--text-muted); position: relative; margin-top: 8px; }
+.jig-peg { position: absolute; width: 12px; height: 12px; background: var(--jig-nail); border-radius: 50%; border: 1px solid #444; box-shadow: 2px 2px 0 #000; }
+.jig-peg.highlight { border-color: var(--accent); box-shadow: 0 0 8px var(--accent); }
+
+/* Bend analysis colors */
+.bend-ok { stroke: var(--success); stroke-width: 2; }
+.bend-warning { stroke: var(--warning); stroke-width: 2; stroke-dasharray: 4 2; }
+.bend-error { stroke: var(--error); stroke-width: 2; }
+
+/* Dimensions and annotations */
+.dim-line { fill: none; stroke: var(--dim-line); stroke-width: 1; marker-end: url(#arrow); marker-start: url(#arrow); }
+.dim-text { font-size: 10px; fill: var(--text-primary); background: var(--bg-secondary); padding: 2px; }
+
+/* Cut list table */
+.cut-list { width: 100%; border-collapse: collapse; font-size: 11px; }
+.cut-list th, .cut-list td { border: 1px solid var(--bg-tertiary); padding: 4px 8px; text-align: left; }
+.cut-list th { background: var(--bg-tertiary); }
+.cut-list .qty-col { width: 40px; }
