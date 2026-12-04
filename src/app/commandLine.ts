@@ -125,6 +125,9 @@ export function parseCommandLine(input: string, now = new Date().toISOString()):
     }
     if (!['bare', 'coated'].includes(surface)) return { ok: false, error: `Unsupported surface: ${surface}`, at };
     const nominal = Number(kv.values.nominal);
+    if (kv.values.stock !== undefined && !(Number(kv.values.stock) > 0)) {
+      return { ok: false, error: 'material stock must be a positive length in millimetres', at };
+    }
     const batch = {
       supplier: kv.values.supplier!,
       productName: kv.values.product!,
@@ -136,6 +139,7 @@ export function parseCommandLine(input: string, now = new Date().toISOString()):
       measuredDiameterMm: kv.values.measured !== undefined ? Number(kv.values.measured) : undefined,
       ovalityMm: kv.values.ovality !== undefined ? Number(kv.values.ovality) : undefined,
       measuredMassPerMeterG: kv.values.mass !== undefined ? Number(kv.values.mass) : undefined,
+      stockLengthMm: kv.values.stock !== undefined ? Number(kv.values.stock) : undefined,
       coating: kv.values.coating,
       purchasedAt: kv.values.purchasedAt,
       notes: kv.values.notes

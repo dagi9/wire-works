@@ -1,8 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import type { Command } from '../document/commands';
 import type { ComponentObject, ComponentSpec } from '../domain/components';
-import { componentBoundsMm, componentCentreMm } from '../domain/components';
+import {
+  beadPassableWireMaxMm,
+  componentBoundsMm,
+  componentCentreMm,
+  stoneSeatClearanceMm,
+  stoneSeatRequiredWidthMm
+} from '../domain/components';
 import type { ObjectId } from '../domain/ids';
+import { evaluateParameters } from '../math/expressions';
+import { DEFAULT_WIRE_DIAMETER_MM } from '../domain/makeability';
 import { useAppStore } from './store';
 
 /**
@@ -121,6 +129,11 @@ export function ComponentInspector({ component, projectId, dispatchCommand }: Co
   const [error, setError] = useState<string | null>(null);
   const bounds = componentBoundsMm(component);
   const centre = componentCentreMm(component);
+  const parameters = useAppStore((s) => s.doc.project.parameters);
+  const wireDiameterMm = useMemo(() => {
+    const evaluated = evaluateParameters(parameters);
+    return evaluated.wireDiameter?.value ?? DEFAULT_WIRE_DIAMETER_MM;
+  }, [parameters]);
 
   const send = (command: Command) => {
     const ok = dispatchCommand(command);
@@ -168,6 +181,57 @@ export function ComponentInspector({ component, projectId, dispatchCommand }: Co
           {(bounds.maxX - bounds.minX).toFixed(2)} × {(bounds.maxY - bounds.minY).toFixed(2)} mm
         </span>
       </div>
+
+      {/* Always-on makeability numbers (E22-T7): size, hole and clearance. */}
+      <div className="row" data-testid="component-size">
+        <label>Size</label>
+        <span className="mono">
+          {component.type === 'stone' && `${component.widthMm.toFixed(2)} × ${component.heightMm.toFixed(2)} × ${component.depthMm.toFixed(2)} mm`}
+          {component.type === 'bead' && `Ø${component.outerDiameterMm.toFixed(2)} mm · hole Ø${component.holeDiameterMm.toFixed(2)} mm`}
+          {component.type === 'resin' && `${component.widthMm.toFixed(2)} × ${component.heightMm.toFixed(2)} × ${component.depthMm.toFixed(2)} mm`}
+          {component.type === 'finding' && `${component.lengthMm.toFixed(2)} × Ø${component.wireDiameterMm.toFixed(2)} mm`}
+        </span>
+      </div>
+
+      {component.type === 'stone' && (
+        <>
+          <div className="row" data-testid="component-seat-clearance">
+            <label>Seat clearance</label>
+            <span>
+              {stoneSeatClearanceMm(component, wireDiameterMm).toFixed(2)} mm <em>(Heuristic)</em>
+            </span>
+          </div>
+          <div className="row" data-testid="component-seat-width">
+            <label>Seat width</label>
+            <span>{stoneSeatRequiredWidthMm(component, wireDiameterMm).toFixed(2)} mm</span>
+          </div>
+        </>
+      )}
+
+      {component.type === 'bead' && (
+        <div className="row" data-testid="component-max-wire">
+          <label>Max wire</label>
+          <span>
+            Ø{beadPassableWireMaxMm(component.holeDiameterMm).toFixed(2)} mm <em>(Exact)</em>
+          </span>
+        </div>
+      )}
+
+      {component.type === 'resin' && (
+        <div className="row" data-testid="component-pour">
+          <label>Pour</label>
+          <span>
+            {component.depthMm.toFixed(2)} mm · {component.layerCount} layer{component.layerCount === 1 ? '' : 's'}
+          </span>
+        </div>
+      )}
+
+      {component.type === 'finding' && component.holeDiameterMm !== undefined && (
+        <div className="row" data-testid="component-hole">
+          <label>Hole Ø</label>
+          <span>{component.holeDiameterMm.toFixed(2)} mm</span>
+        </div>
+      )}
 
       {component.type === 'stone' && (
         <>

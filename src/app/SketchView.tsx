@@ -25,12 +25,16 @@ import {
 } from '../geometry/curveEdit';
 import { arcLengthMm, sampleCurve, type CurveSegment } from '../geometry/curves';
 import { createId } from '../domain/ids';
+import type { CheckFinding } from '../domain/makeability';
+import { healthMarkers } from './healthMarkers';
 import { sub2, type Vec2 } from '../math/vector';
 
 export interface SketchViewProps {
   curves: RenderedCurve[];
   /** Jewellery components (stones, beads, resin regions, findings) drawn under the wire. */
   components?: RenderedComponent[];
+  /** E22 design-health findings; the offending entity is marked on the canvas. */
+  findings?: CheckFinding[];
   /** Fixed canvas size in px (testing). When omitted, the wrapper is measured. */
   canvasSize?: CanvasSize;
   /** Opens the embedded quick-start guide from the empty state. */
@@ -86,7 +90,7 @@ function shapeParamsForDrag(kind: ShapeKind, a: Vec2, b: Vec2): ShapeParams {
   }
 }
 
-export function SketchView({ curves, components = [], canvasSize: fixedSize, onOpenGuide }: SketchViewProps) {
+export function SketchView({ curves, components = [], findings = [], canvasSize: fixedSize, onOpenGuide }: SketchViewProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const [drag, setDrag] = useState<DragState>(null);
@@ -153,6 +157,9 @@ export function SketchView({ curves, components = [], canvasSize: fixedSize, onO
     if (tool !== 'select' || selection.length !== 1) return undefined;
     return curves.find((c) => c.id === selection[0]);
   }, [tool, selection, curves]);
+
+  // E22: one marker per offending entity, drawn on the entity itself.
+  const markers = useMemo(() => healthMarkers(findings), [findings]);
 
   const editSegment: CurveSegment | undefined = editTarget
     ? dragPreview?.[editTarget.id] ?? editTarget.segment
@@ -840,6 +847,52 @@ export function SketchView({ curves, components = [], canvasSize: fixedSize, onO
           };
           return curve.closed ? <polygon key={curve.id} {...common} /> : <polyline key={curve.id} {...common} />;
         })}
+
+        {/* E22 design-health markers: the severity colour sits on the offending entity */}
+        {markers.length > 0 && (
+          <g className="health-layer" data-testid="health-layer" pointerEvents="none">
+            {markers.map((marker) => {
+              if (marker.entityKind === 'curve') {
+                const curve = displayCurves.find((c) => c.id === marker.entityId);
+                if (!curve) return null;
+                const points = curve.points.map((p) => `${p.x},${-p.y}`).join(' ');
+                const common = {
+                  points,
+                  fill: 'none',
+                  stroke: marker.colour,
+                  strokeWidth: 3,
+                  vectorEffect: 'non-scaling-stroke' as const,
+                  className: 'health-marker',
+                  'data-finding-id': marker.finding.checkId,
+                  'data-severity': marker.severity,
+                  'data-entity-id': marker.entityId
+                };
+                return curve.closed ? (
+                  <polygon key={`health-${marker.entityId}`} {...common} />
+                ) : (
+                  <polyline key={`health-${marker.entityId}`} {...common} />
+                );
+              }
+              const component = components.find((c) => c.id === marker.entityId);
+              if (!component) return null;
+              const points = component.points.map((p) => `${p.x},${-p.y}`).join(' ');
+              return (
+                <polygon
+                  key={`health-${marker.entityId}`}
+                  points={points}
+                  fill="none"
+                  stroke={marker.colour}
+                  strokeWidth={2.6}
+                  vectorEffect="non-scaling-stroke"
+                  className="health-marker"
+                  data-finding-id={marker.finding.checkId}
+                  data-severity={marker.severity}
+                  data-entity-id={marker.entityId}
+                />
+              );
+            })}
+          </g>
+        )}
 
         {/* Direct-manipulation handles for the selected curve */}
         {editTarget && editSegment && (

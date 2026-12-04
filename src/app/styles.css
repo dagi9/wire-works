@@ -123,6 +123,29 @@ h3 { margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing
 .mono { font-family: Consolas, monospace; }
 .warn { color: #f0b45c; }
 .error { color: var(--danger); }
+.ok { color: #8bf0b0; }
+
+/* E22 design health */
+.design-health { display: block; }
+.design-health-head { margin-bottom: 4px; }
+.design-health-counts { gap: 10px; font-size: 11px; color: var(--muted); }
+.design-health-counts [data-severity="block"] { color: #ff5d5d; }
+.design-health-counts [data-severity="warn"] { color: #ffd166; }
+.design-health-counts [data-severity="info"] { color: var(--accent); }
+.design-health-toggle { width: 100%; margin: 2px 0 6px; font-size: 11px; }
+.design-health-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.design-health-item {
+  display: flex; gap: 6px; align-items: flex-start; width: 100%;
+  text-align: left; padding: 6px 7px; font-size: 11px; line-height: 1.35;
+}
+.design-health-dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 4px; flex: 0 0 auto; }
+.design-health-body { display: grid; gap: 2px; min-width: 0; }
+.design-health-title { font-weight: 600; }
+.design-health-message { color: var(--muted); }
+.design-health-meta { color: var(--muted); font-size: 10px; }
+.design-health-item[data-severity="block"] { border-color: #7a3030; }
+.design-health-item[data-severity="warn"] { border-color: #6a5620; }
+.health-marker { pointer-events: none; }
 .sketch-svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .sketch-curve:hover { stroke: #ffd166; }
 .viewport-tools { position: absolute; top: 8px; right: 8px; z-index: 2; display: flex; gap: 6px; }
