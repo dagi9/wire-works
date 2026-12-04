@@ -8,8 +8,9 @@ import {
   zoomAt,
   type CanvasSize
 } from './canvas/viewTransform';
-import { pickCurve, rectFromDrag } from './canvas/hitTest';
-import { applyMarquee, selectAll } from './canvas/selection';
+import { pickCurve, pickComponent, rectFromDrag } from './canvas/hitTest';
+import { applyMarqueeWithComponents, selectAll } from './canvas/selection';
+import type { RenderedComponent } from './componentRendering';
 import { findSnap, nearestOnCurve } from './canvas/snap';
 import { shapePieces, type ShapeKind, type ShapeParams } from '../geometry/shapes';
 import {
@@ -28,6 +29,8 @@ import { sub2, type Vec2 } from '../math/vector';
 
 export interface SketchViewProps {
   curves: RenderedCurve[];
+  /** Jewellery components (stones, beads, resin regions, findings) drawn under the wire. */
+  components?: RenderedComponent[];
   /** Fixed canvas size in px (testing). When omitted, the wrapper is measured. */
   canvasSize?: CanvasSize;
   /** Opens the embedded quick-start guide from the empty state. */
@@ -83,7 +86,7 @@ function shapeParamsForDrag(kind: ShapeKind, a: Vec2, b: Vec2): ShapeParams {
   }
 }
 
-export function SketchView({ curves, canvasSize: fixedSize, onOpenGuide }: SketchViewProps) {
+export function SketchView({ curves, components = [], canvasSize: fixedSize, onOpenGuide }: SketchViewProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const [drag, setDrag] = useState<DragState>(null);
@@ -510,6 +513,11 @@ export function SketchView({ curves, canvasSize: fixedSize, onOpenGuide }: Sketc
       toggleCurveSelected(hit.id, e.shiftKey);
       return;
     }
+    const componentHit = pickComponent(components, world, HIT_PX / view.scale);
+    if (componentHit) {
+      toggleCurveSelected(componentHit.id, e.shiftKey);
+      return;
+    }
     setDrag({ kind: 'marquee', startScreen: screen, currentScreen: screen, additive: e.shiftKey });
   };
 
@@ -633,7 +641,7 @@ export function SketchView({ curves, canvasSize: fixedSize, onOpenGuide }: Sketc
       if (tiny) {
         if (!drag.additive) clearSelection();
       } else {
-        setSelection(applyMarquee(selection, curves, rect, drag.additive));
+        setSelection(applyMarqueeWithComponents(selection, curves, components, rect, drag.additive));
       }
     }
     setDrag(null);
@@ -772,6 +780,52 @@ export function SketchView({ curves, canvasSize: fixedSize, onOpenGuide }: Sketc
             <line key={g.id} x1={vb.minX} y1={-g.pos} x2={vb.maxX} y2={-g.pos} className="guide-line" />
           )
         )}
+        {/* Jewellery components render under the wire so the wire always reads on top */}
+        <g className="component-layer" data-testid="component-layer">
+          {components.map((component) => {
+            if (!component.visible) return null;
+            const selected = selSet.has(component.id);
+            const points = component.points.map((p) => `${p.x},${-p.y}`).join(' ');
+            const inner = component.innerPoints.map((p) => `${p.x},${-p.y}`).join(' ');
+            return (
+              <g key={component.id} className="sketch-component" data-component-id={component.id} data-component-kind={component.kind}>
+                {component.closed ? (
+                  <polygon
+                    points={points}
+                    fill={component.style.fill}
+                    fillOpacity={component.style.fillOpacity}
+                    stroke={selected ? '#ffd166' : component.style.stroke}
+                    strokeWidth={selected ? 2.2 : 1.2}
+                    strokeDasharray={component.style.strokeDash}
+                    vectorEffect="non-scaling-stroke"
+                    style={{ cursor: 'pointer' }}
+                  />
+                ) : (
+                  <polyline
+                    points={points}
+                    fill="none"
+                    stroke={selected ? '#ffd166' : component.style.stroke}
+                    strokeWidth={selected ? 2.2 : 1.2}
+                    strokeDasharray={component.style.strokeDash}
+                    vectorEffect="non-scaling-stroke"
+                    style={{ cursor: 'pointer' }}
+                  />
+                )}
+                {inner.length > 2 && (
+                  <polygon
+                    points={inner}
+                    fill="none"
+                    stroke={selected ? '#ffd166' : component.style.stroke}
+                    strokeWidth={1}
+                    strokeDasharray="2 2"
+                    vectorEffect="non-scaling-stroke"
+                    pointerEvents="none"
+                  />
+                )}
+              </g>
+            );
+          })}
+        </g>
         {displayCurves.map((curve) => {
           const selected = selSet.has(curve.id);
           const common = {

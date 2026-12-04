@@ -13,7 +13,13 @@ import { ArrangePanel } from './ArrangePanel';
 import { makeStrandFromSelection } from './makeStrand';
 import { VIEW_PRESETS, type ViewPreset } from './viewPresets';
 import { projectCurves, boundsOfCurves, type RenderedCurve } from './sketchGeometry';
+import { projectComponents } from './componentRendering';
+import { isComponentObject, type ComponentObject } from '../domain/components';
+import { panelsFor, registerPanel } from './panels/registry';
+import { componentPanel } from './panels/componentPanel';
 import { DEFAULT_VIEW } from './canvas/viewTransform';
+
+registerPanel(componentPanel);
 
 const Viewport3D = React.lazy(() => import('./Viewport3D').then((m) => ({ default: m.Viewport3D })));
 import type { SketchObject } from '../domain/objects';
@@ -74,6 +80,17 @@ export function App() {
     [project.objects, project.objectIds]
   );
   const curves = useMemo(() => projectCurves(sketches), [sketches]);
+  const components = useMemo(
+    () => projectComponents(project.objectIds.map((id) => project.objects[id]).filter(Boolean)),
+    [project.objects, project.objectIds]
+  );
+  const componentObjects = useMemo(
+    () =>
+      project.objectIds
+        .map((id) => project.objects[id])
+        .filter((object): object is ComponentObject => isComponentObject(object)),
+    [project.objects, project.objectIds]
+  );
   const primaryCurveId = selectedCurveIds[selectedCurveIds.length - 1];
   const selectedCurve: RenderedCurve | undefined = useMemo(
     () => curves.find((c) => c.id === primaryCurveId),
@@ -348,6 +365,26 @@ export function App() {
             ))}
           </div>
           <div className="panel-section">
+            <h3>Components</h3>
+            {componentObjects.length === 0 && (
+              <div style={{ color: 'var(--muted)' }}>
+                No stones, beads, resin or findings yet. Run: <span className="mono">stone add 8 6 3</span>
+              </div>
+            )}
+            {componentObjects.map((component) => (
+              <div key={component.id} className="row" style={{ opacity: component.visible === false ? 0.45 : 1 }}>
+                <button
+                  className="mono"
+                  style={{ flex: 1, textAlign: 'left', borderColor: selectedCurveIds.includes(component.id) ? '#ffd166' : undefined }}
+                  title={`${component.type}: ${component.name}`}
+                  onClick={(e) => toggleCurveSelected(component.id, e.shiftKey)}
+                >
+                  {component.type} · {component.name}
+                </button>
+              </div>
+            ))}
+          </div>
+          <div className="panel-section">
             <h3>Jigs</h3>
             {Object.keys(project.jigs).length === 0 && <div style={{ color: 'var(--muted)' }}>No jigs yet. Run: <span className="mono">jig</span></div>}
             {Object.values(project.jigs).map((jig) => (
@@ -412,7 +449,7 @@ export function App() {
             <button title="Keyboard shortcuts (?)" onClick={() => openHelp('shortcuts')}>?</button>
           </div>
           {viewMode === '2d' ? (
-            <SketchView curves={curves} onOpenGuide={() => openHelp('quick-start')} />
+            <SketchView curves={curves} components={components} onOpenGuide={() => openHelp('quick-start')} />
           ) : (
             <div className="viewport-3d">
               <React.Suspense fallback={<div className="placeholder">Loading 3D viewport…</div>}>
@@ -440,9 +477,28 @@ export function App() {
             {selectedCurve ? (
               <CurveInspector curve={selectedCurve} />
             ) : (
-              <div style={{ color: 'var(--muted)' }}>Click a curve in the tree or canvas — shift-click or marquee to multi-select. Press <kbd>P</kbd> for the pen.</div>
+              <div style={{ color: 'var(--muted)' }}>
+                Click a curve or a component in the tree or canvas — shift-click or marquee to multi-select. Press <kbd>P</kbd> for the pen.
+              </div>
             )}
           </div>
+          {panelsFor('inspector').map((panel) => {
+            const panelContext = {
+              project,
+              curves,
+              components,
+              selectedIds: selectedCurveIds,
+              dispatchCommand
+            };
+            if (panel.isVisible && !panel.isVisible(panelContext)) return null;
+            const content = panel.render(panelContext);
+            if (content === null || content === undefined || content === false) return null;
+            return (
+              <div className="panel-section" key={panel.id} data-panel-id={panel.id}>
+                {content}
+              </div>
+            );
+          })}
           <ArrangePanel curves={curves} />
           {selectedCurveIds.length > 0 && (
             <div className="panel-section">

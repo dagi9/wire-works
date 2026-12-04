@@ -1,6 +1,7 @@
 import type { Command } from '../document/commands';
 import type { ObjectId } from '../domain/ids';
 import { degreesToRadians } from '../domain/units';
+import { FINDING_TYPES, findingDefaultSizeMm, type FindingType } from '../domain/components';
 
 export type ParseResult =
   | { ok: true; command: Omit<Command, 'projectId' | 'at'> }
@@ -94,8 +95,14 @@ export function parseCommandLine(input: string, now = new Date().toISOString()):
     return { ok: true, at, command: { type: 'shape.add', sketchId: ACTIVE, shape: kind, params } as any };
   }
 
-  const paramMatch = text.match(/^param\s+([A-Za-z_]\w*)\s*=\s*(.+)$/);
-  if (paramMatch) {
+  const componentResult = parseComponentCommand(text);
+  if (componentResult) {
+    return componentResult.ok
+      ? { ok: true, command: componentResult.command, at }
+      : { ok: false, error: componentResult.error, at };
+  }
+
+  const paramMatch = text.match(/^param\s+([A-Za-z_]\w*)\s*=\s*(.+)$/);  if (paramMatch) {
     return {
       ok: true,
       at,
@@ -450,8 +457,182 @@ export function parseCommandLine(input: string, now = new Date().toISOString()):
   return { ok: false, error: `Unknown command: ${text}`, at };
 }
 
-function parseKeyValues(input: string): { ok: true; values: Record<string, string> } | { ok: false; error: string } {
-  const values: Record<string, string> = {};
+/** Aliases accepted for the finding catalogue types. */
+const FINDING_ALIASES: Record<string, FindingType> = {
+  earhook: 'earring-hook',
+  'earring-hook': 'earring-hook',
+  hook: 'earring-hook',
+  jumpring: 'jump-ring',
+  'jump-ring': 'jump-ring',
+  ring: 'jump-ring',
+  headpin: 'head-pin',
+  'head-pin': 'head-pin',
+  eyepin: 'eye-pin',
+  'eye-pin': 'eye-pin',
+  clasp: 'clasp',
+  bail: 'bail',
+  connector: 'connector'
+};
+
+interface ComponentArgs {
+  numbers: number[];
+  name: string;
+  options: Record<string, string>;
+}
+
+/** Split "8 6 3 MyStone x=10 y=-4" into numbers, a name and key=value options. */
+function parseComponentArgs(text: string, maxNumbers: number): ComponentArgs {
+  const tokens = text.trim().split(/\s+/).filter(Boolean);
+  const numbers: number[] = [];
+  let index = 0;
+  for (; index < tokens.length && numbers.length < maxNumbers; index++) {
+    if (!/^-?\d+(?:\.\d+)?$/.test(tokens[index])) break;
+    numbers.push(Number(tokens[index]));
+  }
+  const options: Record<string, string> = {};
+  const nameWords: string[] = [];
+  for (; index < tokens.length; index++) {
+    const match = tokens[index].match(/^([A-Za-z_]\w*)=(.*)$/);
+    if (match) options[match[1].toLowerCase()] = match[2];
+    else nameWords.push(tokens[index]);
+  }
+  return { numbers, name: nameWords.join(' '), options };
+}
+
+function readPosition(options: Record<string, string>): { position?: { x: number; y: number }; error?: string } {
+  const hasX = options.x !== undefined;
+  const hasY = options.y !== undefined;
+  if (!hasX && !hasY) return {};
+  if (!hasX || !hasY) return { error: 'Component position needs both x= and y=' };
+  const x = Number(options.x);
+  const y = Number(options.y);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return { error: 'Component position x= and y= must be numbers' };
+  return { position: { x, y } };
+}
+
+/**
+ * E21 component verbs: `stone add`, `bead add`, `resin add`, `finding add`,
+ * `component remove`. Returns undefined when the text is not a component command.
+ */
+function parseComponentCommand(text: string): ParseResult | undefined {
+  const stoneMatch = text.match(/^stone\s+add\s+(.+)$/i);
+  if (stoneMatch) {
+    const args = parseComponentArgs(stoneMatch[1], 3);
+    if (args.numbers.length !== 3) {
+      return { ok: false, error: 'stone add expects 3 numbers (width height depth in mm)' };
+    }
+    const position = readPosition(args.options);
+    if (position.error) return { ok: false, error: position.error };
+    const [widthMm, heightMm, depthMm] = args.numbers;
+    return {
+      ok: true,
+      command: {
+        type: 'component.add',
+        spec: {
+          kind: 'stone',
+          name: args.name || 'Stone',
+          widthMm,
+          heightMm,
+          depthMm,
+          position: position.position
+        }
+      } as any
+    };
+  }
+
+  const beadMatch = text.match(/^bead\s+add\s+(.+)$/i);
+  if (beadMatch) {
+    const args = parseComponentArgs(beadMatch[1], 2);
+    if (args.numbers.length !== 2) {
+      return { ok: false, error: 'bead add expects 2 numbers (outer diameter hole diameter in mm)' };
+    }
+    const position = readPosition(args.options);
+    if (position.error) return { ok: false, error: position.error };
+    const [outerDiameterMm, holeDiameterMm] = args.numbers;
+    return {
+      ok: true,
+      command: {
+        type: 'component.add',
+        spec: {
+          kind: 'bead',
+          name: args.name || 'Bead',
+          outerDiameterMm,
+          holeDiameterMm,
+          material: args.options.material,
+          position: position.position
+        }
+      } as any
+    };
+  }
+
+  const resinMatch = text.match(/^resin\s+add\s+(.+)$/i);
+  if (resinMatch) {
+    const args = parseComponentArgs(resinMatch[1], 3);
+    if (args.numbers.length !== 3) {
+      return { ok: false, error: 'resin add expects 3 numbers (width height depth in mm)' };
+    }
+    const position = readPosition(args.options);
+    if (position.error) return { ok: false, error: position.error };
+    const [widthMm, heightMm, depthMm] = args.numbers;
+    return {
+      ok: true,
+      command: {
+        type: 'component.add',
+        spec: {
+          kind: 'resin',
+          name: args.name || 'Resin',
+          widthMm,
+          heightMm,
+          depthMm,
+          layerCount: args.options.layers ? Number(args.options.layers) : undefined,
+          position: position.position
+        }
+      } as any
+    };
+  }
+
+  const findingMatch = text.match(/^finding\s+add\s+(\S+)(?:\s+(.*))?$/i);
+  if (findingMatch) {
+    const rawType = findingMatch[1].toLowerCase();
+    const findingType = FINDING_ALIASES[rawType];
+    if (!findingType) {
+      return {
+        ok: false,
+        error: `Unknown finding type: ${findingMatch[1]}. Use one of: ${FINDING_TYPES.join(', ')}`
+      };
+    }
+    const defaults = findingDefaultSizeMm(findingType);
+    const args = parseComponentArgs(findingMatch[2] ?? '', 2);
+    const position = readPosition(args.options);
+    if (position.error) return { ok: false, error: position.error };
+    const lengthMm = args.numbers.length >= 1 ? args.numbers[0] : defaults.lengthMm;
+    const wireDiameterMm = args.numbers.length >= 2 ? args.numbers[1] : defaults.wireDiameterMm;
+    return {
+      ok: true,
+      command: {
+        type: 'component.add',
+        spec: {
+          kind: 'finding',
+          name: args.name || findingType,
+          findingType,
+          lengthMm,
+          wireDiameterMm,
+          holeDiameterMm: defaults.holeDiameterMm,
+          position: position.position
+        }
+      } as any
+    };
+  }
+
+  const removeMatch = text.match(/^component\s+(?:remove|delete|rm)\s+(\S+)$/i);
+  if (removeMatch) {
+    return { ok: true, command: { type: 'component.remove', componentId: removeMatch[1] } as any };
+  }
+
+  return undefined;
+}
+
+function parseKeyValues(input: string): { ok: true; values: Record<string, string> } | { ok: false; error: string } {  const values: Record<string, string> = {};
   for (const part of input.trim().split(/\s+/)) {
     const match = part.match(/^([A-Za-z_]\w*)=(.*)$/);
     if (!match) return { ok: false, error: `Expected key=value pairs, got: ${part}` };

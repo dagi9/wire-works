@@ -132,6 +132,17 @@ export const HELP_SECTIONS: GuideSection[] = [
         commands: [{ label: 'Twill cuff weave', command: 'weave width=40 height=20 warp=8 weft=6 wire=0.8 pattern=twill2 name=CuffWeave' }]
       },
       {
+        id: 'recipe-components',
+        title: 'Design with stones, beads, resin and findings',
+        body: 'Add the physical parts first, then draw the wire around them. Components render as ghost shapes under the wire; click one to edit its dimensions in the inspector. Sizes are millimetres: stone width, height and depth; bead outer and hole diameter; resin cavity width, height and depth.',
+        commands: [
+          { label: '8 × 6 mm stone', command: 'stone add 8 6 3 Amethyst' },
+          { label: '4 mm bead', command: 'bead add 4 1 Amber' },
+          { label: 'Jump ring finding', command: 'finding add jump-ring' },
+          { label: 'Resin backdrop', command: 'resin add 20 14 3 Backdrop' }
+        ]
+      },
+      {
         id: 'recipe-pair',
         title: 'Mirrored matching pair',
         body: 'Finish one half of a design, keep it as the active sketch, then create the mirrored counterpart. The mirrored sketch is independent and can be edited without changing the original.',
@@ -163,6 +174,7 @@ export const HELP_SECTIONS: GuideSection[] = [
       { id: 'tool-guides', title: 'Guides', body: 'Guide V and Guide H arm placement; click to drop a guide. Right-click a guide to remove it. Guides snap and never export or print.' },
       { id: 'tool-arrange', title: 'Arrange panel', body: 'Move, rotate, scale, flip, align, distribute, array, offset, fillet and split. Arcs survive similarity transforms. Fillet is intentionally limited to two lines; offset is limited to lines/arcs.' },
       { id: 'tool-visibility', title: 'Curve visibility', body: 'Hide construction or failed-layout curves from the canvas and 3D view without deleting them. They remain in the project and its JSON export for audit; Show restores them.' },
+      { id: 'tool-components', title: 'Components (stones, beads, resin, findings)', body: 'Components are the physical parts the wire works around. They are drawn as ghost shapes under the wire, can be selected on canvas or in the sidebar, and every edit is a replayable command. Invalid values are rejected in the inspector instead of being clamped. Bead bores, stone seats and resin cavities are checked against the wire in the design-health pass.' },
       { id: 'tool-3d', title: '3D inspector', body: 'The 3D viewport shows the XY plane at z=0. Use it to inspect proportion and select curves. It is not a solid-body designer; authored geometry remains the 2D sketch.' },
       { id: 'tool-clipboard', title: 'Clipboard', body: 'Ctrl+C/X/V copy, cut and paste. Ctrl+D duplicates with +2 mm offset. Pastes are atomic, deterministic and replayable in the project log.' }
     ]
