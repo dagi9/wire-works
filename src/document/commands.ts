@@ -1188,7 +1188,8 @@ export function applyCommand(project: Project, command: Command): Project {
         name,
         curveIds,
         curves,
-        confidence: 'Preview'
+        confidence: 'Preview',
+        mirroredFrom: source.id
       };
       const feature: Feature = { id: featureId, kind: 'sketch', name, objectId: targetId, confidence: 'Preview', calculationConfidence: 'Exact' };
       return {

@@ -22,6 +22,8 @@ export interface SketchObject {
   curveIds: ObjectId[];
   curves: Record<ObjectId, SketchCurveRecord>;
   confidence: FeatureReleaseLabel;
+  /** Set on a mirrored copy: the sketch this one was mirrored from. */
+  mirroredFrom?: ObjectId;
 }
 
 export interface StrandObject {

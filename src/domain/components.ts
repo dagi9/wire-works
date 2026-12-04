@@ -1,5 +1,6 @@
 import { sampleCurve, type CurveSegment } from '../geometry/curves';
 import { segmentEndpoints } from '../geometry/curveEdit';
+import { ellipsePolygon, rectanglePolygon } from '../geometry/polygon';
 import type { FeatureReleaseLabel } from './confidence';
 import type { ObjectId } from './ids';
 import type { Vec2 } from '../math/vector';
@@ -366,6 +367,24 @@ export function findingDefaultSizeMm(findingType: FindingType): FindingDefaultSi
       return { lengthMm: 6, wireDiameterMm: 0.6, holeDiameterMm: 1.2 };
     case 'connector':
       return { lengthMm: 8, wireDiameterMm: 0.8, holeDiameterMm: 1.2 };
+  }
+}
+
+/** Shape of a component without a traced outline, derived from its primitive dimensions. */
+export function componentShapePoints(component: ComponentObject): { points: Vec2[]; closed: boolean } {
+  if (component.outline && component.outline.curves.length > 0) {
+    return { points: outlinePoints(component.outline), closed: true };
+  }
+  const { x, y } = component.position;
+  switch (component.type) {
+    case 'stone':
+      return { points: rectanglePolygon({ x, y }, component.widthMm, component.heightMm), closed: true };
+    case 'bead':
+      return { points: ellipsePolygon({ x, y }, component.outerDiameterMm / 2, component.outerDiameterMm / 2), closed: true };
+    case 'resin':
+      return { points: rectanglePolygon({ x, y }, component.widthMm, component.heightMm), closed: true };
+    case 'finding':
+      return { points: rectanglePolygon({ x, y }, component.lengthMm, component.wireDiameterMm), closed: true };
   }
 }
 

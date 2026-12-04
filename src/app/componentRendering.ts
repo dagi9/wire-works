@@ -1,5 +1,5 @@
 import type { ComponentBoundsMm, ComponentKind, ComponentObject } from '../domain/components';
-import { componentBoundsMm, componentCentreMm, isComponentObject, outlinePoints } from '../domain/components';
+import { componentBoundsMm, componentCentreMm, componentShapePoints, isComponentObject } from '../domain/components';
 import type { ObjectId } from '../domain/ids';
 import type { DomainObject } from '../domain/objects';
 import type { Vec2 } from '../math/vector';
@@ -51,34 +51,8 @@ function ellipsePoints(centre: Vec2, radiusX: number, radiusY: number, segments 
   return points;
 }
 
-function rectanglePoints(centre: Vec2, width: number, height: number): Vec2[] {
-  const hw = width / 2;
-  const hh = height / 2;
-  return [
-    { x: centre.x - hw, y: centre.y - hh },
-    { x: centre.x + hw, y: centre.y - hh },
-    { x: centre.x + hw, y: centre.y + hh },
-    { x: centre.x - hw, y: centre.y + hh }
-  ];
-}
-
 /** Shape of a component without a traced outline, derived from its primitive dimensions. */
-export function componentShapePoints(component: ComponentObject): { points: Vec2[]; closed: boolean } {
-  if (component.outline && component.outline.curves.length > 0) {
-    return { points: outlinePoints(component.outline), closed: true };
-  }
-  const { x, y } = component.position;
-  switch (component.type) {
-    case 'stone':
-      return { points: rectanglePoints({ x, y }, component.widthMm, component.heightMm), closed: true };
-    case 'bead':
-      return { points: ellipsePoints({ x, y }, component.outerDiameterMm / 2, component.outerDiameterMm / 2), closed: true };
-    case 'resin':
-      return { points: rectanglePoints({ x, y }, component.widthMm, component.heightMm), closed: true };
-    case 'finding':
-      return { points: rectanglePoints({ x, y }, component.lengthMm, component.wireDiameterMm), closed: true };
-  }
-}
+export { componentShapePoints };
 
 /** Secondary geometry drawn inside a component (bore, girdle or hole). */
 export function componentInnerPoints(component: ComponentObject): Vec2[] {
