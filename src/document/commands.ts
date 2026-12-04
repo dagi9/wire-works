@@ -14,6 +14,18 @@ import type { FeatureReleaseLabel } from '../domain/confidence';
 import type { CalibrationSet, WireBatch } from '../domain/material';
 import { validateWireBatch } from '../domain/material';
 import type { ExportManifest, Feature, JigBoard, SketchObject, StrandObject, WeaveObject } from '../domain/objects';
+import {
+  isComponentObject,
+  validateComponent,
+  type BeadObject,
+  type ComponentObject,
+  type ComponentOutlineCurve,
+  type ComponentSpec,
+  type ComponentUpdate,
+  type FindingObject,
+  type ResinObject,
+  type StoneObject
+} from '../domain/components';
 import type { Project } from '../domain/project';
 import { validateTolerances, type Tolerances } from '../domain/tolerance';
 
@@ -299,6 +311,38 @@ export type Command =
       featureId: ObjectId;
       label: FeatureReleaseLabel;
       at: string;
+    }
+  | {
+      /** Creates a stone, bead, resin region or finding in the document. */
+      type: 'component.add';
+      projectId: ObjectId;
+      componentId?: ObjectId;
+      featureId?: ObjectId;
+      spec: ComponentSpec;
+      at: string;
+    }
+  | {
+      /** Applies a partial, kind-checked change to an existing component. */
+      type: 'component.update';
+      projectId: ObjectId;
+      componentId: ObjectId;
+      changes: ComponentUpdate;
+      at: string;
+    }
+  | {
+      type: 'component.remove';
+      projectId: ObjectId;
+      componentId: ObjectId;
+      at: string;
+    }
+  | {
+      /** Replaces the traced silhouette of a component with a closed outline loop. */
+      type: 'component.setOutline';
+      projectId: ObjectId;
+      componentId: ObjectId;
+      outlineId?: ObjectId;
+      curves: ComponentOutlineCurve[];
+      at: string;
     };
 
 export interface CommandEnvelope {
@@ -391,6 +435,14 @@ export function normalizeCommand(project: Project, seq: number, command: Command
       return { ...command, specimenId: command.specimenId ?? `spc_${suffix}` };
     case 'physicalTest.result.record':
       return { ...command, resultId: command.resultId ?? `res_${suffix}` };
+    case 'component.add':
+      return {
+        ...command,
+        componentId: command.componentId ?? `cmp_${suffix}`,
+        featureId: command.featureId ?? `feat_${suffix}`
+      };
+    case 'component.setOutline':
+      return { ...command, outlineId: command.outlineId ?? `cmp_outline_${suffix}` };
     default:
       return command;
   }
@@ -450,6 +502,143 @@ function assertCanSetReleaseLabel(project: Project, featureId: ObjectId, label: 
   const batchAccepted = batchId ? hasAcceptedResultForBatch(project.specimens, project.testResults, batchId) : false;
   if (!directAccepted && !batchAccepted) {
     throw new Error('ManufacturingValidated requires an accepted physical test result for the feature or its material batch');
+  }
+}
+
+/** Build a component object from a creation spec (no validation; the caller validates). */
+function buildComponent(id: ObjectId, spec: ComponentSpec): ComponentObject {
+  const position = spec.position ? { ...spec.position } : { x: 0, y: 0 };
+  switch (spec.kind) {
+    case 'stone':
+      return {
+        type: 'stone',
+        id,
+        name: spec.name,
+        position,
+        widthMm: spec.widthMm,
+        heightMm: spec.heightMm,
+        depthMm: spec.depthMm,
+        facetCount: spec.facetCount ?? 1,
+        settingType: spec.settingType ?? 'wire-wrap',
+        confidence: 'Preview'
+      };
+    case 'bead':
+      return {
+        type: 'bead',
+        id,
+        name: spec.name,
+        position,
+        outerDiameterMm: spec.outerDiameterMm,
+        holeDiameterMm: spec.holeDiameterMm,
+        material: spec.material,
+        opacity: spec.opacity ?? 1,
+        confidence: 'Preview'
+      };
+    case 'resin':
+      return {
+        type: 'resin',
+        id,
+        name: spec.name,
+        position,
+        widthMm: spec.widthMm,
+        heightMm: spec.heightMm,
+        depthMm: spec.depthMm,
+        layerCount: spec.layerCount ?? 1,
+        cureSchedule: spec.cureSchedule,
+        confidence: 'Preview'
+      };
+    case 'finding':
+      return {
+        type: 'finding',
+        id,
+        name: spec.name,
+        position,
+        findingType: spec.findingType,
+        wireDiameterMm: spec.wireDiameterMm,
+        lengthMm: spec.lengthMm,
+        holeDiameterMm: spec.holeDiameterMm,
+        confidence: 'Preview'
+      };
+  }
+}
+
+/** Apply a kind-checked partial update to a component. */
+function applyComponentUpdate(component: ComponentObject, changes: ComponentUpdate): ComponentObject {
+  switch (changes.kind) {
+    case 'stone': {
+      const stone = component as StoneObject;
+      const updated: StoneObject = {
+        type: 'stone',
+        id: stone.id,
+        name: changes.name ?? stone.name,
+        position: changes.position ? { ...changes.position } : stone.position,
+        widthMm: changes.widthMm ?? stone.widthMm,
+        heightMm: changes.heightMm ?? stone.heightMm,
+        depthMm: changes.depthMm ?? stone.depthMm,
+        facetCount: changes.facetCount ?? stone.facetCount,
+        settingType: changes.settingType ?? stone.settingType,
+        outline: stone.outline,
+        confidence: stone.confidence
+      };
+      const visible = changes.visible === undefined ? stone.visible : changes.visible ? undefined : false;
+      if (visible !== undefined) updated.visible = visible;
+      return updated;
+    }
+    case 'bead': {
+      const bead = component as BeadObject;
+      const updated: BeadObject = {
+        type: 'bead',
+        id: bead.id,
+        name: changes.name ?? bead.name,
+        position: changes.position ? { ...changes.position } : bead.position,
+        outerDiameterMm: changes.outerDiameterMm ?? bead.outerDiameterMm,
+        holeDiameterMm: changes.holeDiameterMm ?? bead.holeDiameterMm,
+        material: changes.material ?? bead.material,
+        opacity: changes.opacity ?? bead.opacity,
+        outline: bead.outline,
+        confidence: bead.confidence
+      };
+      const visible = changes.visible === undefined ? bead.visible : changes.visible ? undefined : false;
+      if (visible !== undefined) updated.visible = visible;
+      return updated;
+    }
+    case 'resin': {
+      const resin = component as ResinObject;
+      const updated: ResinObject = {
+        type: 'resin',
+        id: resin.id,
+        name: changes.name ?? resin.name,
+        position: changes.position ? { ...changes.position } : resin.position,
+        widthMm: changes.widthMm ?? resin.widthMm,
+        heightMm: changes.heightMm ?? resin.heightMm,
+        depthMm: changes.depthMm ?? resin.depthMm,
+        layerCount: changes.layerCount ?? resin.layerCount,
+        cureSchedule: changes.cureSchedule ?? resin.cureSchedule,
+        outline: resin.outline,
+        confidence: resin.confidence
+      };
+      const visible = changes.visible === undefined ? resin.visible : changes.visible ? undefined : false;
+      if (visible !== undefined) updated.visible = visible;
+      return updated;
+    }
+    case 'finding': {
+      const finding = component as FindingObject;
+      const updated: FindingObject = {
+        type: 'finding',
+        id: finding.id,
+        name: changes.name ?? finding.name,
+        position: changes.position ? { ...changes.position } : finding.position,
+        findingType: changes.findingType ?? finding.findingType,
+        wireDiameterMm: changes.wireDiameterMm ?? finding.wireDiameterMm,
+        lengthMm: changes.lengthMm ?? finding.lengthMm,
+        holeDiameterMm: changes.holeDiameterMm ?? finding.holeDiameterMm,
+        outline: finding.outline,
+        confidence: finding.confidence
+      };
+      const visible = changes.visible === undefined ? finding.visible : changes.visible ? undefined : false;
+      if (visible !== undefined) updated.visible = visible;
+      return updated;
+    }
   }
 }
 
@@ -1203,6 +1392,94 @@ export function applyCommand(project: Project, command: Command): Project {
       assertCanSetReleaseLabel(project, command.featureId, command.label);
       const feature = project.features[command.featureId];
       return { ...project, modifiedAt: command.at, features: { ...project.features, [command.featureId]: { ...feature, confidence: command.label } } };
+    }
+    case 'component.add': {
+      const componentId = command.componentId!;
+      const featureId = command.featureId!;
+      if (project.objects[componentId]) throw new Error(`Object id already exists: ${componentId}`);
+      if (project.features[featureId]) throw new Error(`Feature id already exists: ${featureId}`);
+      const component = buildComponent(componentId, command.spec);
+      validateComponent(component);
+      const feature: Feature = {
+        id: featureId,
+        kind: component.type,
+        name: component.name,
+        objectId: componentId,
+        confidence: 'Preview',
+        calculationConfidence: 'Exact'
+      };
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objectIds: [...project.objectIds, componentId],
+        objects: { ...project.objects, [componentId]: component },
+        featureIds: [...project.featureIds, featureId],
+        features: { ...project.features, [featureId]: feature }
+      };
+    }
+    case 'component.update': {
+      const component = project.objects[command.componentId];
+      if (!component || !isComponentObject(component)) {
+        throw new Error(`Unknown component: ${command.componentId}`);
+      }
+      if (command.changes.kind !== component.type) {
+        throw new Error(`Component ${command.componentId} is a ${component.type}, not a ${command.changes.kind}`);
+      }
+      const updated = applyComponentUpdate(component, command.changes);
+      validateComponent(updated);
+      const features = { ...project.features };
+      for (const feature of Object.values(features)) {
+        if (feature.objectId === command.componentId) features[feature.id] = { ...feature, name: updated.name };
+      }
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: { ...project.objects, [command.componentId]: updated },
+        features
+      };
+    }
+    case 'component.remove': {
+      const component = project.objects[command.componentId];
+      if (!component || !isComponentObject(component)) {
+        throw new Error(`Unknown component: ${command.componentId}`);
+      }
+      const objects = { ...project.objects };
+      delete objects[command.componentId];
+      const features = { ...project.features };
+      const featureIds = project.featureIds.filter((id) => {
+        const feature = features[id];
+        if (feature && feature.objectId === command.componentId) {
+          delete features[id];
+          return false;
+        }
+        return true;
+      });
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objectIds: project.objectIds.filter((id) => id !== command.componentId),
+        objects,
+        featureIds,
+        features
+      };
+    }
+    case 'component.setOutline': {
+      const component = project.objects[command.componentId];
+      if (!component || !isComponentObject(component)) {
+        throw new Error(`Unknown component: ${command.componentId}`);
+      }
+      const curves = command.curves.map((curve, index) => ({
+        id: curve.id || `cmp_outline_curve_${index}`,
+        segment: curve.segment
+      }));
+      const outline = { id: command.outlineId!, curves };
+      const updated: ComponentObject = { ...component, outline };
+      validateComponent(updated);
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: { ...project.objects, [command.componentId]: updated }
+      };
     }
   }
 }

@@ -1,5 +1,6 @@
 import type { CurveSegment } from '../geometry/curves';
 import type { CalculationConfidence, FeatureReleaseLabel } from './confidence';
+import type { ComponentKind, ComponentObject } from './components';
 import type { ObjectId } from './ids';
 import type { CalibrationSet, WireBatch } from './material';
 
@@ -57,11 +58,13 @@ export interface WeaveObject {
   confidence: FeatureReleaseLabel;
 }
 
-export type DomainObject = SketchObject | StrandObject | WeaveObject;
+export type DomainObject = SketchObject | StrandObject | WeaveObject | ComponentObject;
+
+export type FeatureKind = 'sketch' | 'strand' | 'jig' | 'weave' | ComponentKind;
 
 export interface Feature {
   id: ObjectId;
-  kind: 'sketch' | 'strand' | 'jig' | 'weave';
+  kind: FeatureKind;
   name: string;
   objectId: ObjectId;
   confidence: FeatureReleaseLabel;

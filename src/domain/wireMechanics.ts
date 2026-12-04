@@ -63,7 +63,11 @@ export function massPerMeterPrediction(ctx: WirePredictionContext): Prediction {
   };
 }
 
-const BEND_RADIUS_FACTOR: Record<string, number> = {
+/**
+ * Minimum bend radius as a multiple of the wire diameter, per temper.
+ * Single source of truth: the catalogue seeds and the predictions both use it.
+ */
+export const BEND_RADIUS_FACTOR: Record<string, number> = {
   'dead-soft': 1.0,
   'half-hard': 2.0,
   'full-hard': 4.0,
