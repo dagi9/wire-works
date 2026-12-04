@@ -68,3 +68,8 @@ REQ-066,Embedded Guide covers quick start recipes tools manufacturing export tro
 REQ-067,Guide examples parse as real commands and Load fills but never dispatches commands,E19-done,parser+component tests,src/app/helpContent.ts; tests/e19-guide.test.tsx
 REQ-068,Windows x64 installable NSIS artifact with Electron desktop shell,E20-done,build+package test,electron/main.cjs; electron-builder.yml; package.json; docs/packaging.md
 REQ-069,Installed builds receive updates from public GitHub Releases via latest.yml and blockmap,E20-done,release config+smoke test,electron-updater; electron-builder.yml; electron/main.cjs
+REQ-070,Stones beads resin regions and findings are first-class document objects with replayable commands,E21-done,unit tests,src/domain/components.ts; src/document/commands.ts; tests/e21-components.test.ts
+REQ-071,Component geometry is dimensioned in millimetres and validated so impossible parts cannot be created,E21-done,unit tests,src/domain/components.ts; tests/e21-components.test.ts
+REQ-072,Components render under the wire and can be picked on canvas by marquee and from the feature tree,E21-done,component tests,src/app/componentRendering.ts; src/app/canvas/hitTest.ts; src/app/canvas/selection.ts; tests/e21-components-ui.test.tsx
+REQ-073,Component edits are applied through the command log and rejected inline when the value is invalid,E21-done,component tests,src/app/ComponentInspector.tsx; src/app/panels/registry.ts; tests/e21-components-ui.test.tsx
+REQ-074,Component catalogue seeds provide gauge diameters temper bend radii bead bores and resin pour defaults,E21-done,unit tests,src/domain/catalogueSeeds.ts; tests/e21-components.test.ts

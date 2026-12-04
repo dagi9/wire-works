@@ -25,6 +25,7 @@ This repository is the clean production implementation. The earlier browser prot
 - **E17 PASS (design track)** — shape tools (rect/ellipse/polygon/star), knife tool, SVG import to sketch, CLI `shape` commands: `docs/e17-gate.md`
 - **E18 PASS (design track)** — internal clipboard (cut/copy/paste/duplicate), `?` shortcut sheet, per-curve visibility, adaptive cubic sampling with 257-point cap: `docs/e18-gate.md`
 - **E19 PASS** — embedded Guide with quick start, recipes, searchable manufacturing/export guidance, safe examples, shortcut reference: `docs/e19-guide-gate.md`
+- **E21 PASS** — jewellery components: stones, beads, resin regions and findings as first-class objects, ghost rendering under the wire, canvas picking, inspector, command line (`stone add`, `bead add`, `resin add`, `finding add`), catalogue seeds: `docs/e21-components-gate.md`
 
 Design track plan (E13–E18, Illustrator-grade freedom): `C:\Users\mahea\.opencode\plan\wire-works-design-freedom-e13-e18.md`
 
