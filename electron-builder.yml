@@ -33,7 +33,7 @@ nsis:
   shortcutName: Wire Works CAD
   runAfterFinish: true
   deleteAppDataOnUninstall: false
-  artifactName: ${productName}-Setup-${version}-${arch}.${ext}
+  artifactName: Wire-Works-CAD-Setup-${version}-${arch}.${ext}
 
 publish:
   provider: github
