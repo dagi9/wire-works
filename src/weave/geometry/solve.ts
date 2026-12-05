@@ -61,6 +61,8 @@ export interface SolvedStrand {
   wireDiameterMm: number;
   lengthMm: number;
   path: Path3D;
+  /** True when the maker shaped this wire by hand in 3D. */
+  handShaped?: boolean;
 }
 
 export interface SolvedCrossing {

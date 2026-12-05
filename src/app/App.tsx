@@ -14,6 +14,7 @@ import { makeStrandFromSelection } from './makeStrand';
 import { VIEW_PRESETS, type ViewPreset } from './viewPresets';
 import { projectCurves, boundsOfCurves, type RenderedCurve } from './sketchGeometry';
 import { projectWeaves } from './weaveRendering';
+import type { Vec3 } from '../weave/geometry/path3d';
 import { projectComponents } from './componentRendering';
 import { isComponentObject, type ComponentObject } from '../domain/components';
 import { groupObjects, isEntityHidden, isGroupObject } from '../domain/groups';
@@ -67,7 +68,16 @@ export function App() {
   const [commandText, setCommandText] = useState('');
   const commandInputRef = useRef<HTMLInputElement>(null);
   const [helpPanel, setHelpPanel] = useState<{ open: boolean; tab: HelpTabId }>({ open: false, tab: 'quick-start' });
-  const [viewMode, setViewMode] = useState<'2d' | '3d'>('2d');
+  const viewMode = useAppStore((s) => s.viewMode);
+  const setViewMode = useAppStore((s) => s.setViewMode);
+  const weaveContentsId = useAppStore((s) => s.weaveContentsId);
+  const closeWeaveContents = useAppStore((s) => s.closeWeaveContents);
+  const selectedWeaveId = useAppStore((s) => s.selectedWeaveId);
+  const setSelectedWeave = useAppStore((s) => s.setSelectedWeave);
+  const selectedStrandId = useAppStore((s) => s.selectedStrandId);
+  const setSelectedStrand = useAppStore((s) => s.setSelectedStrand);
+  const gizmoMode = useAppStore((s) => s.gizmoMode);
+  const setGizmoMode = useAppStore((s) => s.setGizmoMode);
   const [viewPreset, setViewPreset] = useState<ViewPreset>('iso');
   const tool = useAppStore((s) => s.tool);
   const setTool = useAppStore((s) => s.setTool);
@@ -133,6 +143,70 @@ export function App() {
     setSelection([id]);
   };
   const wireDiameterMm = evaluated.wireDiameter?.value ?? 0.8;
+  // The weave whose contents are open — the "smart object" edit space.
+  const weaveContents = useMemo(() => {
+    if (!weaveContentsId) return null;
+    const object = project.objects[weaveContentsId];
+    return object?.type === 'weave' ? object : null;
+  }, [project.objects, weaveContentsId]);
+  /** The hand-made 3D edits of a weave. */
+  const strandEditsOf = (weaveId: string) => {
+    const object = project.objects[weaveId];
+    return object?.type === 'weave' ? (object.overrides?.strandEdits ?? []) : [];
+  };
+  /** The instance gizmo was released: the panel moves and turns as one object. */
+  const placeWeave = (weaveId: string, positionMm: Vec3, rotationDeg: Vec3) => {
+    dispatchCommand({
+      type: 'weave.setPlacement',
+      projectId: project.id,
+      weaveId,
+      positionMm,
+      rotationDeg,
+      at: new Date().toISOString()
+    } as never);
+  };
+  /** A whole strand was dragged: the edit is the total move of the wire. */
+  const moveStrandIn3d = (weaveId: string, strandKey: string, delta: Vec3) => {
+    const existing = strandEditsOf(weaveId).find(
+      (edit) => edit.kind === 'moveStrand' && edit.strandKey === strandKey
+    );
+    const current = existing && existing.kind === 'moveStrand' ? existing : undefined;
+    dispatchCommand({
+      type: 'weave.setOverride',
+      projectId: project.id,
+      weaveId,
+      patch: {
+        kind: 'moveStrand',
+        strandKey,
+        dxMm: (current?.dxMm ?? 0) + delta.x,
+        dyMm: (current?.dyMm ?? 0) + delta.y,
+        dzMm: (current?.dzMm ?? 0) + delta.z
+      },
+      at: new Date().toISOString()
+    } as never);
+  };
+  /** One spot of a strand was pulled: the edit is the total pull of the wire. */
+  const pullStrandIn3d = (weaveId: string, strandKey: string, t: number, delta: Vec3) => {
+    const existing = strandEditsOf(weaveId).find(
+      (edit) => edit.kind === 'pullStrand' && edit.strandKey === strandKey && Math.abs(edit.t - t) < 1e-3
+    );
+    const current = existing && existing.kind === 'pullStrand' ? existing : undefined;
+    dispatchCommand({
+      type: 'weave.setOverride',
+      projectId: project.id,
+      weaveId,
+      patch: {
+        kind: 'pullStrand',
+        strandKey,
+        t,
+        dxMm: (current?.dxMm ?? 0) + delta.x,
+        dyMm: (current?.dyMm ?? 0) + delta.y,
+        dzMm: (current?.dzMm ?? 0) + delta.z,
+        falloffMm: current?.falloffMm ?? 6
+      },
+      at: new Date().toISOString()
+    } as never);
+  };
   const materialBatch = useMemo(() => Object.values(project.materials)[0], [project.materials]);
   const calibrationSet = useMemo(() => Object.values(project.calibrations)[0], [project.calibrations]);
   const predictions = useMemo(() => {
@@ -525,12 +599,38 @@ export function App() {
                 </button>
               </>
             )}
-            {viewMode === '3d' &&
-              VIEW_PRESETS.map((p) => (
-                <button key={p.id} className={viewPreset === p.id ? 'active' : ''} title={p.title} onClick={() => setViewPreset(p.id)}>
-                  {p.label}
-                </button>
-              ))}
+            {viewMode === '3d' && (
+              <>
+                {VIEW_PRESETS.map((p) => (
+                  <button key={p.id} className={viewPreset === p.id ? 'active' : ''} title={p.title} onClick={() => setViewPreset(p.id)}>
+                    {p.label}
+                  </button>
+                ))}
+                {!weaveContentsId && (
+                  <>
+                    <button
+                      className={gizmoMode === 'translate' ? 'active' : ''}
+                      title="Move the selected woven panel as one object"
+                      onClick={() => setGizmoMode('translate')}
+                    >
+                      Move
+                    </button>
+                    <button
+                      className={gizmoMode === 'rotate' ? 'active' : ''}
+                      title="Turn the selected woven panel around its centre"
+                      onClick={() => setGizmoMode('rotate')}
+                    >
+                      Turn
+                    </button>
+                  </>
+                )}
+                {weaveContentsId && (
+                  <button title="Leave the contents of the panel" onClick={closeWeaveContents}>
+                    Exit contents
+                  </button>
+                )}
+              </>
+            )}
             <button className={viewMode === '2d' ? 'active' : ''} onClick={() => setViewMode('2d')}>2D</button>
             <button className={viewMode === '3d' ? 'active' : ''} onClick={() => setViewMode('3d')}>3D</button>
             <button title="Open the embedded guide and manufacturing walkthrough" onClick={() => openHelp('quick-start')}>Guide</button>
@@ -553,11 +653,25 @@ export function App() {
                   wireDiameterMm={wireDiameterMm}
                   selectedCurveId={primaryCurveId}
                   viewPreset={viewPreset}
+                  contentsWeaveId={weaveContentsId}
+                  selectedStrandId={selectedStrandId}
+                  selectedWeaveId={selectedWeaveId}
+                  gizmoMode={gizmoMode}
                   onSelectCurve={(id, additive) => toggleCurveSelected(id, additive)}
                   onMissSelection={() => useAppStore.getState().clearSelection()}
+                  onSelectWeave={(id) => setSelectedWeave(id)}
+                  onSelectStrand={(_weaveId, strandId) => setSelectedStrand(strandId)}
+                  onPlaceWeave={placeWeave}
+                  onMoveStrand={moveStrandIn3d}
+                  onPullStrand={pullStrandIn3d}
                 />
               </React.Suspense>
-              <div className="plane-badge">XY plane · z = 0 mm</div>
+              {weaveContentsId && (
+                <div className="plane-badge">
+                  Editing the contents of {weaveContents?.name ?? 'the panel'} — double-click a wire to select it, drag the
+                  gizmo to move it, grab a yellow handle to pull it
+                </div>
+              )}
             </div>
           )}
         </main>

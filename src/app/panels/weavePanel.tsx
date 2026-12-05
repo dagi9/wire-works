@@ -2,11 +2,19 @@ import React, { useMemo, useState } from 'react';
 import type { PanelContext, PanelDefinition } from './registry';
 import type { WeaveObject } from '../../domain/objects';
 import { PATTERN_LIBRARY, findPattern, type PatternId } from '../../weave/patterns/library';
-import { buildRecipe, emptyOverrides, solveRecipe, techniqueDefaults } from '../../weave/recipe';
+import {
+  buildRecipe,
+  emptyOverrides,
+  solveRecipe,
+  strandKeyForRef,
+  strandKeyMap,
+  techniqueDefaults
+} from '../../weave/recipe';
 import { parseDraft } from '../../weave/draft/parse';
 import { formatDraft } from '../../weave/draft/parse';
 import { weaveAssemblySteps, weaveCutList } from '../../weave/instructions';
 import { pathSample } from '../../weave/geometry/path3d';
+import { placementPivot } from '../../weave/geometry/placement';
 import type { SolvedWeave } from '../../weave/geometry/solve';
 import { WEAVE_MEASUREMENTS, measurementsForTechnique, predictWeaveMeasurement, weaveVerification, type WeaveMeasurementKind } from '../../weave/measurements';
 import { CORD_DEFAULTS, WEAVE_TECHNIQUES, WHIP_DEFAULTS, type WeaveTechnique } from '../../weave/techniques';
@@ -14,6 +22,7 @@ import type { WeaveDiagnostic } from '../../weave/matrix/rules';
 import type { WeaveRecipeParams } from '../../weave/recipe';
 import type { WeaveOverrides } from '../../weave/recipe';
 import { featureEnabled } from '../../platform/features';
+import { useAppStore } from '../store';
 
 const DEFAULTS: WeaveRecipeParams = {
   widthMm: 40,
@@ -151,6 +160,14 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
   const weaves = weavesOf(project);
   const [activeId, setActiveId] = useState<string | null>(null);
   const active = weaves.find((weave) => weave.id === activeId) ?? weaves[0];
+  // The "smart object" state: the contents of a weave can be opened, and one
+  // of its wires can be picked for a 3D edit.
+  const weaveContentsId = useAppStore((s) => s.weaveContentsId);
+  const openWeaveContents = useAppStore((s) => s.openWeaveContents);
+  const closeWeaveContents = useAppStore((s) => s.closeWeaveContents);
+  const selectedStrandId = useAppStore((s) => s.selectedStrandId);
+  const setSelectedStrand = useAppStore((s) => s.setSelectedStrand);
+  const setSelectedWeave = useAppStore((s) => s.setSelectedWeave);
 
   const [pattern, setPattern] = useState<PatternId>('twill2');
   const [seedText, setSeedText] = useState('1234');
@@ -288,6 +305,110 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
   const activeRecipe = active?.recipe;
   const activeSolved = activeRecipe ? solveRecipe(activeRecipe, active.overrides ?? emptyOverrides()) : null;
   const activeTechnique: WeaveTechnique = activeRecipe?.params.technique ?? 'weave';
+
+  // ---- the "smart object" state ------------------------------------------
+  /** The stable key of every wire of the panel: `base:2`, `weft:3`, `add:<id>`. */
+  const strandOptions = useMemo(() => {
+    if (!active) return [];
+    const overrides = active.overrides ?? emptyOverrides();
+    const keyMap = active.recipe ? strandKeyMap(active.recipe, overrides) : new Map();
+    const additionIds = new Set((overrides.additions ?? []).map((addition) => addition.id));
+    return (active.strands ?? []).map((strand) => ({
+      id: strand.id,
+      key: additionIds.has(strand.id)
+        ? `add:${strand.id}`
+        : (strandKeyForRef(keyMap, strand.role, strand.index) ?? `${strand.role}:${strand.index}`),
+      label: strand.role === 'base' ? `base wire ${strand.index + 1}` : `weaving wire ${strand.index + 1}`,
+      role: strand.role,
+      index: strand.index,
+      wireDiameterMm: strand.wireDiameterMm,
+      lengthMm: strand.lengthMm,
+      handShaped: strand.handShaped === true
+    }));
+  }, [active]);
+  const selectedStrand = strandOptions.find((strand) => strand.id === selectedStrandId) ?? null;
+  const strandEdits = active?.overrides?.strandEdits ?? [];
+  const moveEdit = selectedStrand
+    ? strandEdits.find((edit) => edit.kind === 'moveStrand' && edit.strandKey === selectedStrand.key)
+    : undefined;
+  const pullEdit = selectedStrand
+    ? strandEdits.find(
+        (edit) => edit.kind === 'pullStrand' && edit.strandKey === selectedStrand.key
+      )
+    : undefined;
+  // Without a placement the panel stays where it was solved — its centre is
+  // the pivot. The fields always show where the panel really stands.
+  const solvedPivot = useMemo(() => {
+    if (!active?.strands) return { x: 0, y: 0, z: 0 };
+    return placementPivot(
+      active.strands.flatMap((strand) =>
+        pathSample(strand.path, Math.max(2, Math.min(80, Math.ceil(strand.path.lengthMm / 4))))
+      )
+    );
+  }, [active]);
+  const placement = active?.placement ?? {
+    positionMm: { x: solvedPivot.x, y: solvedPivot.y, z: solvedPivot.z },
+    rotationDeg: { x: 0, y: 0, z: 0 }
+  };
+  /** Moves or turns the panel as one object. */
+  const placeWeave = (patch: {
+    positionMm?: { x?: number; y?: number; z?: number };
+    rotationDeg?: { x?: number; y?: number; z?: number };
+  }) => {
+    if (!active) return;
+    dispatchCommand({
+      type: 'weave.setPlacement',
+      projectId: project.id,
+      weaveId: active.id,
+      ...patch,
+      at: new Date().toISOString()
+    } as never);
+  };
+  /** A hand-made 3D edit of one wire of the panel. */
+  const editStrand = (patch: {
+    kind: 'moveStrand';
+    strandKey: string;
+    dxMm: number;
+    dyMm: number;
+    dzMm: number;
+  } | {
+    kind: 'pullStrand';
+    strandKey: string;
+    t: number;
+    dxMm: number;
+    dyMm: number;
+    dzMm: number;
+    falloffMm?: number;
+  }) => {
+    if (!active) return;
+    dispatchCommand({
+      type: 'weave.setOverride',
+      projectId: project.id,
+      weaveId: active.id,
+      patch,
+      at: new Date().toISOString()
+    } as never);
+  };
+  const placementField = (
+    label: string,
+    value: number,
+    apply: (value: number) => void,
+    step = 0.5,
+    testId?: string
+  ) => (
+    <label className="row" key={label}>
+      <label>{label}</label>
+      <input
+        className="mono"
+        type="number"
+        step={step}
+        value={Number(value.toFixed(3))}
+        onChange={(e) => apply(Number(e.target.value))}
+        style={{ width: 72 }}
+        {...(testId ? { 'data-testid': testId } : {})}
+      />
+    </label>
+  );
 
   // ---- physical test -----------------------------------------------------
   const [quantity, setQuantity] = useState<WeaveMeasurementKind>('bandWidthMm');
@@ -538,6 +659,225 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
               {WEAVE_TECHNIQUES.find((entry) => entry.id === activeTechnique)?.label ?? 'Woven panel'}
             </span>
           </div>
+          <div className="row">
+            <button
+              style={{ flex: 1 }}
+              title="Step inside the panel: the wires become separate objects you can grab in 3D"
+              onClick={() => {
+                if (!active) return;
+                setSelectedWeave(active.id);
+                openWeaveContents(active.id);
+              }}
+            >
+              Edit contents in 3D
+            </button>
+            {weaveContentsId === active.id && (
+              <button style={{ flex: 1 }} title="Leave the contents of the panel" onClick={closeWeaveContents}>
+                Exit contents
+              </button>
+            )}
+          </div>
+          <h3 style={{ marginTop: 10 }}>Placement</h3>
+          <div style={{ color: 'var(--muted)', fontSize: 11 }}>
+            The panel is one object: it moves and turns as a whole. Its size is a recipe, not a transform.
+          </div>
+          {placementField('X mm', placement.positionMm.x, (value) => placeWeave({ positionMm: { x: value } }), 0.5, 'weave-placement-x')}
+          {placementField('Y mm', placement.positionMm.y, (value) => placeWeave({ positionMm: { y: value } }), 0.5, 'weave-placement-y')}
+          {placementField('Z mm', placement.positionMm.z, (value) => placeWeave({ positionMm: { z: value } }), 0.5, 'weave-placement-z')}
+          {placementField('Turn X °', placement.rotationDeg.x, (value) => placeWeave({ rotationDeg: { x: value } }), 1, 'weave-placement-rx')}
+          {placementField('Turn Y °', placement.rotationDeg.y, (value) => placeWeave({ rotationDeg: { y: value } }), 1, 'weave-placement-ry')}
+          {placementField('Turn Z °', placement.rotationDeg.z, (value) => placeWeave({ rotationDeg: { z: value } }), 1, 'weave-placement-rz')}
+          <div className="row">
+            <button
+              style={{ flex: 1 }}
+              title="Put the panel back where it was solved"
+              onClick={() =>
+                dispatchCommand({
+                  type: 'weave.setPlacement',
+                  projectId: project.id,
+                  weaveId: active.id,
+                  reset: true,
+                  at: new Date().toISOString()
+                } as never)
+              }
+            >
+              Reset placement
+            </button>
+          </div>
+          {weaveContentsId === active.id && (
+            <>
+              <h3 style={{ marginTop: 10 }}>Wire in 3D</h3>
+              <div className="row">
+                <label>Wire</label>
+                <select
+                  value={selectedStrand?.id ?? ''}
+                  onChange={(e) => setSelectedStrand(e.target.value === '' ? null : e.target.value)}
+                  style={{ flex: 1 }}
+                >
+                  <option value="">— pick a wire —</option>
+                  {strandOptions.map((strand) => (
+                    <option key={strand.id} value={strand.id}>
+                      {strand.label} ⌀{strand.wireDiameterMm.toFixed(2)} · {strand.lengthMm.toFixed(1)} mm
+                      {strand.handShaped ? ' · hand-shaped' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {selectedStrand && (
+                <>
+                  <div className="row">
+                    <label>Move X</label>
+                    <input
+                      className="mono"
+                      type="number"
+                      step={0.1}
+                      data-testid="weave-strand-move-x"
+                      value={moveEdit && moveEdit.kind === 'moveStrand' ? Number(moveEdit.dxMm.toFixed(3)) : 0}
+                      onChange={(e) =>
+                        editStrand({
+                          kind: 'moveStrand',
+                          strandKey: selectedStrand.key,
+                          dxMm: Number(e.target.value),
+                          dyMm: moveEdit && moveEdit.kind === 'moveStrand' ? moveEdit.dyMm : 0,
+                          dzMm: moveEdit && moveEdit.kind === 'moveStrand' ? moveEdit.dzMm : 0
+                        })
+                      }
+                      style={{ width: 72 }}
+                    />
+                    <label>Move Y</label>
+                    <input
+                      className="mono"
+                      type="number"
+                      step={0.1}
+                      data-testid="weave-strand-move-y"
+                      value={moveEdit && moveEdit.kind === 'moveStrand' ? Number(moveEdit.dyMm.toFixed(3)) : 0}
+                      onChange={(e) =>
+                        editStrand({
+                          kind: 'moveStrand',
+                          strandKey: selectedStrand.key,
+                          dxMm: moveEdit && moveEdit.kind === 'moveStrand' ? moveEdit.dxMm : 0,
+                          dyMm: Number(e.target.value),
+                          dzMm: moveEdit && moveEdit.kind === 'moveStrand' ? moveEdit.dzMm : 0
+                        })
+                      }
+                      style={{ width: 72 }}
+                    />
+                    <label>Move Z</label>
+                    <input
+                      className="mono"
+                      type="number"
+                      step={0.1}
+                      data-testid="weave-strand-move-z"
+                      value={moveEdit && moveEdit.kind === 'moveStrand' ? Number(moveEdit.dzMm.toFixed(3)) : 0}
+                      onChange={(e) =>
+                        editStrand({
+                          kind: 'moveStrand',
+                          strandKey: selectedStrand.key,
+                          dxMm: moveEdit && moveEdit.kind === 'moveStrand' ? moveEdit.dxMm : 0,
+                          dyMm: moveEdit && moveEdit.kind === 'moveStrand' ? moveEdit.dyMm : 0,
+                          dzMm: Number(e.target.value)
+                        })
+                      }
+                      style={{ width: 72 }}
+                    />
+                  </div>
+                  <div className="row">
+                    <label>Pull at</label>
+                    <input
+                      className="mono"
+                      type="number"
+                      step={0.05}
+                      min={0}
+                      max={1}
+                      data-testid="weave-strand-pull-t"
+                      value={pullEdit && pullEdit.kind === 'pullStrand' ? Number(pullEdit.t.toFixed(3)) : 0.5}
+                      onChange={(e) =>
+                        editStrand({
+                          kind: 'pullStrand',
+                          strandKey: selectedStrand.key,
+                          t: Number(e.target.value),
+                          dxMm: pullEdit && pullEdit.kind === 'pullStrand' ? pullEdit.dxMm : 0,
+                          dyMm: pullEdit && pullEdit.kind === 'pullStrand' ? pullEdit.dyMm : 0,
+                          dzMm: pullEdit && pullEdit.kind === 'pullStrand' ? pullEdit.dzMm : 0,
+                          falloffMm: pullEdit && pullEdit.kind === 'pullStrand' ? pullEdit.falloffMm : 6
+                        })
+                      }
+                      style={{ width: 72 }}
+                    />
+                    <label>Pull Z</label>
+                    <input
+                      className="mono"
+                      type="number"
+                      step={0.1}
+                      data-testid="weave-strand-pull-z"
+                      value={pullEdit && pullEdit.kind === 'pullStrand' ? Number(pullEdit.dzMm.toFixed(3)) : 0}
+                      onChange={(e) =>
+                        editStrand({
+                          kind: 'pullStrand',
+                          strandKey: selectedStrand.key,
+                          t: pullEdit && pullEdit.kind === 'pullStrand' ? pullEdit.t : 0.5,
+                          dxMm: pullEdit && pullEdit.kind === 'pullStrand' ? pullEdit.dxMm : 0,
+                          dyMm: pullEdit && pullEdit.kind === 'pullStrand' ? pullEdit.dyMm : 0,
+                          dzMm: Number(e.target.value),
+                          falloffMm: pullEdit && pullEdit.kind === 'pullStrand' ? pullEdit.falloffMm : 6
+                        })
+                      }
+                      style={{ width: 72 }}
+                    />
+                  </div>
+                  <div className="row">
+                    <button
+                      style={{ flex: 1 }}
+                      title="Undo every hand-made 3D edit of this wire"
+                      onClick={() => {
+                        if (!active) return;
+                        const remaining = strandEdits.filter(
+                          (edit) => !(edit.strandKey === selectedStrand.key)
+                        );
+                        for (const edit of strandEdits) {
+                          if (edit.strandKey !== selectedStrand.key) continue;
+                          if (edit.kind === 'moveStrand') {
+                            dispatchCommand({
+                              type: 'weave.setOverride',
+                              projectId: project.id,
+                              weaveId: active.id,
+                              patch: {
+                                kind: 'moveStrand',
+                                strandKey: edit.strandKey,
+                                dxMm: 0,
+                                dyMm: 0,
+                                dzMm: 0
+                              },
+                              at: new Date().toISOString()
+                            } as never);
+                          } else {
+                            dispatchCommand({
+                              type: 'weave.setOverride',
+                              projectId: project.id,
+                              weaveId: active.id,
+                              patch: {
+                                kind: 'pullStrand',
+                                strandKey: edit.strandKey,
+                                t: edit.t,
+                                dxMm: 0,
+                                dyMm: 0,
+                                dzMm: 0,
+                                falloffMm: edit.falloffMm
+                              },
+                              at: new Date().toISOString()
+                            } as never);
+                          }
+                        }
+                        void remaining;
+                      }}
+                    >
+                      Clear the edits of this wire
+                    </button>
+                  </div>
+                </>
+              )}
+            </>
+          )}
           {activeTechnique === 'weave' && (
             <>
               <div className="row">

@@ -1,7 +1,8 @@
 import type { Project } from '../domain/project';
 import type { SketchObject, WeaveObject } from '../domain/objects';
 import { sampleCurve, arcLengthMm, type Curve } from '../geometry/curves';
-import { arcEnd, arcPoint, arcStart, type Path3D, type Vec3 } from '../weave/geometry/path3d';
+import { arcEnd, arcPoint, arcStart, pathSample, type Path3D, type Vec3 } from '../weave/geometry/path3d';
+import { applyPlacementToPoint, placementPivot } from '../weave/geometry/placement';
 import { buildRecipe, emptyOverrides, solveRecipe } from '../weave/recipe';
 
 /**
@@ -27,12 +28,16 @@ function stepString(value: string): string {
   return `'${value.replace(/'/g, "''")}'`;
 }
 
+/**
+ * A real in STEP syntax: a mantissa with a dot and at least one digit on
+ * each side of it, e.g. `100.0`, `0.9`, `-12.25`.
+ */
 function stepReal(value: number): string {
-  if (!Number.isFinite(value)) return '0.';
+  if (!Number.isFinite(value)) return '0.0';
   const rounded = Math.abs(value) < 1e-9 ? 0 : value;
-  if (rounded === 0) return '0.';
+  if (rounded === 0) return '0.0';
   const text = rounded.toFixed(9).replace(/0+$/, '');
-  return text.endsWith('.') ? text : `${text}.`;
+  return text.endsWith('.') ? `${text}0` : text;
 }
 
 class StepWriter {
@@ -95,9 +100,12 @@ export function samplePathElements(path: Path3D, maxPoints = 400): Vec3[] {
 /** The strands of a weave: the stored ones for v2, a re-solve for a legacy weave. */
 function strandsOf(weave: WeaveObject): ExportCurve[] {
   if (weave.version === 2 && weave.strands && weave.strands.length > 0) {
+    // The panel may stand somewhere else in the project: the export carries
+    // the placement, so the file shows the panel where the maker put it.
+    const pivot = weavePivot(weave);
     return weave.strands.map((strand) => ({
       name: `${weave.name} · ${strand.role === 'base' ? 'base wire' : 'weaving wire'} ${strand.index + 1} ⌀${strand.wireDiameterMm.toFixed(2)}`,
-      points: samplePathElements(strand.path)
+      points: placed(samplePathElements(strand.path), weave.placement, pivot)
     }));
   }
   const recipe = buildRecipe(
@@ -117,10 +125,29 @@ function strandsOf(weave: WeaveObject): ExportCurve[] {
     }
   );
   const solved = solveRecipe(recipe, emptyOverrides());
+  const pivot = placementPivot(
+    solved.weave.strands.flatMap((strand) =>
+      pathSample(strand.path, Math.max(2, Math.min(80, Math.ceil(strand.path.lengthMm / 4))))
+    )
+  );
   return solved.weave.strands.map((strand) => ({
     name: `${weave.name} · ${strand.role === 'base' ? 'base wire' : 'weaving wire'} ${strand.index + 1} ⌀${strand.wireDiameterMm.toFixed(2)}`,
-    points: samplePathElements(strand.path)
+    points: placed(samplePathElements(strand.path), weave.placement, pivot)
   }));
+}
+
+/** Moves the points of a strand into the parent scene, if the panel is placed. */
+function placed(points: Vec3[], placement: WeaveObject['placement'], pivot: Vec3): Vec3[] {
+  if (!placement) return points;
+  return points.map((point) => applyPlacementToPoint(point, placement, pivot));
+}
+
+/** The centre of the panel in its own space — the pivot of the placement. */
+function weavePivot(weave: WeaveObject): Vec3 {
+  const points = (weave.strands ?? []).flatMap((strand) =>
+    pathSample(strand.path, Math.max(2, Math.min(80, Math.ceil(strand.path.lengthMm / 4))))
+  );
+  return placementPivot(points);
 }
 
 /** The sketch curves of the project, as centrelines in the z = 0 plane. */

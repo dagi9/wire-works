@@ -70,6 +70,22 @@ export interface AppState {
   pasteClipboard: () => void;
   duplicateSelection: () => void;
   toggleCurveVisible: (curveId: string) => void;
+  /** The 2D plan or the 3D viewport. */
+  viewMode: '2d' | '3d';
+  setViewMode: (mode: '2d' | '3d') => void;
+  /** The weave whose contents are open — the "smart object" edit space. */
+  weaveContentsId: ObjectId | null;
+  /** The weave picked in the parent scene. */
+  selectedWeaveId: ObjectId | null;
+  /** The strand picked inside the contents of a weave. */
+  selectedStrandId: ObjectId | null;
+  /** Move or turn the instance gizmo. */
+  gizmoMode: 'translate' | 'rotate';
+  openWeaveContents: (weaveId: ObjectId) => void;
+  closeWeaveContents: () => void;
+  setSelectedWeave: (weaveId: ObjectId | null) => void;
+  setSelectedStrand: (strandId: ObjectId | null) => void;
+  setGizmoMode: (mode: 'translate' | 'rotate') => void;
 }
 
 function recovered(): { base: Project; doc: DocumentState } {
@@ -102,6 +118,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   clipboard: null,
   clipboardGroup: null,
   clipboardPasteCount: 0,
+  viewMode: '2d',
+  weaveContentsId: null,
+  selectedWeaveId: null,
+  selectedStrandId: null,
+  gizmoMode: 'translate',
   dispatchCommand: (command) => {
     try {
       const doc = dispatch(get().doc, command);
@@ -184,6 +205,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     }));
   },
   clearSelection: () => set({ selectedCurveIds: [] }),
+  setViewMode: (viewMode) => set({ viewMode }),
+  openWeaveContents: (weaveId) =>
+    set({ weaveContentsId: weaveId, selectedWeaveId: weaveId, selectedStrandId: null, viewMode: '3d' }),
+  closeWeaveContents: () => set({ weaveContentsId: null, selectedStrandId: null }),
+  setSelectedWeave: (selectedWeaveId) => set({ selectedWeaveId }),
+  setSelectedStrand: (selectedStrandId) => set({ selectedStrandId }),
+  setGizmoMode: (gizmoMode) => set({ gizmoMode }),
   setGuidePlacement: (guidePlacement) => set({ guidePlacement }),
   placeGuide: (axis, pos) =>
     set((s) => ({

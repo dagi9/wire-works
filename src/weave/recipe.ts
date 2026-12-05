@@ -18,6 +18,11 @@ import {
   type WeaveGeometryParams
 } from './geometry/solve';
 import type { Path3D } from './geometry/path3d';
+import {
+  applyStrandEdit,
+  strandEditIdentity,
+  type WeaveStrandEdit
+} from './geometry/strandEdit';
 
 /** Where the interlacement comes from. */
 export type WeaveSource =
@@ -125,6 +130,13 @@ export interface WeaveOverrides {
   addedPicks?: { index: number; row: string }[];
   /** Base wires added by hand, with the column of interlacement states. */
   addedEnds?: { index: number; column: string }[];
+  /**
+   * Hand-made 3D edits of the strands — the contents of the "smart object".
+   *
+   * The edits are deltas that are applied again after every solve, so a
+   * parameter change keeps the maker's hand shape.
+   */
+  strandEdits?: WeaveStrandEdit[];
 }
 
 /** One hand-made change to the override layer. */
@@ -137,7 +149,17 @@ export type WeaveOverridePatch =
   | { kind: 'removePick'; pick: number }
   | { kind: 'removeEnd'; end: number }
   | { kind: 'addPick'; index: number; row: string }
-  | { kind: 'addEnd'; index: number; column: string };
+  | { kind: 'addEnd'; index: number; column: string }
+  | { kind: 'moveStrand'; strandKey: string; dxMm: number; dyMm: number; dzMm: number }
+  | {
+      kind: 'pullStrand';
+      strandKey: string;
+      t: number;
+      dxMm: number;
+      dyMm: number;
+      dzMm: number;
+      falloffMm?: number;
+    };
 
 /** Apply one hand-made change and return the new override layer. */
 export function applyOverridePatch(overrides: WeaveOverrides, patch: WeaveOverridePatch): WeaveOverrides {
@@ -150,7 +172,8 @@ export function applyOverridePatch(overrides: WeaveOverrides, patch: WeaveOverri
     removedPicks: overrides.removedPicks ? [...overrides.removedPicks] : undefined,
     removedEnds: overrides.removedEnds ? [...overrides.removedEnds] : undefined,
     addedPicks: overrides.addedPicks ? [...overrides.addedPicks] : undefined,
-    addedEnds: overrides.addedEnds ? [...overrides.addedEnds] : undefined
+    addedEnds: overrides.addedEnds ? [...overrides.addedEnds] : undefined,
+    strandEdits: overrides.strandEdits ? [...overrides.strandEdits] : undefined
   };
   switch (patch.kind) {
     case 'flipCell':
@@ -180,6 +203,36 @@ export function applyOverridePatch(overrides: WeaveOverrides, patch: WeaveOverri
     case 'addEnd':
       next.addedEnds = [...(next.addedEnds ?? []).filter((e) => e.index !== patch.index), patch];
       break;
+    case 'moveStrand': {
+      const edit: WeaveStrandEdit = {
+        kind: 'moveStrand',
+        strandKey: patch.strandKey,
+        dxMm: patch.dxMm,
+        dyMm: patch.dyMm,
+        dzMm: patch.dzMm
+      };
+      next.strandEdits = [
+        ...(next.strandEdits ?? []).filter((e) => strandEditIdentity(e) !== strandEditIdentity(edit)),
+        edit
+      ];
+      break;
+    }
+    case 'pullStrand': {
+      const edit: WeaveStrandEdit = {
+        kind: 'pullStrand',
+        strandKey: patch.strandKey,
+        t: patch.t,
+        dxMm: patch.dxMm,
+        dyMm: patch.dyMm,
+        dzMm: patch.dzMm,
+        falloffMm: patch.falloffMm ?? 6
+      };
+      next.strandEdits = [
+        ...(next.strandEdits ?? []).filter((e) => strandEditIdentity(e) !== strandEditIdentity(edit)),
+        edit
+      ];
+      break;
+    }
   }
   return next;
 }
@@ -262,6 +315,10 @@ export interface SolvedRecipe {
  * Crossings dragged by hand pull the base wire sideways where they sit, which
  * is how the physical panel behaves when you tug a single crossing.
  *
+ * The hand-made 3D edits are applied last, on top of the solved geometry, and
+ * they are deltas: they are applied again after every solve, so the maker's
+ * hand shape survives a parameter change.
+ *
  * A recipe that builds a twisted cord or a whip-stitch is solved by its own
  * solver; the result has the same shape, so everything downstream — the
  * renderer, the cut list, the exports, the physical test — works on all three
@@ -287,15 +344,138 @@ export function solveRecipe(recipe: WeaveRecipe, overrides: WeaveOverrides = emp
   const first = solveWeave(matrix, params);
   const displacement = buildDisplacement(first, overrides, recipe.params);
   const second = displacement ? solveWeave(matrix, params, { displacement }) : first;
-  const weave = recipe.params.cylinderRadiusMm
+  const wrapped = recipe.params.cylinderRadiusMm
     ? mapWeaveToCylinder(second, recipe.params.cylinderRadiusMm)
     : second;
+  const weave = applyStrandEdits(withAdditions(wrapped, overrides), recipe, overrides);
 
   return {
-    weave: withAdditions(weave, overrides),
+    weave,
     matrix,
     diagnostics: weave.diagnostics
   };
+}
+
+/** Where a stable strand key points in the solved weave. */
+export interface StrandRef {
+  role: 'base' | 'weft';
+  index: number;
+}
+
+/**
+ * The map from a stable strand key to the strand it points at.
+ *
+ * The keys survive the structural edits: `base:2` is the third base wire of
+ * the recipe even when a base wire in front of it was removed by hand, so a
+ * 3D edit never jumps onto a neighbouring wire.
+ */
+export function strandKeyMap(recipe: WeaveRecipe, overrides: WeaveOverrides): Map<string, StrandRef> {
+  const map = new Map<string, StrandRef>();
+  const technique = recipe.params.technique ?? 'weave';
+  if (technique !== 'weave') {
+    // A cord and a whip-stitch have no rows and columns to remove.
+    map.set('base:0', { role: 'base', index: 0 });
+    const strandCount = technique === 'cord' ? (recipe.params.strandCount ?? CORD_DEFAULTS.strandCount) : 1;
+    for (let strand = 0; strand < strandCount; strand++) map.set(`weft:${strand}`, { role: 'weft', index: strand });
+    return map;
+  }
+
+  const removedEnds = new Set(overrides.removedEnds ?? []);
+  const ends: string[] = [];
+  for (let end = 0; end < recipe.params.endCount; end++) {
+    if (removedEnds.has(end)) continue;
+    ends.push(`base:${end}`);
+  }
+  (overrides.addedEnds ?? []).forEach((added, ordinal) => {
+    const at = Math.max(0, Math.min(ends.length, added.index));
+    ends.splice(at, 0, `baseAdded:${ordinal}`);
+  });
+  ends.forEach((key, index) => map.set(key, { role: 'base', index }));
+
+  const removedPicks = new Set(overrides.removedPicks ?? []);
+  const picks: string[] = [];
+  for (let pick = 0; pick < recipe.params.pickCount; pick++) {
+    if (removedPicks.has(pick)) continue;
+    picks.push(`weft:${pick}`);
+  }
+  (overrides.addedPicks ?? []).forEach((added, ordinal) => {
+    const at = Math.max(0, Math.min(picks.length, added.index));
+    picks.splice(at, 0, `weftAdded:${ordinal}`);
+  });
+  picks.forEach((key, index) => map.set(key, { role: 'weft', index }));
+
+  return map;
+}
+
+/** The stable key of the strand at a place in the solved weave. */
+export function strandKeyForRef(
+  keyMap: Map<string, StrandRef>,
+  role: 'base' | 'weft',
+  index: number
+): string | undefined {
+  for (const [key, ref] of keyMap) {
+    if (ref.role === role && ref.index === index) return key;
+  }
+  return undefined;
+}
+
+/** Finds the strand an edit points at. */function resolveStrand(
+  strandKey: string,
+  keyMap: Map<string, StrandRef>,
+  strands: SolvedStrand[]
+): SolvedStrand | undefined {
+  if (strandKey.startsWith('add:')) {
+    const id = strandKey.slice(4);
+    return strands.find((strand) => strand.id === id);
+  }
+  const ref = keyMap.get(strandKey);
+  if (!ref) return undefined;
+  return strands.find((strand) => strand.role === ref.role && strand.index === ref.index);
+}
+
+/**
+ * Applies the hand-made 3D edits to the solved strands.
+ *
+ * The edits are deltas, so they are applied to whatever the solver produced —
+ * a pulled wire is pulled again after every parameter change.
+ */
+function applyStrandEdits(weave: SolvedWeave, recipe: WeaveRecipe, overrides: WeaveOverrides): SolvedWeave {
+  const edits = overrides.strandEdits ?? [];
+  if (edits.length === 0) return weave;
+  const keyMap = strandKeyMap(recipe, overrides);
+  const strands = weave.strands.map((strand) => ({ ...strand }));
+  let shaped = 0;
+  let dropped = 0;
+  for (const edit of edits) {
+    const target = resolveStrand(edit.strandKey, keyMap, strands);
+    if (!target) {
+      dropped++;
+      continue;
+    }
+    target.path = applyStrandEdit(target.path, edit);
+    target.lengthMm = target.path.lengthMm;
+    target.handShaped = true;
+    shaped++;
+  }
+  const diagnostics = [...weave.diagnostics];
+  if (shaped > 0) {
+    diagnostics.push({
+      severity: 'info',
+      code: 'hand-shaped-strand',
+      message:
+        shaped === 1
+          ? 'A wire was shaped by hand in 3D: the bend rules of the solver no longer guarantee it can be formed.'
+          : `${shaped} wires were shaped by hand in 3D: the bend rules of the solver no longer guarantee they can be formed.`
+    });
+  }
+  if (dropped > 0) {
+    diagnostics.push({
+      severity: 'info',
+      code: 'hand-edit-dropped',
+      message: `${dropped} hand-made 3D edit${dropped === 1 ? '' : 's'} point at a wire that no longer exists and were dropped.`
+    });
+  }
+  return { ...weave, strands, diagnostics };
 }
 
 /** The hand-drawn paths that were laid on top of the weave. */
@@ -319,7 +499,7 @@ function withAdditions(weave: SolvedWeave, overrides: WeaveOverrides): SolvedWea
 /** Solve a twisted cord. */
 function solveCordRecipe(recipe: WeaveRecipe, overrides: WeaveOverrides): SolvedRecipe {
   const params = recipe.params;
-  const weave = solveCord({
+  const solved = solveCord({
     strandCount: params.strandCount ?? CORD_DEFAULTS.strandCount,
     strandWireMm: params.strandWireMm ?? CORD_DEFAULTS.strandWireMm,
     coreWireMm: params.coreWireMm ?? CORD_DEFAULTS.coreWireMm,
@@ -330,8 +510,9 @@ function solveCordRecipe(recipe: WeaveRecipe, overrides: WeaveOverrides): Solved
     bendFactor: params.bendFactor,
     tailMm: params.tailMm
   });
+  const weave = applyStrandEdits(withAdditions(solved, overrides), recipe, overrides);
   return {
-    weave: withAdditions(weave, overrides),
+    weave,
     matrix: recipe.matrix,
     diagnostics: weave.diagnostics
   };
@@ -340,7 +521,7 @@ function solveCordRecipe(recipe: WeaveRecipe, overrides: WeaveOverrides): Solved
 /** Solve a whip-stitch. */
 function solveWhipRecipe(recipe: WeaveRecipe, overrides: WeaveOverrides): SolvedRecipe {
   const params = recipe.params;
-  const weave = solveWhip({
+  const solved = solveWhip({
     coreWireMm: params.coreWireMm ?? WHIP_DEFAULTS.coreWireMm,
     whipWireMm: params.whipWireMm ?? WHIP_DEFAULTS.whipWireMm,
     pitchMm: params.pitchMm ?? WHIP_DEFAULTS.pitchMm,
@@ -350,8 +531,9 @@ function solveWhipRecipe(recipe: WeaveRecipe, overrides: WeaveOverrides): Solved
     clearanceMm: params.clearanceMm,
     bendFactor: params.bendFactor
   });
+  const weave = applyStrandEdits(withAdditions(solved, overrides), recipe, overrides);
   return {
-    weave: withAdditions(weave, overrides),
+    weave,
     matrix: recipe.matrix,
     diagnostics: weave.diagnostics
   };
@@ -393,6 +575,8 @@ export interface WeaveStrandRecord {
   wireDiameterMm: number;
   lengthMm: number;
   path: Path3D;
+  /** True when the maker shaped this wire by hand in 3D. */
+  handShaped?: boolean;
 }
 
 export function strandRecords(weave: SolvedWeave): WeaveStrandRecord[] {
@@ -402,7 +586,8 @@ export function strandRecords(weave: SolvedWeave): WeaveStrandRecord[] {
     index: strand.index,
     wireDiameterMm: strand.wireDiameterMm,
     lengthMm: strand.lengthMm,
-    path: strand.path
+    path: strand.path,
+    ...(strand.handShaped ? { handShaped: true } : {})
   }));
 }
 

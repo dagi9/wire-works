@@ -5,6 +5,7 @@ import type { ObjectId } from './ids';
 import type { CalibrationSet, WireBatch } from './material';
 import type { PatternId } from '../weave/patterns/library';
 import type { WeaveDiagnostic } from '../weave/matrix/rules';
+import type { WeavePlacement } from '../weave/geometry/placement';
 import type { WeaveOverrides, WeaveRecipe, WeaveStrandRecord } from '../weave/recipe';
 
 export interface SketchCurveRecord {
@@ -109,6 +110,14 @@ export interface WeaveObject {
   materialBatchId?: ObjectId;
   /** The bench-measurable quantities the solver predicts. */
   metrics?: WeaveMetrics;
+  /**
+   * Where the weave sits in the parent scene — its "smart object" transform.
+   *
+   * The panel is solved in its own space; this turns and moves it as one
+   * object. It is rigid on purpose: scaling a weave would change the length
+   * of every wire in it, which is a change of the recipe, not of the layout.
+   */
+  placement?: WeavePlacement;
 }
 
 /**

@@ -25,6 +25,7 @@ import {
   type WeaveStrandRecord
 } from '../weave/recipe';
 import { findPattern, type PatternId } from '../weave/patterns/library';
+import type { WeavePlacement } from '../weave/geometry/placement';
 import { predictWeaveMeasurement, weaveMeasurementDef, type WeaveMeasurementKind } from '../weave/measurements';
 import { CORD_DEFAULTS, WHIP_DEFAULTS, type WeaveTechnique } from '../weave/techniques';
 import type { WeaveDraft } from '../weave/draft/types';
@@ -432,6 +433,22 @@ export type Command =
       weaveId: ObjectId;
       /** The batch id; omit it to clear the link. */
       materialBatchId?: ObjectId;
+      at: string;
+    }
+  | {
+      /**
+       * Moves and turns the weave as one object in the parent scene — its
+       * "smart object" placement.
+       */
+      type: 'weave.setPlacement';
+      projectId: ObjectId;
+      weaveId: ObjectId;
+      /** The new position of the centre of the weave, in mm. Omitted axes stay. */
+      positionMm?: { x?: number; y?: number; z?: number };
+      /** The new rotation of the weave around its centre, in degrees. */
+      rotationDeg?: { x?: number; y?: number; z?: number };
+      /** Drops the placement and puts the weave back where it was solved. */
+      reset?: boolean;
       at: string;
     }
   | {
@@ -1077,7 +1094,8 @@ function buildWeaveV2(
   name: string,
   recipe: WeaveRecipe,
   overrides: WeaveOverrides,
-  materialBatchId?: ObjectId
+  materialBatchId?: ObjectId,
+  placement?: WeavePlacement
 ): WeaveObject {
   const solved = solveRecipe(recipe, overrides);
   const crossings = solved.weave.crossings.map((crossing) => ({
@@ -1118,7 +1136,8 @@ function buildWeaveV2(
     strands,
     diagnostics: solved.diagnostics,
     materialBatchId,
-    metrics: weaveMetrics(recipe, solved)
+    metrics: weaveMetrics(recipe, solved),
+    ...(placement ? { placement } : {})
   };
 }
 
@@ -2041,7 +2060,7 @@ function applyCommandInner(project: Project, command: Command): Project {
       const source = command.source ?? current.source;
       const recipe = buildRecipe(source, params);
       const overrides = object.overrides ?? emptyOverrides();
-      const weave = buildWeaveV2(object.id, object.name, recipe, overrides, object.materialBatchId);
+      const weave = buildWeaveV2(object.id, object.name, recipe, overrides, object.materialBatchId, object.placement);
       return {
         ...project,
         modifiedAt: command.at,
@@ -2052,7 +2071,7 @@ function applyCommandInner(project: Project, command: Command): Project {
       const object = requireWeave(project, command.weaveId);
       const recipe = recipeFor(object);
       const overrides = applyOverridePatch(object.overrides ?? emptyOverrides(), command.patch);
-      const weave = buildWeaveV2(object.id, object.name, recipe, overrides, object.materialBatchId);
+      const weave = buildWeaveV2(object.id, object.name, recipe, overrides, object.materialBatchId, object.placement);
       return {
         ...project,
         modifiedAt: command.at,
@@ -2063,7 +2082,7 @@ function applyCommandInner(project: Project, command: Command): Project {
       const object = requireWeave(project, command.weaveId);
       const recipe = recipeFor(object);
       const overrides = command.clearOverrides ? emptyOverrides() : (object.overrides ?? emptyOverrides());
-      const weave = buildWeaveV2(object.id, object.name, recipe, overrides, object.materialBatchId);
+      const weave = buildWeaveV2(object.id, object.name, recipe, overrides, object.materialBatchId, object.placement);
       return {
         ...project,
         modifiedAt: command.at,
@@ -2078,11 +2097,48 @@ function applyCommandInner(project: Project, command: Command): Project {
       }
       const recipe = recipeFor(object);
       const overrides = object.overrides ?? emptyOverrides();
-      const weave = buildWeaveV2(object.id, object.name, recipe, overrides, materialBatchId);
+      const weave = buildWeaveV2(object.id, object.name, recipe, overrides, materialBatchId, object.placement);
       return {
         ...project,
         modifiedAt: command.at,
         objects: { ...project.objects, [object.id]: weave }
+      };
+    }
+    case 'weave.setPlacement': {
+      const object = requireWeave(project, command.weaveId);
+      const current = object.placement;
+      const axis = (next: number | undefined, fallback: number | undefined): number => {
+        if (next === undefined) return fallback ?? 0;
+        if (!Number.isFinite(next)) throw new Error('A weave placement needs finite numbers');
+        return next;
+      };
+      // Without a placement the panel stays where it was solved; a placement
+      // says where the centre of the panel stands in the parent scene.
+      const positionMm = command.reset
+        ? undefined
+        : {
+            x: axis(command.positionMm?.x, current?.positionMm.x),
+            y: axis(command.positionMm?.y, current?.positionMm.y),
+            z: axis(command.positionMm?.z, current?.positionMm.z)
+          };
+      const rotationDeg = command.reset
+        ? undefined
+        : {
+            x: axis(command.rotationDeg?.x, current?.rotationDeg.x),
+            y: axis(command.rotationDeg?.y, current?.rotationDeg.y),
+            z: axis(command.rotationDeg?.z, current?.rotationDeg.z)
+          };
+      const objects = { ...project.objects };
+      if (!positionMm || !rotationDeg) {
+        const { placement: _dropped, ...rest } = object;
+        objects[object.id] = rest as WeaveObject;
+      } else {
+        objects[object.id] = { ...object, placement: { positionMm, rotationDeg } };
+      }
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects
       };
     }
     case 'weave.remove': {

@@ -146,6 +146,18 @@ export const HELP_SECTIONS: GuideSection[] = [
         ]
       },
       {
+        id: 'recipe-weave-3d',
+        title: 'Move the panel, then step inside it',
+        body: 'A woven panel is one object in the project, like a smart object in a picture: it moves and turns as a whole (X, Y, Z in millimetres, three turns in degrees) and it keeps its own size — a scale would change the length of every wire in it, so the size stays a recipe. "Edit contents in 3D" opens the panel on its own: the foundation wires and the weaving wire become separate objects again. Click a wire and drag the gizmo to move it, grab a yellow handle and pull one spot of the wire up or over. These hand-made edits are saved with the panel, survive a change of the recipe and are undone by "Reset hand edits"; the cut list follows them, and a wire shaped by hand is marked as no longer guaranteed by the solver.',
+        warning: 'A wire you shape by hand has to be made and tested by hand too: the bend rules of the solver no longer say that it can be formed.',
+        commands: [
+          { label: 'Move the panel', command: 'weave place wv_1 x=60 y=-20 z=4' },
+          { label: 'Turn the panel', command: 'weave place wv_1 rz=30' },
+          { label: 'Move one wire in 3D', command: 'weave edit wv_1 strand=base:2 move=0,0,2' },
+          { label: 'Pull one spot of a wire', command: 'weave edit wv_1 strand=weft:1 pull=0.5,0,0,3,6' }
+        ]
+      },
+      {
         id: 'recipe-components',
         title: 'Design with stones, beads, resin and findings',
         body: 'Add the physical parts first, then draw the wire around them. Components render as ghost shapes under the wire; click one to edit its dimensions in the inspector. Sizes are millimetres: stone width, height and depth; bead outer and hole diameter; resin cavity width, height and depth.',

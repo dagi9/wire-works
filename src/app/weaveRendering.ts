@@ -1,7 +1,12 @@
 import type { DomainObject, WeaveObject } from '../domain/objects';
 import type { WeaveDiagnostic } from '../weave/matrix/rules';
 import { pathSample, type Path3D, type Vec3 } from '../weave/geometry/path3d';
-import { buildRecipe, emptyOverrides, solveRecipe } from '../weave/recipe';
+import {
+  applyPlacementToPoints,
+  placementPivot,
+  type WeavePlacement
+} from '../weave/geometry/placement';
+import { buildRecipe, emptyOverrides, solveRecipe, strandKeyForRef, strandKeyMap } from '../weave/recipe';
 
 /**
  * Turns weave objects into renderable geometry.
@@ -9,6 +14,11 @@ import { buildRecipe, emptyOverrides, solveRecipe } from '../weave/recipe';
  * Version 2 weaves carry their solved strands in the document. Legacy weaves
  * are re-solved on the fly from their old fields, so an old document still
  * shows a real weave instead of nothing — without touching the saved file.
+ *
+ * A weave is a "smart object": its strands live in the weave's own space and
+ * the placement says where that space sits in the project. `points` are the
+ * world points (placement applied), `localPoints` the points of the weave's
+ * own space — the space the maker edits when they step inside the panel.
  */
 
 export interface RenderedWeaveStrand {
@@ -18,7 +28,14 @@ export interface RenderedWeaveStrand {
   index: number;
   wireDiameterMm: number;
   lengthMm: number;
+  /** The points in the parent scene (the placement is applied). */
   points: Vec3[];
+  /** The points in the weave's own space (the placement is not applied). */
+  localPoints: Vec3[];
+  /** True when the maker shaped this wire by hand in 3D. */
+  handShaped?: boolean;
+  /** The stable key of the strand: `base:2`, `weft:3` or `add:<id>`. */
+  key: string;
 }
 
 export interface RenderedWeaveCrossing {
@@ -38,12 +55,46 @@ export interface RenderedWeave {
   strands: RenderedWeaveStrand[];
   crossings: RenderedWeaveCrossing[];
   diagnostics: WeaveDiagnostic[];
+  /** Where the weave sits in the parent scene — its "smart object" placement. */
+  placement?: WeavePlacement;
+  /** The centre of the weave in its own space — the pivot of the placement. */
+  pivot: Vec3;
 }
 
 /** Sample a path roughly every 2 mm so the renderer gets a smooth curve. */
 export function samplePath(path: Path3D): Vec3[] {
   const count = Math.max(2, Math.min(400, Math.ceil(path.lengthMm / 2)));
   return pathSample(path, count);
+}
+
+/** The sampled points of a set of strands, in the weave's own space. */
+function localPointsOf(
+  strands: { path: Path3D }[]
+): Vec3[] {
+  return strands.flatMap((strand) => samplePath(strand.path));
+}
+
+/** Builds the rendered strands of a weave, with and without the placement. */
+function renderedStrands(
+  strands: { id: string; role: 'base' | 'weft'; index: number; wireDiameterMm: number; lengthMm: number; path: Path3D; handShaped?: boolean }[],
+  placement: WeavePlacement | undefined,
+  pivot: Vec3,
+  keyFor: (strand: { id: string; role: 'base' | 'weft'; index: number }) => string
+): RenderedWeaveStrand[] {
+  return strands.map((strand) => {
+    const localPoints = samplePath(strand.path);
+    return {
+      id: strand.id,
+      role: strand.role,
+      index: strand.index,
+      wireDiameterMm: strand.wireDiameterMm,
+      lengthMm: strand.lengthMm,
+      localPoints,
+      points: applyPlacementToPoints(localPoints, placement, pivot),
+      key: keyFor(strand),
+      ...(strand.handShaped ? { handShaped: true } : {})
+    };
+  });
 }
 
 function legacyWeave(weave: WeaveObject): RenderedWeave {
@@ -64,18 +115,16 @@ function legacyWeave(weave: WeaveObject): RenderedWeave {
     }
   );
   const solved = solveRecipe(recipe, emptyOverrides());
+  const placement = weave.placement;
+  const pivot = placementPivot(localPointsOf(solved.weave.strands));
+  const keyMap = strandKeyMap(recipe, emptyOverrides());
   return {
     id: weave.id,
     name: weave.name,
     version: 1,
-    strands: solved.weave.strands.map((strand) => ({
-      id: strand.id,
-      role: strand.role,
-      index: strand.index,
-      wireDiameterMm: strand.wireDiameterMm,
-      lengthMm: strand.lengthMm,
-      points: samplePath(strand.path)
-    })),
+    strands: renderedStrands(solved.weave.strands, placement, pivot, (strand) =>
+      strandKeyForRef(keyMap, strand.role, strand.index) ?? `${strand.role}:${strand.index}`
+    ),
     crossings: solved.weave.crossings.map((crossing) => ({
       id: crossing.id,
       pickIndex: crossing.pickIndex,
@@ -85,19 +134,32 @@ function legacyWeave(weave: WeaveObject): RenderedWeave {
       zMm: crossing.zMm,
       warpOver: crossing.warpOver
     })),
-    diagnostics: solved.diagnostics
+    diagnostics: solved.diagnostics,
+    placement,
+    pivot
   };
 }
 
 function modernWeave(weave: WeaveObject): RenderedWeave {
-  const strands = (weave.strands ?? []).map((strand) => ({
+  const placement = weave.placement;
+  const localStrands = (weave.strands ?? []).map((strand) => ({
     id: strand.id,
     role: strand.role,
     index: strand.index,
     wireDiameterMm: strand.wireDiameterMm,
     lengthMm: strand.lengthMm,
-    points: samplePath(strand.path)
+    path: strand.path,
+    ...(strand.handShaped ? { handShaped: true } : {})
   }));
+  const pivot = placementPivot(localPointsOf(localStrands));
+  const recipe = weave.recipe;
+  const overrides = weave.overrides ?? emptyOverrides();
+  const keyMap = recipe ? strandKeyMap(recipe, overrides) : new Map();
+  const additionIds = new Set((overrides.additions ?? []).map((addition) => addition.id));
+  const strands = renderedStrands(localStrands, placement, pivot, (strand) => {
+    if (additionIds.has(strand.id)) return `add:${strand.id}`;
+    return strandKeyForRef(keyMap, strand.role, strand.index) ?? `${strand.role}:${strand.index}`;
+  });
   const crossings = Object.values(weave.crossings ?? {}).map((crossing) => ({
     id: crossing.id,
     pickIndex: crossing.weftIndex,
@@ -113,7 +175,51 @@ function modernWeave(weave: WeaveObject): RenderedWeave {
     version: 2,
     strands,
     crossings,
-    diagnostics: weave.diagnostics ?? []
+    diagnostics: weave.diagnostics ?? [],
+    placement,
+    pivot
+  };
+}
+
+/** The place and the turn of the group that carries a panel in the viewport. */
+export interface WeaveGroupTransform {
+  /** Where the group stands in the scene. */
+  position: [number, number, number];
+  /** How the group is turned, in radians (the Euler order of three.js). */
+  rotation: [number, number, number];
+  /** What is taken off the local points of the panel before the group is drawn. */
+  offset: { x: number; y: number; z: number };
+}
+
+/**
+ * The transform of the group that draws a panel.
+ *
+ * Outside the contents of a panel the group carries the placement: the strands
+ * are built around the pivot of the panel and the group stands where the
+ * maker put it. Inside the contents the group stands still — the maker works
+ * in the space of the panel itself.
+ */
+export function weaveGroupTransform(weave: RenderedWeave, inContents: boolean): WeaveGroupTransform {
+  if (inContents) {
+    return {
+      position: [0, 0, 0],
+      rotation: [0, 0, 0],
+      offset: { x: 0, y: 0, z: 0 }
+    };
+  }
+  const placement = weave.placement;
+  return {
+    position: [
+      placement?.positionMm.x ?? weave.pivot.x,
+      placement?.positionMm.y ?? weave.pivot.y,
+      placement?.positionMm.z ?? weave.pivot.z
+    ],
+    rotation: [
+      ((placement?.rotationDeg.x ?? 0) * Math.PI) / 180,
+      ((placement?.rotationDeg.y ?? 0) * Math.PI) / 180,
+      ((placement?.rotationDeg.z ?? 0) * Math.PI) / 180
+    ],
+    offset: { x: weave.pivot.x, y: weave.pivot.y, z: weave.pivot.z }
   };
 }
 

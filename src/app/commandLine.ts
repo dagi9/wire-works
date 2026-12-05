@@ -1054,6 +1054,8 @@ const WEAVE_SUBCOMMANDS = new Set([
   'param',
   'set',
   'edit',
+  'place',
+  'transform',
   'batch',
   'resolve',
   'reset',
@@ -1305,7 +1307,37 @@ function parseWeaveEdit(args: string): WeaveCliResult {
     return Number.isInteger(parsed) ? parsed : null;
   };
   let patch: any = null;
-  if (kv.values.flip !== undefined) {
+  if (kv.values.strand !== undefined) {
+    const strandKey = kv.values.strand;
+    if (!/^(base|weft)(Added)?:\d+$/.test(strandKey) && !strandKey.startsWith('add:')) {
+      return { ok: false, error: 'weave edit strand expects a key like base:2, weft:3 or add:<id>' };
+    }
+    const numbers = (value: string): number[] => value.split(',').map((part) => Number(part.trim()));
+    if (kv.values.pull !== undefined) {
+      const parts = numbers(kv.values.pull);
+      if (parts.length < 4 || parts.some((value) => !Number.isFinite(value))) {
+        return { ok: false, error: 'weave edit pull expects t,dx,dy,dz[,falloff] — e.g. pull=0.5,0,0,2,6' };
+      }
+      const [t, dxMm, dyMm, dzMm, falloffMm] = parts;
+      patch = {
+        kind: 'pullStrand',
+        strandKey,
+        t,
+        dxMm,
+        dyMm,
+        dzMm,
+        ...(falloffMm === undefined ? {} : { falloffMm })
+      };
+    } else if (kv.values.move !== undefined) {
+      const parts = numbers(kv.values.move);
+      if (parts.length !== 3 || parts.some((value) => !Number.isFinite(value))) {
+        return { ok: false, error: 'weave edit move expects dx,dy,dz in mm — e.g. move=0,0,2' };
+      }
+      patch = { kind: 'moveStrand', strandKey, dxMm: parts[0], dyMm: parts[1], dzMm: parts[2] };
+    } else {
+      return { ok: false, error: 'weave edit strand needs move=dx,dy,dz or pull=t,dx,dy,dz[,falloff]' };
+    }
+  } else if (kv.values.flip !== undefined) {
     const target = cell(kv.values.flip);
     if (!target) return { ok: false, error: 'weave edit flip expects pick:end, e.g. flip=0:1' };
     const state = (kv.values.state ?? '').toUpperCase();
@@ -1352,10 +1384,51 @@ function parseWeaveEdit(args: string): WeaveCliResult {
   if (!patch) {
     return {
       ok: false,
-      error: 'weave edit expects one of flip=, move=, base=, addpick=, addend=, removepick=, removeend=, removepath='
+      error:
+        'weave edit expects one of flip=, move=, base=, addpick=, addend=, removepick=, removeend=, removepath=, strand='
     };
   }
   return { ok: true, command: { type: 'weave.setOverride', weaveId, patch } };
+}
+
+/** `weave place <id> x=… y=… z=… rx=… ry=… rz=…` — moves and turns the weave as one object. */
+function parseWeavePlace(args: string): WeaveCliResult {
+  const split = args.match(/^(\S+)(?:\s+([\s\S]*))?$/);
+  if (!split) return { ok: false, error: 'weave place expects a weave id and key=value pairs' };
+  const weaveId = split[1];
+  const rest = (split[2] ?? '').trim();
+  if (rest.length === 0) return { ok: true, command: { type: 'weave.setPlacement', weaveId, reset: true } };
+  const kv = parseKeyValues(rest);
+  if (!kv.ok) return { ok: false, error: kv.error };
+  const axis = (key: string): number | undefined | null => {
+    if (kv.values[key] === undefined) return undefined;
+    const value = Number(kv.values[key]);
+    if (!Number.isFinite(value)) return null;
+    return value;
+  };
+  const x = axis('x');
+  const y = axis('y');
+  const z = axis('z');
+  const rx = axis('rx');
+  const ry = axis('ry');
+  const rz = axis('rz');
+  if ([x, y, z, rx, ry, rz].some((value) => value === null)) {
+    return { ok: false, error: 'weave place needs numbers in mm and degrees' };
+  }
+  const positionMm = x === undefined && y === undefined && z === undefined ? undefined : { x, y, z };
+  const rotationDeg = rx === undefined && ry === undefined && rz === undefined ? undefined : { x: rx, y: ry, z: rz };
+  if (!positionMm && !rotationDeg) {
+    return { ok: false, error: 'weave place expects x=, y=, z=, rx=, ry= or rz=' };
+  }
+  return {
+    ok: true,
+    command: {
+      type: 'weave.setPlacement',
+      weaveId,
+      ...(positionMm ? { positionMm } : {}),
+      ...(rotationDeg ? { rotationDeg } : {})
+    }
+  };
 }
 
 /** `weave generate|param|edit|resolve|reset|remove …` */
@@ -1367,6 +1440,7 @@ function parseWeaveCommand(rest: string): WeaveCliResult | undefined {
   if (sub === 'generate' || sub === 'new') return parseWeaveGenerate(args);
   if (sub === 'param' || sub === 'set') return parseWeaveParam(args);
   if (sub === 'edit') return parseWeaveEdit(args);
+  if (sub === 'place' || sub === 'transform') return parseWeavePlace(args);
   if (sub === 'batch') {
     const [weaveId, batch] = args.split(/\s+/);
     if (!weaveId || !batch) return { ok: false, error: 'weave batch expects a weave id and a material batch id' };
