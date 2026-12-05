@@ -286,6 +286,48 @@ describe('E22 minBendRadius', () => {
     const finding = firstFinding(project, 'minBendRadius');
     expect(finding!.note).toContain('Springback');
   });
+
+  it('lets a closed wrap pass: it is coiled around a mandrel, not bent over a peg', () => {
+    const project = goldenProject();
+    addCurve(
+      project,
+      'sk_g04_frame',
+      'crv_ring',
+      {
+        type: 'arc',
+        center: { x: 0, y: 0 },
+        radiusMm: 1.5,
+        startAngleRad: 0,
+        sweepAngleRad: Math.PI * 2
+      },
+      true
+    );
+    // A wrap of Ø0.8 mm wire around a mandrel of Ø3 mm: the temper rule of a
+    // free bend does not apply to it.
+    expect(firstFinding(project, 'minBendRadius')).toBeUndefined();
+  });
+
+  it('blocks a loop the wire cannot fit into', () => {
+    const project = goldenProject();
+    addCurve(
+      project,
+      'sk_g04_frame',
+      'crv_tiny_ring',
+      {
+        type: 'arc',
+        center: { x: 0, y: 0 },
+        radiusMm: 0.2,
+        startAngleRad: 0,
+        sweepAngleRad: Math.PI * 2
+      },
+      true
+    );
+    const finding = firstFinding(project, 'minBendRadius');
+    expect(finding).toBeDefined();
+    expect(finding!.measure).toBeCloseTo(0.2, 6);
+    expect(finding!.expected).toBeCloseTo(0.4, 6);
+    expect(finding!.message).toContain('cannot be coiled');
+  });
 });
 
 describe('E22 wireLengthShortfall', () => {

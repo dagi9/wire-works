@@ -168,6 +168,25 @@ h3 { margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing
 .group-edit { display: flex; gap: 4px; align-items: center; }
 .group-edit input { flex: 1; min-width: 0; }
 .group-create { width: 100%; font-size: 11px; }
+.library-panel { display: grid; gap: 6px; font-size: 11px; }
+.library-panel h3 { margin: 0 0 2px; }
+.library-search input { width: 100%; }
+.library-tags { display: flex; flex-wrap: wrap; gap: 3px; }
+.library-tags button { padding: 1px 6px; font-size: 10px; }
+.library-tags button.active { border-color: var(--accent); color: var(--accent); }
+.library-save { width: 100%; font-size: 11px; }
+.library-list { display: grid; gap: 4px; max-height: 300px; overflow: auto; }
+.library-entry {
+  display: flex; gap: 6px; align-items: flex-start; justify-content: space-between;
+  border: 1px solid var(--line, #303642); border-radius: 4px; padding: 5px 7px;
+}
+.library-entry-body { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.library-entry-name { font-weight: 600; display: flex; gap: 5px; align-items: baseline; flex-wrap: wrap; }
+.library-entry-detail { color: var(--muted); overflow-wrap: anywhere; }
+.library-kind { font-size: 9px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.library-kind.user { color: var(--accent); }
+.library-entry-actions { display: grid; gap: 2px; justify-items: stretch; }
+.library-entry-actions button { padding: 1px 6px; font-size: 10px; }
 .jig-panel { display: grid; gap: 6px; font-size: 11px; }
 .jig-panel h4 { margin: 4px 0 0; font-size: 11px; }
 .jig-toggle { text-align: left; font-size: 11px; padding: 2px 0; }

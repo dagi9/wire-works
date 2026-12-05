@@ -64,6 +64,13 @@ import {
   type RelationSpec
 } from '../domain/relations';
 import { evaluateParameters } from '../math/expressions';
+import {
+  recipeParams,
+  validateLibraryEntry,
+  type LibraryEntry,
+  type LibraryEntryKind
+} from '../domain/library';
+import { buildRecipe as buildTechnique, recipeById } from '../domain/recipes';
 
 export type ToleranceKey = keyof Tolerances;
 
@@ -564,6 +571,47 @@ export type Command =
       offsetY: number;
       idSeed?: string;
       at: string;
+    }
+  | {
+      /** E26: saves a part of the maker's own work as a library entry. */
+      type: 'library.add';
+      projectId: ObjectId;
+      libraryId?: ObjectId;
+      kind: LibraryEntryKind;
+      name: string;
+      tags?: string[];
+      /** The numbers of the entry — a parametric entry, not frozen geometry. */
+      params: Record<string, number | string>;
+      /** The component kind the entry describes (component entries only). */
+      componentKind?: 'stone' | 'bead' | 'finding';
+      /** The recipe the entry points at (recipe and technique entries only). */
+      recipeId?: ObjectId;
+      description?: string;
+      at: string;
+    }
+  | {
+      /** E26: removes an entry from the library of the project. */
+      type: 'library.remove';
+      projectId: ObjectId;
+      libraryId: ObjectId;
+      at: string;
+    }
+  | {
+      /** E26: inserts a technique — real components, real wire paths, real relations. */
+      type: 'recipe.insert';
+      projectId: ObjectId;
+      recipeId: ObjectId;
+      /** The sketch the wire paths go into; a new sketch is made when it is missing. */
+      sketchId?: ObjectId;
+      /** The numbers of the technique; the defaults of the recipe are used for the rest. */
+      params?: Record<string, number>;
+      /** Where the technique is placed (mm). */
+      position?: { x: number; y: number };
+      groupId?: ObjectId;
+      featureId?: ObjectId;
+      sketchFeatureId?: ObjectId;
+      idSeed?: string;
+      at: string;
     };
 
 export interface CommandEnvelope {
@@ -680,6 +728,17 @@ export function normalizeCommand(project: Project, seq: number, command: Command
         groupId: command.groupId ?? `grp_${suffix}`,
         featureId: command.featureId ?? `feat_${suffix}`,
         idSeed: command.idSeed ?? `grp_paste_${suffix}`
+      };
+    case 'library.add':
+      return { ...command, libraryId: command.libraryId ?? `lib_${suffix}` };
+    case 'recipe.insert':
+      return {
+        ...command,
+        sketchId: command.sketchId ?? `sk_${suffix}`,
+        sketchFeatureId: command.sketchFeatureId ?? `feat_sk_${suffix}`,
+        groupId: command.groupId ?? `grp_${suffix}`,
+        featureId: command.featureId ?? `feat_${suffix}`,
+        idSeed: command.idSeed ?? `rcp_${suffix}`
       };
     default:
       return command;
@@ -1088,7 +1147,8 @@ const RECOMPUTE_COMMANDS: ReadonlySet<Command['type']> = new Set<Command['type']
   'component.setOutline',
   'curve.remove',
   'relation.add',
-  'relation.remove'
+  'relation.remove',
+  'recipe.insert'
 ]);
 
 export function applyCommand(project: Project, command: Command): Project {
@@ -2345,6 +2405,232 @@ function applyCommandInner(project: Project, command: Command): Project {
         objectIds: [...project.objectIds, groupId, ...memberIds.filter((id) => objects[id])],
         featureIds: [...project.featureIds, featureId],
         features: { ...project.features, [featureId]: feature }
+      };
+    }
+    case 'library.add': {
+      const libraryId = command.libraryId!;
+      const library = project.library ?? {};
+      if (library[libraryId]) throw new Error(`Library entry id already exists: ${libraryId}`);
+      const entry: LibraryEntry = {
+        id: libraryId,
+        kind: command.kind,
+        name: command.name.trim(),
+        tags: [...(command.tags ?? [])],
+        params: { ...command.params },
+        source: 'user',
+        description: command.description,
+        componentKind: command.componentKind,
+        recipeId: command.recipeId
+      };
+      validateLibraryEntry(entry);
+      return {
+        ...project,
+        modifiedAt: command.at,
+        library: { ...library, [libraryId]: entry }
+      };
+    }
+    case 'library.remove': {
+      const library = project.library ?? {};
+      if (!library[command.libraryId]) throw new Error(`Unknown library entry: ${command.libraryId}`);
+      const next = { ...library };
+      delete next[command.libraryId];
+      return {
+        ...project,
+        modifiedAt: command.at,
+        library: next
+      };
+    }
+    case 'recipe.insert': {
+      const recipe = recipeById(command.recipeId);
+      if (!recipe) throw new Error(`Unknown recipe: ${command.recipeId}`);
+      const params = recipeParams(recipe, command.params ?? {});
+      const instance = buildTechnique(recipe, params);
+      const idSeed = command.idSeed ?? 'rcp';
+      const offset = command.position ?? { x: 0, y: 0 };
+
+      const sketchId = command.sketchId!;
+      const existing = project.objects[sketchId];
+      let sketch: SketchObject;
+      const featureIds = [...project.featureIds];
+      const features = { ...project.features };
+      const objectIds = [...project.objectIds];
+      const objects = { ...project.objects };
+      if (existing) {
+        if (existing.type !== 'sketch') throw new Error(`Object ${sketchId} is not a sketch`);
+        sketch = existing;
+      } else {
+        const sketchFeatureId = command.sketchFeatureId!;
+        if (project.features[sketchFeatureId]) {
+          throw new Error(`Feature id already exists: ${sketchFeatureId}`);
+        }
+        sketch = {
+          type: 'sketch',
+          id: sketchId,
+          name: recipe.name,
+          curveIds: [],
+          curves: {},
+          confidence: 'Preview'
+        };
+        features[sketchFeatureId] = {
+          id: sketchFeatureId,
+          kind: 'sketch',
+          name: recipe.name,
+          objectId: sketchId,
+          confidence: 'Preview',
+          calculationConfidence: 'Exact'
+        };
+        featureIds.push(sketchFeatureId);
+        objectIds.push(sketchId);
+      }
+
+      // The components of the technique.
+      const memberIds: ObjectId[] = [];
+      const localIds = new Map<string, ObjectId>();
+      instance.components.forEach((entry, index) => {
+        const componentId = `${idSeed}_p${index + 1}`;
+        const spec = entry.spec;
+        const component = buildComponent(componentId, {
+          ...spec,
+          position: {
+            x: (spec.position?.x ?? 0) + offset.x,
+            y: (spec.position?.y ?? 0) + offset.y
+          }
+        } as ComponentSpec);
+        validateComponent(component);
+        objects[componentId] = component;
+        objectIds.push(componentId);
+        memberIds.push(componentId);
+        localIds.set(entry.id, componentId);
+        const featureId = `${idSeed}_pf${index + 1}`;
+        features[featureId] = {
+          id: featureId,
+          kind: component.type,
+          name: component.name,
+          objectId: componentId,
+          confidence: 'Preview',
+          calculationConfidence: 'Exact'
+        };
+        featureIds.push(featureId);
+      });
+
+      // The wire paths of the technique.
+      const curves = { ...sketch.curves };
+      const curveIds = [...sketch.curveIds];
+      instance.paths.forEach((recipePath, index) => {
+        const baseId = `${idSeed}_c${index + 1}`;
+        const segments = recipePath.segments.map((segment) => translateSegment(segment, offset.x, offset.y));
+        if (recipePath.wrapsComponent) {
+          // A wrapped path is derived from the part it wraps: only its first
+          // segment is inserted, the relation grows the rest.
+          const first = segments[0];
+          if (!first) return;
+          curves[baseId] = {
+            id: baseId,
+            kind: first.type,
+            closed: false,
+            segment: first,
+            wireDiameterMm: recipePath.wireDiameterMm
+          };
+          curveIds.push(baseId);
+          memberIds.push(baseId);
+          localIds.set(recipePath.id, baseId);
+          return;
+        }
+        segments.forEach((segment, segmentIndex) => {
+          const curveId = segmentIndex === 0 ? baseId : `${baseId}_${segmentIndex + 1}`;
+          curves[curveId] = {
+            id: curveId,
+            kind: segment.type,
+            closed: recipePath.closed === true && segments.length === 1,
+            segment,
+            wireDiameterMm: recipePath.wireDiameterMm
+          };
+          curveIds.push(curveId);
+          memberIds.push(curveId);
+          if (segmentIndex === 0) localIds.set(recipePath.id, curveId);
+        });
+      });
+
+      const updatedSketch: SketchObject = { ...sketch, curves, curveIds };
+      objects[sketchId] = updatedSketch;
+
+      // The relations of the technique: they keep the wire on the part.
+      const relations = { ...(project.relations ?? {}) };
+      const relationIds: ObjectId[] = [];
+      const relationProject: Project = { ...project, objects, objectIds, features, featureIds };
+      instance.relations.forEach((recipeRelation, index) => {
+        const driverId = localIds.get(recipeRelation.driver);
+        const targetId = localIds.get(recipeRelation.target);
+        if (!driverId || !targetId) {
+          throw new Error(`The relation ${recipeRelation.id} of ${recipe.name} points at an unknown part`);
+        }
+        const relationId = `${idSeed}_rel${index + 1}`;
+        const relation = relationFromSpec(relationId, {
+          type: 'wrapAround',
+          driver: { kind: 'component', id: driverId },
+          target: { kind: 'curve', id: targetId, sketchId },
+          clearanceMm: recipeRelation.clearanceMm,
+          wireDiameterMm: recipeRelation.wireDiameterMm,
+          ...(recipeRelation.cornerRadiusMm === undefined
+            ? {}
+            : { cornerRadiusMm: recipeRelation.cornerRadiusMm })
+        });
+        validateRelation(relation, relationProject);
+        relations[relationId] = relation;
+        relationIds.push(relationId);
+      });
+
+      // The named wire section: the technique becomes a group.
+      const groupId = command.groupId!;
+      const groupFeatureId = command.featureId!;
+      if (project.objects[groupId]) throw new Error(`Object id already exists: ${groupId}`);
+      if (project.features[groupFeatureId]) throw new Error(`Feature id already exists: ${groupFeatureId}`);
+      const group: GroupObject = {
+        type: 'group',
+        id: groupId,
+        name: instance.groupName,
+        memberIds,
+        childGroupIds: [],
+        confidence: 'Preview'
+      };
+      validateGroup(group, relationProject);
+      features[groupFeatureId] = {
+        id: groupFeatureId,
+        kind: 'group',
+        name: group.name,
+        objectId: groupId,
+        confidence: 'Preview'
+      };
+      featureIds.push(groupFeatureId);
+      objects[groupId] = group;
+      objectIds.push(groupId);
+
+      const inserted: Project = {
+        ...project,
+        modifiedAt: command.at,
+        objects,
+        objectIds,
+        features,
+        featureIds,
+        relations
+      };
+
+      // Derive the relations now, so the section holds the derived curves too.
+      const derived = recomputeRelations(inserted);
+      const generated: ObjectId[] = [];
+      for (const relationId of relationIds) {
+        const relation = derived.relations[relationId];
+        if (relation && relation.type === 'wrapAround') {
+          generated.push(...(relation.generatedCurveIds ?? []));
+        }
+      }
+      const section: GroupObject = {
+        ...group,
+        memberIds: [...new Set([...memberIds, ...generated])]
+      };
+      return {
+        ...derived,
+        objects: { ...derived.objects, [groupId]: section }
       };
     }
   }

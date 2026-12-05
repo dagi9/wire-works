@@ -63,7 +63,11 @@ export function parseDocument(json: string): DocumentState {
     replayed.push(envelope);
   });
 
-  const expected = { ...parsed.project, relations: parsed.project.relations ?? {} };
+  const expected = {
+    ...parsed.project,
+    relations: parsed.project.relations ?? {},
+    library: parsed.project.library ?? {}
+  };
   if (stableStringify(project) !== stableStringify(expected)) {
     throw new Error('Command replay does not reproduce the saved project state');
   }

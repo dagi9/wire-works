@@ -180,6 +180,17 @@ export const HELP_SECTIONS: GuideSection[] = [
         ]
       },
       {
+        id: 'recipe-toolbox',
+        title: 'The toolbox: parts and techniques',
+        body: 'The Library panel is the maker\'s toolbox: the parts they own, the catalogue and the techniques they use again and again. An entry holds the numbers of a part, so what you insert is a live object you can still edit — not a frozen shape. A technique inserts real components, real wire paths and the relations that keep the wire on the part, as one named section. Your own parts are kept in the library file and are there again in the next document.',
+        warning: 'The catalogue is guidance, not certification: measure your own stock before you trust a bore or a bend radius.',
+        commands: [
+          { label: 'Insert a bezel stone', command: 'recipe rcp_bezel_stone stoneWidthMm=10' },
+          { label: 'Insert a jump ring', command: 'recipe rcp_jump_ring outerDiameterMm=5' },
+          { label: 'Save a part in the library', command: 'library add bead Amber outerDiameterMm=8 holeDiameterMm=1.2' }
+        ]
+      },
+      {
         id: 'recipe-pair',
         title: 'Mirrored matching pair',
         body: 'Finish one half of a design, keep it as the active sketch, then create the mirrored counterpart. The mirrored sketch is independent and can be edited without changing the original.',
@@ -215,6 +226,7 @@ export const HELP_SECTIONS: GuideSection[] = [
       { id: 'tool-relations', title: 'Relations (design intent)', body: 'A relation derives one thing from another: wrap a wire around a stone, keep a wire tangent to a part, make two parts concentric, mirror a path, offset a path or match two lengths. The driver holds the truth; the target follows it. Cyclic relations are rejected, and a relation that drives a deleted part goes with it. Bind a dimension to a parameter and the whole family updates in one command.' },
       { id: 'tool-groups', title: 'Groups and named sections', body: 'A group names a set of wire paths and parts — the sections of a piece ("earring hook", "stone frame", "bail"). A click inside a group selects the whole group, the group moves and copies as one unit, and the cut list is grouped by section. Lock a section while you work on it, hide a section while you work on another one, and delete a group when you only want to drop the grouping — the members stay in the document.' },
       { id: 'tool-smart-jig', title: 'Smart jig (v2)', body: 'The smart jig reads the design instead of sampling it. It classifies every wire (run, bend, wrap, free end), reads the radius and the sweep of every bend, sizes every peg from the radius the wire can hold in its temper, makes a wrap post at least six wire diameters, seats the stones and the beads on a mandrel and tells you which work is hand work: closing a jump ring, wrapping a stone, attaching a finding. The peg schedule, the operation sequence and the cut list are derived from that; the bench steps carry the Heuristic label and the maker can switch them off.' },
+      { id: 'tool-library', title: 'Library and technique toolbox', body: 'The Library panel holds the parts the maker owns and the twelve techniques of the workshop. Entries are parametric: they carry numbers (width, bore, gauge, length), so an inserted stone, bead or finding is still editable and still checked. A technique — bezel stone, prong stone, wrapped stone, bail, bead on a head pin, eye-pin loop, jump ring, coil, spiral, ear wire, cuff, finger ring — inserts components, wire paths and relations as one named section. Your own parts are saved in the library file (the user-data folder in the desktop app, localStorage in the browser) and come back in every new document.' },
       { id: 'tool-3d', title: '3D inspector', body: 'The 3D viewport shows the XY plane at z=0. Use it to inspect proportion and select curves. It is not a solid-body designer; authored geometry remains the 2D sketch.' },
       { id: 'tool-clipboard', title: 'Clipboard', body: 'Ctrl+C/X/V copy, cut and paste. Ctrl+D duplicates with +2 mm offset. Pastes are atomic, deterministic and replayable in the project log.' }
     ]
