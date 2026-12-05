@@ -125,6 +125,34 @@ export function componentSpecOf(component: ComponentObject, name = component.nam
   }
 }
 
+/** The numeric fields of a component that a project parameter can drive. */
+export function bindableComponentFields(component: ComponentObject): { field: string; label: string }[] {
+  switch (component.type) {
+    case 'stone':
+      return [
+        { field: 'widthMm', label: 'Width' },
+        { field: 'heightMm', label: 'Height' },
+        { field: 'depthMm', label: 'Depth' }
+      ];
+    case 'bead':
+      return [
+        { field: 'outerDiameterMm', label: 'Outer Ø' },
+        { field: 'holeDiameterMm', label: 'Hole Ø' }
+      ];
+    case 'resin':
+      return [
+        { field: 'widthMm', label: 'Width' },
+        { field: 'heightMm', label: 'Height' },
+        { field: 'depthMm', label: 'Depth' }
+      ];
+    case 'finding':
+      return [
+        { field: 'lengthMm', label: 'Length' },
+        { field: 'wireDiameterMm', label: 'Wire Ø' }
+      ];
+  }
+}
+
 export function ComponentInspector({ component, projectId, dispatchCommand }: ComponentInspectorProps) {
   const [error, setError] = useState<string | null>(null);
   const bounds = componentBoundsMm(component);
@@ -302,6 +330,36 @@ export function ComponentInspector({ component, projectId, dispatchCommand }: Co
         <span className="mono">
           {component.outline ? `${component.outline.curves.length} curves` : 'primitive (no traced outline)'}
         </span>
+      </div>
+
+      {/* E23: bind a dimension to a project parameter; the family follows it. */}
+      <div className="parameter-bindings" data-testid="component-bindings">
+        <div className="row">
+          <label>Driven by</label>
+          <span style={{ color: 'var(--muted)' }}>parameter</span>
+        </div>
+        {bindableComponentFields(component).map(({ field, label }) => (
+          <div className="row" key={field}>
+            <label>{label}</label>
+            <select
+              aria-label={`${label} parameter`}
+              value={component.parameterRefs?.[field] ?? ''}
+              onChange={(e) => {
+                const next = { ...(component.parameterRefs ?? {}) };
+                if (e.target.value) next[field] = e.target.value;
+                else delete next[field];
+                update({ parameterRefs: Object.keys(next).length > 0 ? next : undefined });
+              }}
+            >
+              <option value="">—</option>
+              {Object.values(parameters).map((parameter) => (
+                <option key={parameter.name} value={parameter.name}>
+                  {parameter.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        ))}
       </div>
 
       {error && <div className="error">{error}</div>}

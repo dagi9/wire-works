@@ -27,6 +27,34 @@ function distanceToSegmentMm(p: Vec2, a: Vec2, b: Vec2): number {
   return Math.hypot(p.x - (a.x + abx * t), p.y - (a.y + aby * t));
 }
 
+/** Closest point on a closed polygon outline, with its distance (mm). */
+export function closestPointOnPolygonMm(
+  points: Vec2[],
+  p: Vec2
+): { point: Vec2; distanceMm: number; segmentIndex: number } {
+  if (points.length === 0) return { point: { x: p.x, y: p.y }, distanceMm: Infinity, segmentIndex: -1 };
+  let best = Infinity;
+  let bestPoint = points[0];
+  let bestIndex = 0;
+  for (let i = 0; i < points.length; i++) {
+    const a = points[i];
+    const b = points[(i + 1) % points.length];
+    const abx = b.x - a.x;
+    const aby = b.y - a.y;
+    const lenSq = abx * abx + aby * aby;
+    let t = lenSq === 0 ? 0 : ((p.x - a.x) * abx + (p.y - a.y) * aby) / lenSq;
+    t = Math.max(0, Math.min(1, t));
+    const candidate = { x: a.x + abx * t, y: a.y + aby * t };
+    const distance = Math.hypot(p.x - candidate.x, p.y - candidate.y);
+    if (distance < best) {
+      best = distance;
+      bestPoint = candidate;
+      bestIndex = i;
+    }
+  }
+  return { point: bestPoint, distanceMm: best, segmentIndex: bestIndex };
+}
+
 /** Shortest distance from a point to a closed polygon outline (mm). */
 export function distanceToPolygonMm(points: Vec2[], p: Vec2): number {
   if (points.length === 0) return Infinity;
@@ -37,6 +65,17 @@ export function distanceToPolygonMm(points: Vec2[], p: Vec2): number {
     best = Math.min(best, distanceToSegmentMm(p, a, b));
   }
   return best;
+}
+
+/** Signed area of a closed polygon (mm²); positive when the winding is counter-clockwise. */
+export function polygonSignedAreaMm2(points: Vec2[]): number {
+  let area = 0;
+  for (let i = 0; i < points.length; i++) {
+    const a = points[i];
+    const b = points[(i + 1) % points.length];
+    area += a.x * b.y - b.x * a.y;
+  }
+  return area / 2;
 }
 
 /** Axis-aligned bounds of a point list. */

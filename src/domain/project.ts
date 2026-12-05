@@ -1,5 +1,6 @@
 import { createId, type ObjectId } from './ids';
 import type { ProjectRecords } from './objects';
+import type { RelationStore } from './relations';
 import { DEFAULT_TOLERANCES, validateTolerances, type Tolerances } from './tolerance';
 
 export const PROJECT_SCHEMA = 'wireworks.project/0.1';
@@ -25,6 +26,8 @@ export interface Project {
   units: ProjectUnits;
   tolerances: Tolerances;
   parameters: Record<ObjectId, Parameter>;
+  /** E23: the design intent — derived geometry and live parameter bindings. */
+  relations: RelationStore;
   objectIds: ObjectId[];
   featureIds: ObjectId[];
   exportIds: ObjectId[];
@@ -50,6 +53,7 @@ export function createProject(name = 'Untitled project', now = new Date().toISOS
     units: { length: 'mm', angle: 'degree' },
     tolerances: { ...DEFAULT_TOLERANCES },
     parameters: {},
+    relations: {},
     objectIds: [],
     featureIds: [],
     exportIds: [],
@@ -82,7 +86,7 @@ export function validateProject(value: unknown): asserts value is Project {
   }
   if (!project.tolerances) throw new Error('Project tolerances are required');
   validateTolerances(project.tolerances);
-  const recordFields = ['parameters', 'materials', 'calibrations', 'objects', 'features', 'jigs', 'exports', 'fixtures', 'measurements', 'specimens', 'testResults'] as const;
+  const recordFields = ['parameters', 'relations', 'materials', 'calibrations', 'objects', 'features', 'jigs', 'exports', 'fixtures', 'measurements', 'specimens', 'testResults'] as const;
   for (const field of recordFields) {
     const value = project[field];
     if (value !== undefined && (typeof value !== 'object' || value === null || Array.isArray(value))) {

@@ -26,8 +26,19 @@ import {
   type ResinObject,
   type StoneObject
 } from '../domain/components';
-import type { Project } from '../domain/project';
+import type { Parameter, Project } from '../domain/project';
 import { validateTolerances, type Tolerances } from '../domain/tolerance';
+import {
+  normalizeRelation,
+  recomputeRelations,
+  relationEntityKey,
+  relationFromSpec,
+  relationsWithoutEntity,
+  validateRelation,
+  wouldCreateCycle,
+  type RelationSpec
+} from '../domain/relations';
+import { evaluateParameters } from '../math/expressions';
 
 export type ToleranceKey = keyof Tolerances;
 
@@ -41,6 +52,38 @@ export type Command =
       parameterId?: ObjectId;
       name: string;
       expression: string;
+      at: string;
+    }
+  | {
+      /** E23: change the expression of an existing parameter; the geometry follows. */
+      type: 'parameter.set';
+      projectId: ObjectId;
+      parameterId?: ObjectId;
+      /** Parameter name, when the id is not known. */
+      name?: string;
+      expression: string;
+      at: string;
+    }
+  | {
+      /** E23: remove a parameter; bound fields keep their last value. */
+      type: 'parameter.remove';
+      projectId: ObjectId;
+      parameterId?: ObjectId;
+      name?: string;
+      at: string;
+    }
+  | {
+      /** E23: derive one entity from another (wrap, tangent, concentric, mirror, offset, length). */
+      type: 'relation.add';
+      projectId: ObjectId;
+      relationId?: ObjectId;
+      relation: RelationSpec;
+      at: string;
+    }
+  | {
+      type: 'relation.remove';
+      projectId: ObjectId;
+      relationId: ObjectId;
       at: string;
     }
   | {
@@ -359,6 +402,8 @@ export function normalizeCommand(project: Project, seq: number, command: Command
   switch (command.type) {
     case 'parameter.add':
       return { ...command, parameterId: command.parameterId ?? `par_${suffix}` };
+    case 'relation.add':
+      return { ...command, relationId: command.relationId ?? `rel_${suffix}` };
     case 'sketch.add':
       return {
         ...command,
@@ -452,6 +497,16 @@ function finitePoint(point: { x: number; y: number }, label: string): void {
   if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) {
     throw new Error(`${label} must have finite x/y coordinates`);
   }
+}
+
+/** Find a parameter by id or by name. */
+function findParameter(project: Project, command: { parameterId?: ObjectId; name?: string }): Parameter | undefined {
+  if (command.parameterId && project.parameters[command.parameterId]) return project.parameters[command.parameterId];
+  if (command.name) {
+    const found = Object.values(project.parameters).find((parameter) => parameter.name === command.name);
+    if (found) return found;
+  }
+  return undefined;
 }
 
 function validateSegment(kind: 'line' | 'arc' | 'cubic', segment: CurveSegment): void {
@@ -578,6 +633,7 @@ function applyComponentUpdate(component: ComponentObject, changes: ComponentUpda
         facetCount: changes.facetCount ?? stone.facetCount,
         settingType: changes.settingType ?? stone.settingType,
         outline: stone.outline,
+        parameterRefs: 'parameterRefs' in changes ? changes.parameterRefs : stone.parameterRefs,
         confidence: stone.confidence
       };
       const visible = changes.visible === undefined ? stone.visible : changes.visible ? undefined : false;
@@ -596,6 +652,7 @@ function applyComponentUpdate(component: ComponentObject, changes: ComponentUpda
         material: changes.material ?? bead.material,
         opacity: changes.opacity ?? bead.opacity,
         outline: bead.outline,
+        parameterRefs: 'parameterRefs' in changes ? changes.parameterRefs : bead.parameterRefs,
         confidence: bead.confidence
       };
       const visible = changes.visible === undefined ? bead.visible : changes.visible ? undefined : false;
@@ -615,6 +672,7 @@ function applyComponentUpdate(component: ComponentObject, changes: ComponentUpda
         layerCount: changes.layerCount ?? resin.layerCount,
         cureSchedule: changes.cureSchedule ?? resin.cureSchedule,
         outline: resin.outline,
+        parameterRefs: 'parameterRefs' in changes ? changes.parameterRefs : resin.parameterRefs,
         confidence: resin.confidence
       };
       const visible = changes.visible === undefined ? resin.visible : changes.visible ? undefined : false;
@@ -633,6 +691,7 @@ function applyComponentUpdate(component: ComponentObject, changes: ComponentUpda
         lengthMm: changes.lengthMm ?? finding.lengthMm,
         holeDiameterMm: changes.holeDiameterMm ?? finding.holeDiameterMm,
         outline: finding.outline,
+        parameterRefs: 'parameterRefs' in changes ? changes.parameterRefs : finding.parameterRefs,
         confidence: finding.confidence
       };
       const visible = changes.visible === undefined ? finding.visible : changes.visible ? undefined : false;
@@ -642,7 +701,31 @@ function applyComponentUpdate(component: ComponentObject, changes: ComponentUpda
   }
 }
 
+/**
+ * Commands that can change a driver of a relation. After such a command the
+ * derived geometry is recomputed, so one command is enough to move a whole
+ * parametric family (E23-T5).
+ */
+const RECOMPUTE_COMMANDS: ReadonlySet<Command['type']> = new Set<Command['type']>([
+  'parameter.add',
+  'parameter.set',
+  'parameter.remove',
+  'component.add',
+  'component.update',
+  'component.remove',
+  'component.setOutline',
+  'curve.remove',
+  'relation.add',
+  'relation.remove'
+]);
+
 export function applyCommand(project: Project, command: Command): Project {
+  const next = applyCommandInner(project, command);
+  if (!RECOMPUTE_COMMANDS.has(command.type)) return next;
+  return recomputeRelations(next);
+}
+
+function applyCommandInner(project: Project, command: Command): Project {
   if (command.projectId !== project.id) {
     throw new Error(`Command project ${command.projectId} does not match document ${project.id}`);
   }
@@ -670,6 +753,51 @@ export function applyCommand(project: Project, command: Command): Project {
           [id]: { id, name: command.name, expression: command.expression }
         }
       };
+    }
+    case 'parameter.set': {
+      const parameter = findParameter(project, command);
+      if (!parameter) throw new Error(`Unknown parameter: ${command.parameterId ?? command.name}`);
+      const candidate: Parameter = { ...parameter, expression: command.expression };
+      const evaluated = evaluateParameters({ ...project.parameters, [parameter.id]: candidate });
+      const result = evaluated[parameter.name];
+      if (result.value === undefined) {
+        throw new Error(`Parameter expression failed: ${result.error ?? 'the expression is not a finite number'}`);
+      }
+      return {
+        ...project,
+        modifiedAt: command.at,
+        parameters: { ...project.parameters, [parameter.id]: candidate }
+      };
+    }
+    case 'parameter.remove': {
+      const parameter = findParameter(project, command);
+      if (!parameter) throw new Error(`Unknown parameter: ${command.parameterId ?? command.name}`);
+      const parameters = { ...project.parameters };
+      delete parameters[parameter.id];
+      return { ...project, modifiedAt: command.at, parameters };
+    }
+    case 'relation.add': {
+      const relationId = command.relationId!;
+      if (project.relations[relationId]) throw new Error(`Relation id already exists: ${relationId}`);
+      const relation = normalizeRelation(project, relationFromSpec(relationId, command.relation));
+      validateRelation(relation, project);
+      const existing = Object.values(project.relations);
+      const cycle = wouldCreateCycle(existing, relation);
+      if (cycle) throw new Error(`Relation cycle rejected: ${cycle.join(' -> ')}`);
+      const targetKey = relationEntityKey(relation.target);
+      const clash = existing.find((other) => relationEntityKey(other.target) === targetKey);
+      if (clash) throw new Error(`Another relation already drives this target: ${clash.id}`);
+      return {
+        ...project,
+        modifiedAt: command.at,
+        relations: { ...project.relations, [relationId]: relation }
+      };
+    }
+    case 'relation.remove': {
+      if (!project.relations[command.relationId]) throw new Error(`Unknown relation: ${command.relationId}`);
+      const relations = { ...project.relations };
+      delete relations[command.relationId];
+      return { ...project, modifiedAt: command.at, relations };
     }
     case 'sketch.add': {
       const sketchId = command.sketchId!;
@@ -791,6 +919,8 @@ export function applyCommand(project: Project, command: Command): Project {
       return {
         ...project,
         modifiedAt: command.at,
+        // A relation that drives or is driven by the removed curve goes with it.
+        relations: relationsWithoutEntity(project, command.curveId),
         objects: { ...project.objects, [sketch.id]: { ...sketch, curves, curveIds: sketch.curveIds.filter((id) => id !== command.curveId) } }
       };
     }
@@ -1458,6 +1588,8 @@ export function applyCommand(project: Project, command: Command): Project {
       return {
         ...project,
         modifiedAt: command.at,
+        // A relation that drives or is driven by the removed component goes with it.
+        relations: relationsWithoutEntity(project, command.componentId),
         objectIds: project.objectIds.filter((id) => id !== command.componentId),
         objects,
         featureIds,

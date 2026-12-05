@@ -33,6 +33,21 @@ export function serializeDocument(state: DocumentState): string {
   return JSON.stringify(serialized, null, 2);
 }
 
+/**
+ * Key-order independent JSON, used for the replay equality check.
+ * A document saved before a field existed (for example the E23 `relations`
+ * record) still compares equal to its replay, because the missing field is
+ * filled in with its empty value before the comparison.
+ */
+function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, item]) => item !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${stableStringify(item)}`).join(',')}}`;
+}
+
 export function parseDocument(json: string): DocumentState {
   const parsed = JSON.parse(json) as SerializedDocument;
   validateProject(parsed.project);
@@ -48,7 +63,8 @@ export function parseDocument(json: string): DocumentState {
     replayed.push(envelope);
   });
 
-  if (JSON.stringify(project) !== JSON.stringify(parsed.project)) {
+  const expected = { ...parsed.project, relations: parsed.project.relations ?? {} };
+  if (stableStringify(project) !== stableStringify(expected)) {
     throw new Error('Command replay does not reproduce the saved project state');
   }
   return { project, commands: replayed };

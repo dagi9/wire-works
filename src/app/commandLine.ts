@@ -110,6 +110,27 @@ export function parseCommandLine(input: string, now = new Date().toISOString()):
     };
   }
 
+  const paramSetMatch = text.match(/^param\s+set\s+([A-Za-z_]\w*)\s*=\s*(.+)$/i);
+  if (paramSetMatch) {
+    return {
+      ok: true,
+      at,
+      command: { type: 'parameter.set', name: paramSetMatch[1], expression: paramSetMatch[2].trim() } as any
+    };
+  }
+
+  const paramRemoveMatch = text.match(/^param\s+remove\s+([A-Za-z_]\w*)$/i);
+  if (paramRemoveMatch) {
+    return { ok: true, at, command: { type: 'parameter.remove', name: paramRemoveMatch[1] } as any };
+  }
+
+  const relationResult = parseRelationCommand(text);
+  if (relationResult) {
+    return relationResult.ok
+      ? { ok: true, command: relationResult.command, at }
+      : { ok: false, error: relationResult.error, at };
+  }
+
   const materialMatch = text.match(/^material\s+(.+)$/i);
   if (materialMatch) {
     const kv = parseKeyValues(materialMatch[1]);
@@ -634,6 +655,147 @@ function parseComponentCommand(text: string): ParseResult | undefined {
   }
 
   return undefined;
+}
+
+/**
+ * E23 relation verbs: `relation wrap|tangent|concentric|symmetric|offset|length`
+ * and `relation remove`. The ids are the object ids of the driver and target;
+ * the sketch of a curve is resolved by the command layer.
+ */
+function parseRelationCommand(text: string): ParseResult | undefined {
+  const match = text.match(/^relation\s+(\S+)(?:\s+(.*))?$/i);
+  if (!match) return undefined;
+  const verb = match[1].toLowerCase();
+  const rest = (match[2] ?? '').trim();
+
+  if (verb === 'remove' || verb === 'delete' || verb === 'rm') {
+    if (!rest) return { ok: false, error: 'relation remove needs a relation id' };
+    return { ok: true, command: { type: 'relation.remove', relationId: rest.split(/\s+/)[0] } as any };
+  }
+
+  const tokens = rest.split(/\s+/).filter(Boolean);
+  const options: Record<string, string> = {};
+  const ids: string[] = [];
+  for (const token of tokens) {
+    const option = token.match(/^([A-Za-z_]\w*)=(.*)$/);
+    if (option) options[option[1].toLowerCase()] = option[2];
+    else ids.push(token);
+  }
+
+  if (verb === 'wrap' || verb === 'tangent') {
+    if (ids.length !== 2) return { ok: false, error: `relation ${verb} needs a component id and a curve id` };
+    const clearanceMm = options.clearance === undefined ? undefined : Number(options.clearance);
+    if (clearanceMm !== undefined && (!Number.isFinite(clearanceMm) || clearanceMm < 0)) {
+      return { ok: false, error: 'relation clearance must be a non-negative number' };
+    }
+    const wireDiameterMm = options.wire === undefined ? undefined : Number(options.wire);
+    if (wireDiameterMm !== undefined && (!Number.isFinite(wireDiameterMm) || wireDiameterMm <= 0)) {
+      return { ok: false, error: 'relation wire must be a positive number' };
+    }
+    const cornerRadiusMm = options.corner === undefined ? undefined : Number(options.corner);
+    if (cornerRadiusMm !== undefined && (!Number.isFinite(cornerRadiusMm) || cornerRadiusMm <= 0)) {
+      return { ok: false, error: 'relation corner must be a positive number' };
+    }
+    if (verb === 'wrap') {
+      if (wireDiameterMm === undefined) {
+        return { ok: false, error: 'relation wrap needs wire=<diameter in mm>' };
+      }
+      return {
+        ok: true,
+        command: {
+          type: 'relation.add',
+          relation: {
+            type: 'wrapAround',
+            driver: { kind: 'component', id: ids[0] },
+            target: { kind: 'curve', id: ids[1] },
+            clearanceMm: clearanceMm ?? 0.2,
+            wireDiameterMm,
+            cornerRadiusMm
+          }
+        } as any
+      };
+    }
+    return {
+      ok: true,
+      command: {
+        type: 'relation.add',
+        relation: {
+          type: 'tangentTo',
+          driver: { kind: 'component', id: ids[0] },
+          target: { kind: 'curve', id: ids[1] },
+          clearanceMm: clearanceMm ?? 0
+        }
+      } as any
+    };
+  }
+
+  if (verb === 'concentric' || verb === 'symmetric') {
+    if (ids.length !== 2) return { ok: false, error: `relation ${verb} needs two object ids` };
+    if (verb === 'concentric') {
+      return {
+        ok: true,
+        command: {
+          type: 'relation.add',
+          relation: {
+            type: 'concentricWith',
+            driver: { kind: 'component', id: ids[0] },
+            target: { kind: 'component', id: ids[1] }
+          }
+        } as any
+      };
+    }
+    const axis = (options.axis ?? 'x').toLowerCase();
+    if (!['x', 'y'].includes(axis)) return { ok: false, error: 'relation symmetric axis must be x or y' };
+    return {
+      ok: true,
+      command: {
+        type: 'relation.add',
+        relation: {
+          type: 'symmetricTo',
+          driver: { kind: 'curve', id: ids[0] },
+          target: { kind: 'curve', id: ids[1] },
+          axis: axis as 'x' | 'y'
+        }
+      } as any
+    };
+  }
+
+  if (verb === 'offset') {
+    if (ids.length < 2) return { ok: false, error: 'relation offset needs two curve ids' };
+    const distanceMm = Number(ids[2]);
+    if (!Number.isFinite(distanceMm) || distanceMm === 0) {
+      return { ok: false, error: 'relation offset needs a non-zero distance in millimetres' };
+    }
+    return {
+      ok: true,
+      command: {
+        type: 'relation.add',
+        relation: {
+          type: 'offsetFrom',
+          driver: { kind: 'curve', id: ids[0] },
+          target: { kind: 'curve', id: ids[1] },
+          distanceMm
+        }
+      } as any
+    };
+  }
+
+  if (verb === 'length' || verb === 'lengthequals') {
+    if (ids.length !== 2) return { ok: false, error: `relation ${verb} needs two curve ids` };
+    return {
+      ok: true,
+      command: {
+        type: 'relation.add',
+        relation: {
+          type: 'lengthEquals',
+          driver: { kind: 'curve', id: ids[0] },
+          target: { kind: 'curve', id: ids[1] }
+        }
+      } as any
+    };
+  }
+
+  return { ok: false, error: `Unknown relation verb: ${match[1]}. Use wrap, tangent, concentric, symmetric, offset, length or remove` };
 }
 
 function parseKeyValues(input: string): { ok: true; values: Record<string, string> } | { ok: false; error: string } {  const values: Record<string, string> = {};

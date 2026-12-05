@@ -18,11 +18,13 @@ import { isComponentObject, type ComponentObject } from '../domain/components';
 import { panelsFor, registerPanel } from './panels/registry';
 import { componentPanel } from './panels/componentPanel';
 import { designHealthPanel } from './panels/designHealthPanel';
+import { relationPanel } from './panels/relationPanel';
 import { runMakeability } from '../domain/makeability';
 import { DEFAULT_VIEW } from './canvas/viewTransform';
 
 registerPanel(componentPanel);
 registerPanel(designHealthPanel);
+registerPanel(relationPanel);
 
 const Viewport3D = React.lazy(() => import('./Viewport3D').then((m) => ({ default: m.Viewport3D })));
 import type { SketchObject } from '../domain/objects';
@@ -406,7 +408,8 @@ export function App() {
                 <button
                   className="mono"
                   style={{ flex: 1, textAlign: 'left', borderColor: selectedCurveIds.includes(component.id) ? '#ffd166' : undefined }}
-                  title={`${component.type}: ${component.name}`}
+                  title={`${component.type}: ${component.name} (${component.id})`}
+                  data-object-id={component.id}
                   onClick={(e) => toggleCurveSelected(component.id, e.shiftKey)}
                 >
                   {component.type} · {component.name}

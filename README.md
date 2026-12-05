@@ -27,6 +27,7 @@ This repository is the clean production implementation. The earlier browser prot
 - **E19 PASS** — embedded Guide with quick start, recipes, searchable manufacturing/export guidance, safe examples, shortcut reference: `docs/e19-guide-gate.md`
 - **E21 PASS** — jewellery components: stones, beads, resin regions and findings as first-class objects, ghost rendering under the wire, canvas picking, inspector, command line (`stone add`, `bead add`, `resin add`, `finding add`), catalogue seeds: `docs/e21-components-gate.md`
 - **E22 PASS** — makeability engine: check registry with ten rules (bend radius, wire length, stone clearance, bead bore, resin confinement, collision, symmetry, joint access, wrap and peg feasibility), advisory block/warn policy, Design Health strip, canvas severity markers, always-on makeability numbers: `docs/e22-makeability-gate.md`
+- **E23 PASS** — design intent: relations (wrap, tangent, concentric, mirror, offset, equal length) with a pure deterministic recompute on dispatch, live parameter bindings (`parameterRefs`), Relations panel, command line (`relation wrap|tangent|concentric|symmetric|offset|length|remove`, `param set|remove`): `docs/e23-intent-gate.md`
 
 Design track plan (E13–E18, Illustrator-grade freedom): `C:\Users\mahea\.opencode\plan\wire-works-design-freedom-e13-e18.md`
 

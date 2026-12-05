@@ -144,6 +144,17 @@ h3 { margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing
 .design-health-message { color: var(--muted); }
 .design-health-meta { color: var(--muted); font-size: 10px; }
 .design-health-item[data-severity="block"] { border-color: #7a3030; }
+.relation-panel { display: grid; gap: 6px; }
+.relation-panel h3 { margin: 0 0 2px; }
+.relation-row {
+  display: flex; gap: 6px; align-items: flex-start; justify-content: space-between;
+  border: 1px solid var(--line, #303642); border-radius: 4px; padding: 5px 7px; font-size: 11px;
+}
+.relation-body { display: grid; gap: 2px; min-width: 0; }
+.relation-type { font-weight: 600; }
+.relation-detail { color: var(--muted); overflow-wrap: anywhere; }
+.relation-actions { display: grid; gap: 4px; margin-top: 4px; }
+.parameter-bindings { display: grid; gap: 2px; margin-top: 4px; border-top: 1px solid var(--line, #303642); padding-top: 4px; }
 .design-health-item[data-severity="warn"] { border-color: #6a5620; }
 .health-marker { pointer-events: none; }
 .sketch-svg { position: absolute; inset: 0; width: 100%; height: 100%; }

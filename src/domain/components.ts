@@ -69,6 +69,8 @@ export interface ComponentBase {
   outline?: ComponentOutline;
   /** Hidden components stay in the document but are not rendered or picked. */
   visible?: boolean;
+  /** E23: field bindings — component field -> project parameter name. */
+  parameterRefs?: Record<string, string>;
   confidence: FeatureReleaseLabel;
 }
 
@@ -179,6 +181,8 @@ export type ComponentUpdate =
       facetCount?: number;
       settingType?: StoneSettingType;
       visible?: boolean;
+      /** E23: field bindings — component field -> project parameter name. */
+      parameterRefs?: Record<string, string>;
     }
   | {
       kind: 'bead';
@@ -189,6 +193,8 @@ export type ComponentUpdate =
       material?: string;
       opacity?: number;
       visible?: boolean;
+      /** E23: field bindings — component field -> project parameter name. */
+      parameterRefs?: Record<string, string>;
     }
   | {
       kind: 'resin';
@@ -200,6 +206,8 @@ export type ComponentUpdate =
       layerCount?: number;
       cureSchedule?: CureStep[];
       visible?: boolean;
+      /** E23: field bindings — component field -> project parameter name. */
+      parameterRefs?: Record<string, string>;
     }
   | {
       kind: 'finding';
@@ -210,6 +218,8 @@ export type ComponentUpdate =
       lengthMm?: number;
       holeDiameterMm?: number;
       visible?: boolean;
+      /** E23: field bindings — component field -> project parameter name. */
+      parameterRefs?: Record<string, string>;
     };
 
 export interface ComponentBoundsMm {
