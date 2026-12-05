@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseCommandLine } from '../src/app/commandLine';
 import { createDocument, dispatch } from '../src/document/store';
+import { runMakeability } from '../src/domain/makeability';
 import type { WeaveObject } from '../src/domain/objects';
 import { WEAVE_MEASUREMENTS, predictWeaveMeasurement, weaveVerification } from '../src/weave/measurements';
 
@@ -221,6 +222,40 @@ describe('weave — physical test', () => {
 });
 
 describe('weave — material batch', () => {
+  it('reports an unverified panel in the design health', () => {
+    let state = weaveProject();
+    const findings = runMakeability(state.project, { only: ['weaveUnverified'] });
+    expect(findings).toHaveLength(1);
+    expect(findings[0].entityKind).toBe('weave');
+    expect(findings[0].entityId).toBe('wv_panel');
+    expect(findings[0].confidence).toBe('Heuristic');
+    expect(findings[0].severity).toBe('warn');
+
+    state = dispatch(state, {
+      type: 'physicalTest.specimen.add',
+      projectId: state.project.id,
+      specimenId: 'spc_panel',
+      specimen: {
+        description: 'Panel — band width',
+        featureId: 'feat_panel',
+        materialBatchId: 'mat_cu',
+        quantity: 'bandWidthMm',
+        createdAt: AT
+      },
+      at: AT
+    });
+    const expected = state.project.specimens['spc_panel'].expected!.value;
+    state = dispatch(state, {
+      type: 'physicalTest.result.record',
+      projectId: state.project.id,
+      specimenId: 'spc_panel',
+      measuredValue: expected,
+      unit: 'mm',
+      at: AT
+    });
+    expect(runMakeability(state.project, { only: ['weaveUnverified'] })).toHaveLength(0);
+  });
+
   it('says that the panel is only a prediction until the bench confirms it', () => {
     let state = weaveProject();
     expect(weaveVerification(state.project, weaveOf(state)).verified).toBe(false);

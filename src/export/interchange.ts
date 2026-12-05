@@ -6,6 +6,7 @@ import type { JigBoard, SketchObject } from '../domain/objects';
 import { projectWeaves } from '../app/weaveRendering';
 import { buildRecipe, emptyOverrides, solveRecipe } from '../weave/recipe';
 import { weaveCutList } from '../weave/instructions';
+import { stepBytesAsBytes } from './step';
 
 export function csvJigSchedule(project: Project): string {
   const lines = ['jigId,jigName,pegId,role,xMm,yMm,diameterMm,exposedLengthMm,cutLengthMm,boardThicknessMm'];
@@ -133,8 +134,20 @@ function facet(a: Vec3, b: Vec3, c: Vec3): string {
   return ` facet normal ${normal.x.toFixed(5)} ${normal.y.toFixed(5)} ${normal.z.toFixed(5)}\n  outer loop\n   ${vertex(a)}\n   ${vertex(b)}\n   ${vertex(c)}\n  endloop\n endfacet`;
 }
 
+/**
+ * The STEP export.
+ *
+ * The native kernel writes B-rep STEP when it is available; the portable
+ * writer of `src/export/step.ts` takes over otherwise, so the button always
+ * produces a file — with the solved strands of every woven panel in their
+ * real 3D positions.
+ */
 export async function stepAp242Bytes(kernel: GeometryKernel, project: Project): Promise<Uint8Array> {
-  return kernel.exportStepAp242(project.objectIds);
+  try {
+    return await kernel.exportStepAp242(project.objectIds);
+  } catch {
+    return stepBytesAsBytes(project);
+  }
 }
 
 export function jigBoards(project: Project): JigBoard[] {

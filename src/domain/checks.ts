@@ -12,6 +12,7 @@ import {
   type ComponentObject
 } from './components';
 import { minimumBendRadiusPrediction, springbackFactorPrediction, wireCutLengthPrediction, wrapAllowanceMm } from './wireMechanics';
+import { hasAcceptedResultForBatch } from './validation';
 import type { Check, CheckContext, CheckFinding, ProjectCurve } from './makeability';
 import { projectCurvesOf } from './projectCurves';
 
@@ -612,6 +613,56 @@ export const pegBoardFeasibility: Check = {
           });
         }
       }
+    }
+    return findings;
+  }
+};
+
+/**
+ * `weaveUnverified` — a woven panel is a prediction.
+ *
+ * The solver knows the band width, the pick pitch and the gap at the dive,
+ * but the base wires spring apart at every dive and the hand tension decides
+ * how tight the panel ends up. Until a test piece confirmed one of the panel
+ * quantities, those numbers stay predictions and the panel stays Preview.
+ */
+export const weaveUnverified: Check = {
+  id: 'weaveUnverified',
+  title: 'Woven panel not verified',
+  severity: 'warn',
+  scope: 'project',
+  run: (ctx) => {
+    const findings: CheckFinding[] = [];
+    for (const object of Object.values(ctx.project.objects)) {
+      if (object.type !== 'weave') continue;
+      const feature = Object.values(ctx.project.features).find(
+        (candidate) => candidate.objectId === object.id && candidate.kind === 'weave'
+      );
+      if (!feature || feature.confidence === 'ManufacturingValidated') continue;
+      const acceptedForFeature = Object.values(ctx.project.testResults).some((result) => {
+        if (!result.accepted) return false;
+        const specimen = ctx.project.specimens[result.specimenId];
+        return specimen?.featureId === feature.id;
+      });
+      const acceptedForBatch = object.materialBatchId
+        ? hasAcceptedResultForBatch(ctx.project.specimens, ctx.project.testResults, object.materialBatchId)
+        : false;
+      if (acceptedForFeature || acceptedForBatch) continue;
+      const metrics = object.metrics;
+      findings.push({
+        checkId: 'weaveUnverified',
+        severity: 'warn',
+        policySeverity: 'warn',
+        entityId: object.id,
+        entityKind: 'weave',
+        title: 'Woven panel is not verified',
+        message: metrics
+          ? `${object.name}: the band width (${metrics.bandWidthMm.toFixed(2)} mm), the pick pitch (${metrics.pickPitchMm.toFixed(2)} mm) and the dive gap (${metrics.diveGapMm.toFixed(2)} mm) are predictions until a test piece confirms them.`
+          : `${object.name} has no accepted physical test result.`,
+        unit: 'mm',
+        confidence: 'Heuristic',
+        note: 'Make a test piece in the Weave panel, measure one quantity and record the result.'
+      });
     }
     return findings;
   }

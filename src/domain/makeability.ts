@@ -16,6 +16,7 @@ import {
   stoneClearance,
   symmetryMismatch,
   wireLengthShortfall,
+  weaveUnverified,
   wrapFeasibility
 } from './checks';
 
@@ -99,7 +100,8 @@ export const CHECKS: Check[] = [
   symmetryMismatch,
   noSolderJointAccess,
   wrapFeasibility,
-  pegBoardFeasibility
+  pegBoardFeasibility,
+  weaveUnverified
 ];
 
 /** Registry ids of every rule, in registry order. */

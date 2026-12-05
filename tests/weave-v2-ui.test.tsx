@@ -146,6 +146,13 @@ describe('weave panel', () => {
     expect(screen.getByText('Assembly')).toBeTruthy();
     // The draft preview shows the interlacement (once for the new weave, once for the active one).
     expect(screen.getAllByTestId('weave-draft-preview').length).toBeGreaterThan(0);
+    // The plan preview shows the solved panel: the base wires, the weaving wire and every crossing.
+    const plans = screen.getAllByTestId('weave-plan-preview');
+    expect(plans.length).toBeGreaterThan(0);
+    expect(plans[0].querySelectorAll('polyline').length).toBeGreaterThan(1);
+    // The live preview of the new weave (8 base wires × 6 picks) and of the active 4 × 4 weave.
+    expect(plans[0].querySelectorAll('circle').length).toBe(48);
+    expect(plans[1].querySelectorAll('circle').length).toBe(16);
   });
 
   it('adds and removes picks and base wires', () => {

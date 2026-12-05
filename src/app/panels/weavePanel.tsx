@@ -6,6 +6,8 @@ import { buildRecipe, emptyOverrides, solveRecipe } from '../../weave/recipe';
 import { parseDraft } from '../../weave/draft/parse';
 import { formatDraft } from '../../weave/draft/parse';
 import { weaveAssemblySteps, weaveCutList } from '../../weave/instructions';
+import { pathSample } from '../../weave/geometry/path3d';
+import type { SolvedWeave } from '../../weave/geometry/solve';
 import { WEAVE_MEASUREMENTS, predictWeaveMeasurement, weaveVerification, type WeaveMeasurementKind } from '../../weave/measurements';
 import type { WeaveDiagnostic } from '../../weave/matrix/rules';
 import type { WeaveRecipeParams } from '../../weave/recipe';
@@ -41,6 +43,58 @@ function hasHandEdits(overrides: WeaveOverrides | undefined): boolean {
     if (typeof value === 'object') return Object.keys(value).length > 0;
     return true;
   });
+}
+
+/** A plan view of the solved panel: the base wires, the weaving wire and the order at every crossing. */
+function WeavePlanPreview({ solved }: { solved: SolvedWeave }) {
+  const strands = solved.strands.map((strand) => ({
+    role: strand.role,
+    points: pathSample(strand.path, Math.max(6, Math.min(160, Math.ceil(strand.path.lengthMm / 3))))
+  }));
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  for (const strand of strands) {
+    for (const point of strand.points) {
+      if (point.x < minX) minX = point.x;
+      if (point.y < minY) minY = point.y;
+      if (point.x > maxX) maxX = point.x;
+      if (point.y > maxY) maxY = point.y;
+    }
+  }
+  if (!Number.isFinite(minX)) return null;
+  const pad = 2;
+  const unit = 10;
+  const px = (x: number) => (x - minX + pad) * unit;
+  const py = (y: number) => (maxY - y + pad) * unit;
+  const points = (list: { points: { x: number; y: number }[] }[]) =>
+    list.map((strand) => strand.points.map((point) => `${px(point.x).toFixed(2)},${py(point.y).toFixed(2)}`).join(' '));
+  return (
+    <svg
+      viewBox={`0 0 ${(maxX - minX + pad * 2) * unit} ${(maxY - minY + pad * 2) * unit}`}
+      style={{ width: '100%', background: '#0c0e12', border: '1px solid var(--line)', borderRadius: 3 }}
+      data-testid="weave-plan-preview"
+    >
+      {points(strands.filter((strand) => strand.role === 'base')).map((list, index) => (
+        <polyline key={`base_${index}`} fill="none" stroke="#7f8b9c" strokeWidth={0.9} points={list} />
+      ))}
+      {points(strands.filter((strand) => strand.role === 'weft')).map((list, index) => (
+        <polyline key={`weft_${index}`} fill="none" stroke="#35c4dc" strokeWidth={0.7} strokeDasharray="2.5 1.5" points={list} />
+      ))}
+      {solved.crossings.map((crossing) => (
+        <circle
+          key={crossing.id}
+          cx={px(crossing.xMm)}
+          cy={py(crossing.yMm)}
+          r={crossing.warpOver ? 1.3 : 2}
+          fill={crossing.warpOver ? '#0c0e12' : '#35c4dc'}
+          stroke="#35c4dc"
+          strokeWidth={0.4}
+        />
+      ))}
+    </svg>
+  );
 }
 
 /** Small drawing of the interlacement: filled = base wire over. */
@@ -328,8 +382,9 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
         </label>
 
         <div className="row" style={{ alignItems: 'flex-start' }}>
-          <div style={{ marginTop: 6 }}>
+          <div style={{ marginTop: 6, flex: 1 }}>
             {preview.recipe && <DraftPreview rows={preview.recipe.matrix.rows} />}
+            {preview.solved && <WeavePlanPreview solved={preview.solved.weave} />}
             {preview.error && <div className="error">{preview.error}</div>}
           </div>
           <div style={{ marginLeft: 8, color: 'var(--muted)', fontSize: 11 }}>
@@ -418,6 +473,7 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
             />
           </div>
           <DraftPreview rows={activeSolved.matrix.rows} />
+          <WeavePlanPreview solved={activeSolved.weave} />
 
           <h3 style={{ marginTop: 10 }}>Rows and columns</h3>
           <div className="row">
