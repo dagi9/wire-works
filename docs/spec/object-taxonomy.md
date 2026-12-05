@@ -35,6 +35,7 @@
 | `Peg` | Nail/mandrel with role, position, height and cut length |
 | `Guide` | Through-hole or channel constraining wire |
 | `JigOperation` | One ordered forming/wrapping/removal step |
+| `BenchStep` | One ordered hand-work step that does not belong on the board |
 
 ## Document
 

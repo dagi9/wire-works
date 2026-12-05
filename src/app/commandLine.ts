@@ -384,6 +384,52 @@ export function parseCommandLine(input: string, now = new Date().toISOString()):
     return { ok: true, at, command: { type: 'feature.setReleaseLabel', featureId: releaseMatch[1], label: releaseMatch[2] as any } as any };
   }
 
+  // E25: `jig v2` — the smart jig: peg roles, bench work, the derived
+  // operation sequence and the cut list by named section. The check comes
+  // before the plain `jig` verb, which would read "v2" as a name.
+  const jigV2Match = text.match(/^jig\s+v2(?:\s+(.*))?$/i);
+  if (jigV2Match) {
+    const rest = (jigV2Match[1] ?? '').trim();
+    const tokens = rest ? rest.split(/\s+/) : [];
+    let sketchId = ACTIVE;
+    let name: string | undefined;
+    const options: Record<string, string> = {};
+    for (const token of tokens) {
+      const keyValue = token.match(/^([a-zA-Z]+)=(.+)$/);
+      if (keyValue) {
+        options[keyValue[1].toLowerCase()] = keyValue[2];
+        continue;
+      }
+      if (token.startsWith('sk_')) sketchId = token;
+      else name = name ? `${name} ${token}` : token;
+    }
+    const wireDiameterMm = options.wire ? Number(options.wire) : undefined;
+    const minBendRadiusMm = options.radius ? Number(options.radius) : undefined;
+    if (options.wire !== undefined && (!Number.isFinite(wireDiameterMm!) || wireDiameterMm! <= 0)) {
+      return { ok: false, error: 'jig v2 wire= needs a positive diameter in mm', at };
+    }
+    if (options.radius !== undefined && (!Number.isFinite(minBendRadiusMm!) || minBendRadiusMm! <= 0)) {
+      return { ok: false, error: 'jig v2 radius= needs a positive radius in mm', at };
+    }
+    const material = options.material?.toLowerCase();
+    if (material !== undefined && !['mdf', 'steel', 'printed'].includes(material)) {
+      return { ok: false, error: 'jig v2 material= must be MDF, steel or printed', at };
+    }
+    return {
+      ok: true,
+      at,
+      command: {
+        type: 'jig.generate',
+        sketchId,
+        name,
+        mode: 'v2',
+        wireDiameterMm,
+        minBendRadiusMm,
+        boardMaterial: material ? (material as 'MDF' | 'steel' | 'printed') : undefined
+      } as any
+    };
+  }
+
   const jigMatch = text.match(/^jig(?:\s+(.+))?$/i);
   if (jigMatch) {
     const rest = (jigMatch[1] ?? '').trim();

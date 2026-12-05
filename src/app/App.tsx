@@ -21,6 +21,7 @@ import { componentPanel } from './panels/componentPanel';
 import { designHealthPanel } from './panels/designHealthPanel';
 import { relationPanel } from './panels/relationPanel';
 import { groupPanel } from './panels/groupPanel';
+import { jigPanel } from './panels/jigPanel';
 import { runMakeability } from '../domain/makeability';
 import { DEFAULT_VIEW } from './canvas/viewTransform';
 
@@ -28,6 +29,7 @@ registerPanel(componentPanel);
 registerPanel(designHealthPanel);
 registerPanel(relationPanel);
 registerPanel(groupPanel);
+registerPanel(jigPanel);
 
 const Viewport3D = React.lazy(() => import('./Viewport3D').then((m) => ({ default: m.Viewport3D })));
 import type { SketchObject } from '../domain/objects';

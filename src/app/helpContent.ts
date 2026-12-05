@@ -126,6 +126,16 @@ export const HELP_SECTIONS: GuideSection[] = [
         commands: [{ label: '60 mm cuff with 45° gap', command: 'cuff wrist=60 wire=0.8 gapDeg=45 jig=true' }]
       },
       {
+        id: 'recipe-smart-jig',
+        title: 'Smart jig for the piece',
+        body: 'The smart jig reads the design: it reads every named section, classifies the wire (run, bend, wrap, free end), sizes every peg from the bend radius and the temper of the wire, and adds the bench work that does not belong on the board — closing a jump ring, wrapping a stone, attaching an earring hook. The operation sequence and the cut list are derived from that.',
+        warning: 'The peg sizes and the bench steps are heuristics. Make a test piece before you trust a tight bend.',
+        commands: [
+          { label: 'Smart jig (v2)', command: 'jig v2 wire=0.8 radius=1.6' },
+          { label: 'Smart jig on a steel board', command: 'jig v2 wire=0.8 radius=1.6 material=steel' }
+        ]
+      },
+      {
         id: 'recipe-weave',
         title: 'Plain or twill weave panel',
         body: 'Generate a warp/weft crossing plan. Inspect the crossing order and collision warnings before using it for a bracelet or pendant.',
@@ -204,6 +214,7 @@ export const HELP_SECTIONS: GuideSection[] = [
       { id: 'tool-components', title: 'Components (stones, beads, resin, findings)', body: 'Components are the physical parts the wire works around. They are drawn as ghost shapes under the wire, can be selected on canvas or in the sidebar, and every edit is a replayable command. Invalid values are rejected in the inspector instead of being clamped. Bead bores, stone seats and resin cavities are checked against the wire in the design-health pass.' },
       { id: 'tool-relations', title: 'Relations (design intent)', body: 'A relation derives one thing from another: wrap a wire around a stone, keep a wire tangent to a part, make two parts concentric, mirror a path, offset a path or match two lengths. The driver holds the truth; the target follows it. Cyclic relations are rejected, and a relation that drives a deleted part goes with it. Bind a dimension to a parameter and the whole family updates in one command.' },
       { id: 'tool-groups', title: 'Groups and named sections', body: 'A group names a set of wire paths and parts — the sections of a piece ("earring hook", "stone frame", "bail"). A click inside a group selects the whole group, the group moves and copies as one unit, and the cut list is grouped by section. Lock a section while you work on it, hide a section while you work on another one, and delete a group when you only want to drop the grouping — the members stay in the document.' },
+      { id: 'tool-smart-jig', title: 'Smart jig (v2)', body: 'The smart jig reads the design instead of sampling it. It classifies every wire (run, bend, wrap, free end), reads the radius and the sweep of every bend, sizes every peg from the radius the wire can hold in its temper, makes a wrap post at least six wire diameters, seats the stones and the beads on a mandrel and tells you which work is hand work: closing a jump ring, wrapping a stone, attaching a finding. The peg schedule, the operation sequence and the cut list are derived from that; the bench steps carry the Heuristic label and the maker can switch them off.' },
       { id: 'tool-3d', title: '3D inspector', body: 'The 3D viewport shows the XY plane at z=0. Use it to inspect proportion and select curves. It is not a solid-body designer; authored geometry remains the 2D sketch.' },
       { id: 'tool-clipboard', title: 'Clipboard', body: 'Ctrl+C/X/V copy, cut and paste. Ctrl+D duplicates with +2 mm offset. Pastes are atomic, deterministic and replayable in the project log.' }
     ]

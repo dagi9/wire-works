@@ -6,7 +6,7 @@ import type { ImportedCurve } from '../app/svgImport';
 import { det as affineDet, isSimilarity, rotateAbout, transformSegment, translate, translateSegment, type Affine } from '../geometry/affine';
 import { curveIntersections } from '../geometry/intersect';
 import { filletLines } from '../geometry/fillet';
-import { DEFAULT_JIG_OPTIONS, generateJigFromSketch } from '../jig/jigGenerator';
+import { DEFAULT_JIG_OPTIONS, generateJigFromSketch, DEFAULT_JIG_V2_OPTIONS, generateJigV2, type JigV2Options } from '../jig/jigGenerator';
 import { generateProductSpec, type ProductKind } from '../products/generators';
 import { generateWeave } from '../weave/weaveGenerator';
 import { hasAcceptedResultForBatch, type CalibrationFixture, type CalibrationMeasurement, type PhysicalTestResult, type PhysicalTestSpecimen } from '../domain/validation';
@@ -289,6 +289,14 @@ export type Command =
       name?: string;
       marginMm?: number;
       pegSpacingMm?: number;
+      /** E25: 'v1' (the sampled generator) or 'v2' (the smart jig). */
+      mode?: 'v1' | 'v2';
+      /** E25: the wire diameter of the v2 jig (mm). */
+      wireDiameterMm?: number;
+      /** E25: the minimum bend radius of the wire in its temper (mm). */
+      minBendRadiusMm?: number;
+      /** E25: the material of the board. */
+      boardMaterial?: 'MDF' | 'steel' | 'printed';
       at: string;
     }
   | {
@@ -1471,6 +1479,45 @@ function applyCommandInner(project: Project, command: Command): Project {
       };
       if (options.marginMm <= 0 || options.pegSpacingMm <= options.pegDiameterMm) {
         throw new Error('Jig margin must be positive and peg spacing must exceed peg diameter');
+      }
+      // E25: the v2 generator reads the design — the named sections, the
+      // bends, the wraps and the parts — instead of sampling the curves.
+      if (command.mode === 'v2') {
+        const v2Options: JigV2Options = {
+          ...DEFAULT_JIG_V2_OPTIONS,
+          wireDiameterMm: command.wireDiameterMm ?? DEFAULT_JIG_V2_OPTIONS.wireDiameterMm,
+          minBendRadiusMm: command.minBendRadiusMm ?? DEFAULT_JIG_V2_OPTIONS.minBendRadiusMm,
+          boardMaterial: command.boardMaterial ?? DEFAULT_JIG_V2_OPTIONS.boardMaterial
+        };
+        if (v2Options.wireDiameterMm <= 0 || v2Options.minBendRadiusMm <= 0) {
+          throw new Error('Jig wire diameter and minimum bend radius must be positive');
+        }
+        const generated = generateJigV2(project, jigId, v2Options, command.sketchId);
+        const jig: JigBoard = {
+          type: 'jigBoard',
+          id: jigId,
+          name: (command.name ?? `${sketch.name} jig`).trim(),
+          boardThicknessMm: v2Options.boardThicknessMm,
+          pegDiameterMm: v2Options.defaultPegDiameterMm,
+          widthMm: generated.widthMm,
+          heightMm: generated.heightMm,
+          pegIds: generated.pegs.map((peg) => peg.id),
+          pegs: Object.fromEntries(generated.pegs.map((peg) => [peg.id, peg])),
+          operations: generated.operations,
+          benchSteps: generated.benchSteps,
+          boardMaterial: generated.layout.material,
+          generator: 'v2',
+          warnings: generated.warnings,
+          confidence: 'Preview'
+        };
+        const feature: Feature = { id: featureId, kind: 'jig', name: jig.name, objectId: jigId, confidence: 'Preview' };
+        return {
+          ...project,
+          modifiedAt: command.at,
+          jigs: { ...project.jigs, [jigId]: jig },
+          featureIds: [...project.featureIds, featureId],
+          features: { ...project.features, [featureId]: feature }
+        };
       }
       const generated = generateJigFromSketch(sketch, jigId, options);
       const jig: JigBoard = {
