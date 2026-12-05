@@ -48,6 +48,28 @@ export interface Crossing {
   over: 'warp' | 'weft';
 }
 
+/**
+ * The quantities of a woven panel that the maker can measure at the bench.
+ *
+ * Every number here is a *prediction*: the solver knows the geometry, but the
+ * hand tension, the springback and the way the panel is beaten up move the
+ * real numbers. They are therefore the numbers a physical test has to check.
+ */
+export interface WeaveMetrics {
+  /** Widest part of the band, across the base wires, including the dive openings. */
+  bandWidthMm: number;
+  /** Centre-to-centre distance of two neighbouring weaving wires. */
+  pickPitchMm: number;
+  /** Free gap between two base wires where the weaving wire dives. */
+  diveGapMm: number;
+  /** Centre-to-centre distance of two neighbouring base wires. */
+  basePitchMm: number;
+  /** Length of the longest weaving wire, tip to tip. */
+  weftLengthMm: number;
+  /** Length of the woven panel along the picks. */
+  panelLengthMm: number;
+}
+
 export interface WeaveObject {
   type: 'weave';
   id: ObjectId;
@@ -71,6 +93,10 @@ export interface WeaveObject {
   strands?: WeaveStrandRecord[];
   /** Problems found while solving. */
   diagnostics?: WeaveDiagnostic[];
+  /** The wire batch the panel is cut from; a tested batch validates the panel. */
+  materialBatchId?: ObjectId;
+  /** The bench-measurable quantities the solver predicts. */
+  metrics?: WeaveMetrics;
 }
 
 /**

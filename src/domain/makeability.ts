@@ -38,7 +38,7 @@ export type { ProjectCurve };
 
 export type CheckSeverity = 'block' | 'warn' | 'info';
 
-export type CheckEntityKind = 'curve' | 'component' | 'sketch' | 'strand' | 'jig' | 'project';
+export type CheckEntityKind = 'curve' | 'component' | 'sketch' | 'strand' | 'weave' | 'jig' | 'project';
 
 export interface CheckFinding {
   /** Registry id of the rule that produced the finding. */

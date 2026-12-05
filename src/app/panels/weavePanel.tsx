@@ -6,6 +6,7 @@ import { buildRecipe, emptyOverrides, solveRecipe } from '../../weave/recipe';
 import { parseDraft } from '../../weave/draft/parse';
 import { formatDraft } from '../../weave/draft/parse';
 import { weaveAssemblySteps, weaveCutList } from '../../weave/instructions';
+import { WEAVE_MEASUREMENTS, predictWeaveMeasurement, weaveVerification, type WeaveMeasurementKind } from '../../weave/measurements';
 import type { WeaveDiagnostic } from '../../weave/matrix/rules';
 import type { WeaveRecipeParams } from '../../weave/recipe';
 import type { WeaveOverrides } from '../../weave/recipe';
@@ -179,6 +180,66 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
 
   const activeRecipe = active?.recipe;
   const activeSolved = activeRecipe ? solveRecipe(activeRecipe, active.overrides ?? emptyOverrides()) : null;
+
+  // ---- physical test -----------------------------------------------------
+  const [quantity, setQuantity] = useState<WeaveMeasurementKind>('bandWidthMm');
+  const [measured, setMeasured] = useState<Record<string, string>>({});
+  const weaveFeature = active
+    ? Object.values(project.features).find((feature) => feature.objectId === active.id && feature.kind === 'weave')
+    : undefined;
+  const weaveSpecimens = weaveFeature
+    ? Object.values(project.specimens).filter((specimen) => specimen.featureId === weaveFeature.id)
+    : [];
+  const measurementDef = WEAVE_MEASUREMENTS.find((entry) => entry.kind === quantity)!;
+  const predicted = active?.metrics
+    ? predictWeaveMeasurement(active.metrics, quantity, active.materialBatchId)
+    : null;
+  const acceptedResult = weaveSpecimens.some((specimen) =>
+    Object.values(project.testResults).some(
+      (result) => result.specimenId === specimen.id && result.accepted
+    )
+  );
+  const verification = active ? weaveVerification(project, active) : null;
+
+  const makeTestPiece = () => {
+    if (!active || !weaveFeature || !active.materialBatchId) return;
+    dispatchCommand({
+      type: 'physicalTest.specimen.add',
+      projectId: project.id,
+      specimen: {
+        description: `${active.name} — ${measurementDef.label}`,
+        featureId: weaveFeature.id,
+        materialBatchId: active.materialBatchId,
+        quantity,
+        createdAt: new Date().toISOString()
+      },
+      at: new Date().toISOString()
+    } as never);
+  };
+
+  const recordResult = (specimenId: string) => {
+    const value = Number(measured[specimenId]);
+    if (!Number.isFinite(value)) return;
+    dispatchCommand({
+      type: 'physicalTest.result.record',
+      projectId: project.id,
+      specimenId,
+      measuredValue: value,
+      unit: 'mm',
+      at: new Date().toISOString()
+    } as never);
+  };
+
+  const promote = () => {
+    if (!weaveFeature) return;
+    dispatchCommand({
+      type: 'feature.setReleaseLabel',
+      projectId: project.id,
+      featureId: weaveFeature.id,
+      label: 'ManufacturingValidated',
+      at: new Date().toISOString()
+    } as never);
+  };
 
   return (
     <div data-testid="weave-panel">
@@ -472,6 +533,135 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
               }}
             >
               Add drawn wires ({ctx.selectedIds.length})
+            </button>
+          </div>
+
+          <h3 style={{ marginTop: 10 }}>Physical test</h3>
+          {verification && (
+            <div className="row">
+              <span>Status</span>
+              <span style={{ marginLeft: 'auto', color: verification.verified ? '#8bf0b0' : 'var(--muted)' }}>
+                {verification.verified ? 'verified on the bench' : 'predictions only'}
+              </span>
+            </div>
+          )}
+          {verification && !verification.verified && (
+            <div style={{ color: 'var(--muted)', fontSize: 11, marginBottom: 4 }}>{verification.reason}</div>
+          )}
+          <div className="row">
+            <label>Wire batch</label>
+            <select
+              value={active.materialBatchId ?? ''}
+              title="The batch the panel is cut from; a tested batch validates the panel"
+              onChange={(e) =>
+                dispatchCommand({
+                  type: 'weave.setMaterialBatch',
+                  projectId: project.id,
+                  weaveId: active.id,
+                  materialBatchId: e.target.value || undefined,
+                  at: new Date().toISOString()
+                } as never)
+              }
+            >
+              <option value="">none</option>
+              {Object.values(project.materials).map((batch) => (
+                <option key={batch.id} value={batch.id}>
+                  {batch.productName} · {batch.lot}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="row">
+            <label>Measure</label>
+            <select value={quantity} onChange={(e) => setQuantity(e.target.value as WeaveMeasurementKind)}>
+              {WEAVE_MEASUREMENTS.map((entry) => (
+                <option key={entry.kind} value={entry.kind}>
+                  {entry.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div style={{ color: 'var(--muted)', fontSize: 11, marginBottom: 4 }}>{measurementDef.how}</div>
+          {predicted && (
+            <div className="row">
+              <span>Predicted</span>
+              <span className="mono" style={{ marginLeft: 'auto' }}>
+                {predicted.value.toFixed(2)} mm
+              </span>
+            </div>
+          )}
+          <div className="row">
+            <button
+              style={{ width: '100%' }}
+              disabled={!active.materialBatchId}
+              title={
+                active.materialBatchId
+                  ? 'Create a test piece that measures this quantity on the bench'
+                  : 'Pick a wire batch first'
+              }
+              onClick={makeTestPiece}
+            >
+              Make a test piece
+            </button>
+          </div>
+          {weaveSpecimens.map((specimen) => {
+            const results = Object.values(project.testResults).filter(
+              (result) => result.specimenId === specimen.id
+            );
+            const def = specimen.quantity ? WEAVE_MEASUREMENTS.find((entry) => entry.kind === specimen.quantity) : undefined;
+            return (
+              <div key={specimen.id} style={{ borderTop: '1px solid var(--line)', marginTop: 6, paddingTop: 6 }}>
+                <div>{def?.label ?? specimen.description}</div>
+                <div className="row">
+                  <span style={{ color: 'var(--muted)' }}>expected</span>
+                  <span className="mono" style={{ marginLeft: 'auto' }}>
+                    {specimen.expected ? `${specimen.expected.value.toFixed(2)} mm` : '—'}
+                  </span>
+                </div>
+                {results.map((result) => (
+                  <div className="row" key={result.id}>
+                    <span style={{ color: 'var(--muted)' }}>measured</span>
+                    <span className="mono" style={{ marginLeft: 'auto' }}>
+                      {result.measuredValue.toFixed(2)} mm{' '}
+                      {result.accepted ? (
+                        <span style={{ color: '#8bf0b0' }}>accepted</span>
+                      ) : (
+                        <span className="warn">
+                          {result.error !== undefined ? `off by ${result.error.toFixed(2)} mm` : 'not accepted'}
+                        </span>
+                      )}
+                    </span>
+                  </div>
+                ))}
+                <div className="row">
+                  <input
+                    className="mono"
+                    type="number"
+                    step={0.05}
+                    placeholder="measured mm"
+                    value={measured[specimen.id] ?? ''}
+                    onChange={(e) => setMeasured({ ...measured, [specimen.id]: e.target.value })}
+                    style={{ width: 90 }}
+                  />
+                  <button style={{ marginLeft: 6 }} onClick={() => recordResult(specimen.id)}>
+                    Record
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+          <div className="row" style={{ marginTop: 6 }}>
+            <button
+              style={{ width: '100%' }}
+              disabled={!acceptedResult}
+              title={
+                acceptedResult
+                  ? 'The bench confirmed the prediction — label the panel as manufacturing validated'
+                  : 'Record an accepted physical test result first'
+              }
+              onClick={promote}
+            >
+              Mark as ManufacturingValidated
             </button>
           </div>
 
