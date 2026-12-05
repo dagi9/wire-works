@@ -1,6 +1,7 @@
 import React, { type ReactNode } from 'react';
 import { ComponentInspector } from '../ComponentInspector';
 import { isComponentObject, type ComponentObject } from '../../domain/components';
+import type { RenderedCurve } from '../sketchGeometry';
 import type { PanelContext, PanelDefinition } from './registry';
 
 /**
@@ -13,11 +14,15 @@ export function renderComponentPanel(ctx: PanelContext): ReactNode {
     .filter((object): object is ComponentObject => isComponentObject(object));
   if (selected.length === 0) return null;
   const component = selected[selected.length - 1];
+  // E27: the drawn curves that can be traced into the outline of the component.
+  const traceSources: RenderedCurve[] = ctx.curves.filter((curve) => ctx.selectedIds.includes(curve.id));
   return (
     <ComponentInspector
       component={component}
       projectId={ctx.project.id}
       dispatchCommand={ctx.dispatchCommand}
+      traceSources={traceSources}
+      underlay={ctx.underlay}
     />
   );
 }

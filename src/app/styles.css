@@ -76,6 +76,11 @@ kbd { background: var(--panel-2); border: 1px solid var(--line); border-radius: 
 .arrange-panel .row { flex-wrap: wrap; }
 .plane-badge { position: absolute; left: 10px; bottom: 10px; z-index: 2; color: var(--muted); background: rgba(23,26,32,0.82); padding: 3px 8px; border-radius: 4px; font: 11px/1.6 Consolas, ui-monospace, monospace; pointer-events: none; }
 .shape-ghost { fill: none; stroke: #ffd166; stroke-width: 1.6; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; opacity: 0.9; }
+/* E27 — the reference picture under the sketch and the live freehand trail. */
+.underlay-image { pointer-events: none; image-rendering: auto; }
+.stroke-ghost { fill: none; stroke: var(--accent); stroke-width: 1.8; vector-effect: non-scaling-stroke; opacity: 0.9; }
+.toolbar-separator { width: 1px; height: 20px; background: var(--line); display: inline-block; }
+.trace-box { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; margin: 6px 0; display: flex; flex-direction: column; gap: 4px; }
 .help-overlay { position: fixed; inset: 0; z-index: 50; background: rgba(6, 8, 12, 0.68); display: flex; align-items: center; justify-content: center; padding: 24px; }
 .help-panel { width: min(1040px, 100%); height: min(720px, 92vh); display: flex; flex-direction: column; overflow: hidden; background: #171a20; border: 1px solid #303642; border-radius: 10px; box-shadow: 0 24px 80px rgba(0,0,0,0.58); }
 .help-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 18px; border-bottom: 1px solid var(--line); }

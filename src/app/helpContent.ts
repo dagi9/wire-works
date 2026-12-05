@@ -191,6 +191,17 @@ export const HELP_SECTIONS: GuideSection[] = [
         ]
       },
       {
+        id: 'recipe-sketch-first',
+        title: 'Start from a sketch',
+        body: 'Put a photo or a drawing under the canvas (Underlay in the canvas toolbar) and set its scale in millimetres per pixel: the picture and the drawing then agree. Draw free with the Freehand tool (F) — the gesture is stabilised and fitted into smooth Bézier curves you can still edit, and it arrives in one undo step. A silhouette can be traced into a component: select a drawn shape and the component together, then use Trace in the component inspector — the traced outline is editable curve data, not a frozen bitmap shape.',
+        warning: 'A traced outline follows what the picture shows, not what the part is: measure the stone before you trust the seat.',
+        commands: [
+          { label: 'Place a reference picture', command: 'underlay data:image/png;base64,AAAA mmPerPx=0.1 opacity=0.6' },
+          { label: 'Draw a freehand path', command: 'stroke 0 0 10 2 20 0' },
+          { label: 'Trace a drawn shape into a component', command: 'trace cmp_stone curve crv_1' }
+        ]
+      },
+      {
         id: 'recipe-pair',
         title: 'Mirrored matching pair',
         body: 'Finish one half of a design, keep it as the active sketch, then create the mirrored counterpart. The mirrored sketch is independent and can be edited without changing the original.',
@@ -216,6 +227,7 @@ export const HELP_SECTIONS: GuideSection[] = [
     entries: [
       { id: 'tool-select', title: 'Select (V)', body: 'Click one curve. Shift-click toggles more. Drag empty canvas for a marquee; Esc or a click in empty space clears the selection.' },
       { id: 'tool-pen', title: 'Pen (P)', body: 'Click for a corner point; click-drag for a smooth cubic with mirrored handles. Alt breaks symmetry; Enter or Esc finishes. Snap to endpoints before connecting.' },
+      { id: 'tool-freehand', title: 'Freehand (F)', body: 'Drag a gesture and it becomes a smooth editable curve: the trail is stabilised (the tremor goes, the stroke stays within a documented tolerance of your hand) and fitted into centripetal Béziers. The whole gesture is one undo step.' },
       { id: 'tool-knife', title: 'Knife (K)', body: 'Click a curve away from its endpoints to split it. Lines and arcs use an exact projection; cubics use a refined nearest-point search.' },
       { id: 'tool-shapes', title: 'Shape tools (R/E/N/S)', body: 'Drag to size a rectangle or ellipse. Polygon/star are anchored at the centre and drag outward. A tiny drag places a default 20 mm shape.' },
       { id: 'tool-snap', title: 'Snapping (G)', body: 'Snapping prioritises endpoints, midpoints, arc centres, guides, then grid. It is a drawing aid, not a constraint solver; numeric fields remain the source of exact intent.' },

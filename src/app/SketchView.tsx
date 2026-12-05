@@ -30,6 +30,9 @@ import { groupMemberRemovals } from '../domain/groups';
 import type { CheckFinding } from '../domain/makeability';
 import { healthMarkers } from './healthMarkers';
 import { sub2, type Vec2 } from '../math/vector';
+import { stabilizeStroke } from './stroke/stabilizer';
+import { fitSpline } from './stroke/fitSpline';
+import type { UnderlayRecord } from '../domain/objects';
 
 export interface SketchViewProps {
   curves: RenderedCurve[];
@@ -39,6 +42,8 @@ export interface SketchViewProps {
   weaves?: RenderedWeave[];
   /** E22 design-health findings; the offending entity is marked on the canvas. */
   findings?: CheckFinding[];
+  /** E27: the reference image under the sketch, at a known scale. */
+  underlay?: UnderlayRecord;
   /** Fixed canvas size in px (testing). When omitted, the wrapper is measured. */
   canvasSize?: CanvasSize;
   /** Opens the embedded quick-start guide from the empty state. */
@@ -65,6 +70,7 @@ type DragState =
       startWorld: Vec2;
     }
   | { kind: 'shape'; sketchId: string; startWorld: Vec2; currentWorld: Vec2 }
+  | { kind: 'stroke'; sketchId: string; points: Vec2[] }
   | {
       kind: 'weaveCrossing';
       weaveId: string;
@@ -164,6 +170,7 @@ export function SketchView({
   components = [],
   weaves = [],
   findings = [],
+  underlay,
   canvasSize: fixedSize,
   onOpenGuide
 }: SketchViewProps) {
@@ -178,6 +185,9 @@ export function SketchView({
   const [dragPreview, setDragPreview] = useState<Record<string, CurveSegment> | null>(null);
   const curvesRef = useRef(curves);
   curvesRef.current = curves;
+  // E27: the trail of the freehand gesture lives in a ref, not in the state:
+  // a fast gesture delivers its pointer moves before React re-renders.
+  const strokeRef = useRef<{ sketchId: string; points: Vec2[] } | null>(null);
 
   const tool = useAppStore((s) => s.tool);
   const shapeKind = useAppStore((s) => s.shapeKind);
@@ -456,6 +466,7 @@ export function SketchView({
         case 'v': setTool('select'); break;
         case 'h': setTool('pan'); break;
         case 'p': setTool('pen'); break;
+        case 'f': setTool('stroke'); break;
         case 'k': setTool('knife'); break;
         case 'r': setShapeKind('rect'); setTool('shape'); break;
         case 'e': setShapeKind('ellipse'); setTool('shape'); break;
@@ -499,7 +510,9 @@ export function SketchView({
       // jsdom / older WebViews: pointer capture unavailable; drag still works via pointermove on the svg
     }
     const rawWorld = screenToWorld(view, canvas, screen.x, screen.y);
-    const snapped = snapEnabled && tool !== 'pan' ? applySnapAt(rawWorld) : { point: rawWorld };
+    // The freehand gesture follows the hand: it is not snapped to the grid.
+    const snapped =
+      snapEnabled && tool !== 'pan' && tool !== 'stroke' ? applySnapAt(rawWorld) : { point: rawWorld };
     const world = snapped.point;
     setSnapHint(snapped.kind ? { point: snapped.point, kind: snapped.kind } : null);
 
@@ -532,6 +545,19 @@ export function SketchView({
         return;
       }
       setPenPending({ p: world, mirror: !e.altKey });
+      return;
+    }
+
+    // ---- Freehand tool: a gesture that becomes a curve ----
+    if (tool === 'stroke') {
+      let sketchId = activeSketchId;
+      if (!sketchId) {
+        dispatchCommand({ type: 'sketch.add', projectId, name: 'Stroke sketch', at: new Date().toISOString() } as never);
+        sketchId = useAppStore.getState().activeSketchId;
+        if (!sketchId) return;
+      }
+      strokeRef.current = { sketchId, points: [world] };
+      setDrag({ kind: 'stroke', sketchId, points: [world] });
       return;
     }
 
@@ -652,7 +678,8 @@ export function SketchView({
   const onPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     const screen = eventScreen(e);
     const rawWorld = screenToWorld(view, canvas, screen.x, screen.y);
-    const snapped = snapEnabled ? applySnapAt(rawWorld) : { point: rawWorld };
+    const snapped =
+      snapEnabled && tool !== 'stroke' ? applySnapAt(rawWorld) : { point: rawWorld };
     const world = snapped.point;
     setCursorWorld(rawWorld);
     setSnapHint(snapped.kind ? { point: world, kind: snapped.kind } : null);
@@ -661,6 +688,16 @@ export function SketchView({
       const next: PenAnchor = { ...penPending, hOut: world };
       if (next.mirror) next.hIn = { x: 2 * next.p.x - world.x, y: 2 * next.p.y - world.y };
       setPenPending(next);
+      return;
+    }
+    if (strokeRef.current) {
+      const points = strokeRef.current.points;
+      const last = points[points.length - 1];
+      // Only keep a new sample when the hand really moved.
+      if (!last || Math.hypot(world.x - last.x, world.y - last.y) > 0.2 / view.scale) {
+        strokeRef.current = { ...strokeRef.current, points: [...points, world] };
+        setDrag({ kind: 'stroke', sketchId: strokeRef.current.sketchId, points: strokeRef.current.points });
+      }
       return;
     }
     if (!drag) return;
@@ -727,6 +764,30 @@ export function SketchView({
   };
 
   const onPointerUp = () => {
+    const stroke = strokeRef.current;
+    if (stroke) {
+      strokeRef.current = null;
+      const raw = stroke.points;
+      const sketchId = stroke.sketchId;
+      setDrag(null);
+      if (raw.length < 2) return;
+      // E27: stabilise the hand, fit a smooth spline, add it in one action.
+      const smoothed = stabilizeStroke(raw);
+      const segments = fitSpline(smoothed);
+      if (segments.length === 0) return;
+      const ok = dispatchCommand({
+        type: 'stroke.add',
+        projectId,
+        sketchId,
+        curves: segments.map((segment) => ({ kind: segment.type, segment })),
+        idSeed: createId('stroke'),
+        at: new Date().toISOString()
+      } as never);
+      if (ok) {
+        useAppStore.setState({ status: `OK: stroke.add — ${segments.length} Bézier segments` });
+      }
+      return;
+    }
     if (drag?.kind === 'shape') {
       const params = shapeParamsForDrag(shapeKind, drag.startWorld, drag.currentWorld);
       const idSeed = createId('shape');
@@ -871,6 +932,14 @@ export function SketchView({
         )
       : null;
 
+  // E27: the live trail of the freehand tool.
+  const strokePreviewPath = (() => {
+    const points = strokeRef.current?.points ?? (drag?.kind === 'stroke' ? drag.points : null);
+    if (!points || points.length < 2) return null;
+    const f = (v: number) => v.toFixed(4);
+    return points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${f(p.x)} ${f(-p.y)}`).join(' ');
+  })();
+
   const penPreviewPath = (() => {
     if (tool !== 'pen') return null;
     const last = penAnchors[penAnchors.length - 1];
@@ -957,6 +1026,20 @@ export function SketchView({
           ) : (
             <line key={g.id} x1={vb.minX} y1={-g.pos} x2={vb.maxX} y2={-g.pos} className="guide-line" />
           )
+        )}
+        {/* E27: the reference image, drawn under the wire at its known scale */}
+        {underlay && underlay.pixelWidth && underlay.pixelHeight && (
+          <image
+            data-testid="underlay-image"
+            href={underlay.dataUrl}
+            x={underlay.originMm?.x ?? 0}
+            y={-(underlay.originMm?.y ?? 0)}
+            width={underlay.pixelWidth * underlay.mmPerPx}
+            height={underlay.pixelHeight * underlay.mmPerPx}
+            opacity={underlay.opacity}
+            preserveAspectRatio="none"
+            className="underlay-image"
+          />
         )}
         {/* Jewellery components render under the wire so the wire always reads on top */}
         <g className="component-layer" data-testid="component-layer">
@@ -1167,6 +1250,9 @@ export function SketchView({
         )}
 
         {shapeGhostPath && <path d={shapeGhostPath} className="shape-ghost" data-testid="shape-ghost" pointerEvents="none" />}
+        {strokePreviewPath && (
+          <path d={strokePreviewPath} className="stroke-ghost" data-testid="stroke-ghost" pointerEvents="none" />
+        )}
       </svg>
       <div className="canvas-readout" data-testid="canvas-readout">
         {cursorWorld ? `${cursorWorld.x.toFixed(2)}, ${cursorWorld.y.toFixed(2)} mm` : '—'}
@@ -1174,6 +1260,7 @@ export function SketchView({
         {snapHint ? `  ·  snap: ${snapHint.kind}` : ''}
         {`  ·  ${Math.round(view.scale * 100)}%  ·  grid ${grid} mm`}
         {tool === 'pen' && <span className="pen-hint">  ·  pen: click = corner · drag = curve · Alt = break · Enter/Esc = done</span>}
+        {tool === 'stroke' && <span className="pen-hint">  ·  freehand: drag to draw a smooth wire path</span>}
         {tool === 'knife' && <span className="pen-hint">  ·  knife: click a curve to split it at that point</span>}
         {tool === 'shape' && <span className="pen-hint">  ·  {shapeKind}: drag to size, release to place · R/E/N/S switch shape</span>}
       </div>

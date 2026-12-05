@@ -5,6 +5,7 @@ import type { ObjectId } from '../../domain/ids';
 import type { Project } from '../../domain/project';
 import type { RenderedComponent } from '../componentRendering';
 import type { RenderedCurve } from '../sketchGeometry';
+import type { UnderlayRecord } from '../../domain/objects';
 
 /**
  * E21 panel registry (roadmap invariant I13).
@@ -29,6 +30,8 @@ export interface PanelContext {
   selectEntity: (id: ObjectId) => void;
   /** E24: sets the selection (a group panel selects a whole group). */
   setSelection: (ids: ObjectId[]) => void;
+  /** E27: the reference image under the active sketch. */
+  underlay?: UnderlayRecord;
 }
 
 export interface PanelDefinition {

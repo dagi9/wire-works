@@ -7,6 +7,7 @@ import { RECIPES, recipeById } from '../domain/recipes';
 import { findPattern, patternIds, type PatternId } from '../weave/patterns/library';
 import { parseDraft } from '../weave/draft/parse';
 import type { WeaveDraft } from '../weave/draft/types';
+import { fitSpline } from './stroke/fitSpline';
 
 export type ParseResult =
   | { ok: true; command: Omit<Command, 'projectId' | 'at'> }
@@ -148,6 +149,13 @@ export function parseCommandLine(input: string, now = new Date().toISOString()):
     return libraryResult.ok
       ? { ok: true, command: libraryResult.command, at }
       : { ok: false, error: libraryResult.error, at };
+  }
+
+  const sketchFirstResult = parseSketchFirstCommand(text);
+  if (sketchFirstResult) {
+    return sketchFirstResult.ok
+      ? { ok: true, command: sketchFirstResult.command, at }
+      : { ok: false, error: sketchFirstResult.error, at };
   }
 
   const materialMatch = text.match(/^material\s+(.+)$/i);
@@ -1042,6 +1050,150 @@ function parseLibraryCommand(text: string): ParseResult | undefined {
       ok: true,
       command: { type: 'recipe.insert', recipeId, params, position } as any
     };
+  }
+
+  return undefined;
+}
+
+/**
+ * E27 — the sketch-first verbs.
+ *
+ *   - `underlay <dataUrl> [mmPerPx=…] [opacity=…] [locked=…]` places a
+ *     reference image under the active sketch; `underlay remove` takes it
+ *     away again.
+ *   - `stroke x1 y1 x2 y2 … [spacing=…]` fits a freehand trail into a chain
+ *     of Bézier curves and adds it to the active sketch.
+ *   - `trace <componentId> curve <curveId>` traces a drawn silhouette into
+ *     the outline of a component; `trace <componentId> points x1 y1 …` does
+ *     the same from contour points.
+ */
+function parseSketchFirstCommand(text: string): ParseResult | undefined {
+  const underlayMatch = text.match(/^underlay\s+(.*)$/i);
+  if (underlayMatch) {
+    const rest = underlayMatch[1].trim();
+    if (!rest || /^(remove|rm|delete|off)$/i.test(rest)) {
+      return { ok: true, command: { type: 'sketch.setUnderlay', sketchId: ACTIVE, underlay: null } as any };
+    }
+    const tokens = rest.split(/\s+/).filter(Boolean);
+    const dataUrl = tokens[0];
+    if (!/^(data:|https?:)/i.test(dataUrl)) {
+      return { ok: false, error: 'underlay needs an image data URL (data:image/…)' };
+    }
+    const underlay: Record<string, unknown> = { dataUrl, mmPerPx: 0.1, opacity: 0.6, locked: false };
+    for (const token of tokens.slice(1)) {
+      const keyValue = token.match(/^([A-Za-z_]\w*)=(.*)$/);
+      if (!keyValue) return { ok: false, error: `Expected key=value pairs, got: ${token}` };
+      const key = keyValue[1].toLowerCase();
+      const raw = keyValue[2];
+      if (key === 'locked') {
+        underlay.locked = raw === 'true' || raw === '1' || raw === 'yes';
+        continue;
+      }
+      const value = Number(raw);
+      if (!Number.isFinite(value)) return { ok: false, error: `underlay ${key}= needs a number` };
+      if (key === 'mmperpx' || key === 'scale') underlay.mmPerPx = value;
+      else if (key === 'opacity') underlay.opacity = value;
+      else if (key === 'x' || key === 'y') {
+        const origin = (underlay.originMm as { x: number; y: number } | undefined) ?? { x: 0, y: 0 };
+        origin[key] = value;
+        underlay.originMm = origin;
+      } else if (key === 'w' || key === 'h') {
+        underlay[key === 'w' ? 'pixelWidth' : 'pixelHeight'] = value;
+      } else {
+        return { ok: false, error: `Unknown underlay option: ${key}` };
+      }
+    }
+    return { ok: true, command: { type: 'sketch.setUnderlay', sketchId: ACTIVE, underlay } as any };
+  }
+
+  const strokeMatch = text.match(/^stroke\s+(.+)$/i);
+  if (strokeMatch) {
+    const coordinates: number[] = [];
+    let spacing = 4;
+    for (const token of strokeMatch[1].trim().split(/\s+/).filter(Boolean)) {
+      const keyValue = token.match(/^([A-Za-z_]\w*)=(.*)$/);
+      if (keyValue) {
+        if (keyValue[1].toLowerCase() !== 'spacing') {
+          return { ok: false, error: `Unknown stroke option: ${keyValue[1]}` };
+        }
+        const value = Number(keyValue[2]);
+        if (!Number.isFinite(value) || value <= 0) return { ok: false, error: 'stroke spacing= needs a positive number' };
+        spacing = value;
+        continue;
+      }
+      const value = Number(token);
+      if (!Number.isFinite(value)) return { ok: false, error: `stroke expects numbers, got: ${token}` };
+      coordinates.push(value);
+    }
+    if (coordinates.length < 4) return { ok: false, error: 'stroke needs at least two coordinates' };
+    if (coordinates.length % 2 !== 0) return { ok: false, error: 'stroke needs an even number of coordinates' };
+    const pairs: { x: number; y: number }[] = [];
+    for (let i = 0; i < coordinates.length; i += 2) {
+      pairs.push({ x: coordinates[i], y: coordinates[i + 1] });
+    }
+    const segments = fitSpline(pairs, { maxSegmentLengthMm: spacing });
+    if (segments.length === 0) return { ok: false, error: 'stroke needs at least two different points' };
+    return {
+      ok: true,
+      command: {
+        type: 'stroke.add',
+        sketchId: ACTIVE,
+        curves: segments.map((segment) => ({ kind: segment.type, segment }))
+      } as any
+    };
+  }
+
+  const traceMatch = text.match(/^trace\s+(\S+)\s+(.*)$/i);
+  if (traceMatch) {
+    const componentId = traceMatch[1];
+    const tokens = traceMatch[2].trim().split(/\s+/).filter(Boolean);
+    if (tokens.length === 0) return { ok: false, error: 'trace needs a source: curve or points' };
+    const kind = tokens[0].toLowerCase();
+    const options: Record<string, number> = {};
+    const rest: string[] = [];
+    for (const token of tokens.slice(1)) {
+      const keyValue = token.match(/^([A-Za-z_]\w*)=(.*)$/);
+      if (keyValue) {
+        const value = Number(keyValue[2]);
+        if (!Number.isFinite(value)) return { ok: false, error: `trace ${keyValue[1]}= needs a number` };
+        options[keyValue[1].toLowerCase()] = value;
+        continue;
+      }
+      rest.push(token);
+    }
+    if (kind === 'curve') {
+      if (rest.length === 0) return { ok: false, error: 'trace curve needs a curve id' };
+      return {
+        ok: true,
+        command: {
+          type: 'component.trace',
+          componentId,
+          sketchId: ACTIVE,
+          source: { kind: 'curve', curveId: rest[0] },
+          thresholdMm: options.threshold,
+          toleranceMm: options.tolerance
+        } as any
+      };
+    }
+    if (kind === 'points') {
+      const values = rest.map(Number);
+      if (values.some((value) => !Number.isFinite(value)) || values.length < 6 || values.length % 2 !== 0) {
+        return { ok: false, error: 'trace points needs an even number of at least six coordinates' };
+      }
+      const points: { x: number; y: number }[] = [];
+      for (let i = 0; i < values.length; i += 2) points.push({ x: values[i], y: values[i + 1] });
+      return {
+        ok: true,
+        command: {
+          type: 'component.trace',
+          componentId,
+          source: { kind: 'points', points },
+          thresholdMm: options.threshold,
+          toleranceMm: options.tolerance
+        } as any
+      };
+    }
+    return { ok: false, error: `Unknown trace source: ${kind}. Use curve or points` };
   }
 
   return undefined;

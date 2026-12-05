@@ -31,7 +31,8 @@ import { hasAcceptedResultForBatch, type CalibrationFixture, type CalibrationMea
 import type { FeatureReleaseLabel } from '../domain/confidence';
 import type { CalibrationSet, WireBatch } from '../domain/material';
 import { validateWireBatch } from '../domain/material';
-import type { ExportManifest, Feature, GroupObject, JigBoard, SketchObject, StrandObject, WeaveMetrics, WeaveObject } from '../domain/objects';
+import type { ExportManifest, Feature, GroupObject, JigBoard, SketchObject, StrandObject, UnderlayRecord, WeaveMetrics, WeaveObject } from '../domain/objects';
+import { validateUnderlay } from '../domain/objects';
 import {
   isComponentObject,
   validateComponent,
@@ -71,6 +72,7 @@ import {
   type LibraryEntryKind
 } from '../domain/library';
 import { buildRecipe as buildTechnique, recipeById } from '../domain/recipes';
+import { outlineFromPoints, pointsFromSegment } from '../app/trace/contour';
 
 export type ToleranceKey = keyof Tolerances;
 
@@ -131,6 +133,27 @@ export type Command =
       projectId: ObjectId;
       sketchId: ObjectId;
       name: string;
+      at: string;
+    }
+  | {
+      /** E27: places (or removes) the reference image under a sketch. */
+      type: 'sketch.setUnderlay';
+      projectId: ObjectId;
+      sketchId: ObjectId;
+      /** `null` takes the underlay away again. */
+      underlay: UnderlayRecord | null;
+      at: string;
+    }
+  | {
+      /**
+       * E27: a freehand gesture that becomes a chain of editable Bézier curves.
+       * One command, one undo step — the whole stroke at once.
+       */
+      type: 'stroke.add';
+      projectId: ObjectId;
+      sketchId: ObjectId;
+      curves: { kind: 'line' | 'arc' | 'cubic'; segment: CurveSegment }[];
+      idSeed?: string;
       at: string;
     }
   | {
@@ -492,6 +515,28 @@ export type Command =
       at: string;
     }
   | {
+      /**
+       * E27: traces a silhouette into the outline of a component.
+       *
+       * The source is either a drawn curve or a list of contour points (the
+       * points a bitmap silhouette was reduced to). The reducer does the
+       * tracing, so the same command always produces the same outline.
+       */
+      type: 'component.trace';
+      projectId: ObjectId;
+      componentId: ObjectId;
+      /** The sketch the traced curve lives in; the active sketch by default. */
+      sketchId?: ObjectId;
+      source:
+        | { kind: 'curve'; curveId: ObjectId }
+        | { kind: 'points'; points: { x: number; y: number }[] };
+      /** The noise threshold (mm). */
+      thresholdMm?: number;
+      /** The Douglas–Peucker tolerance (mm). */
+      toleranceMm?: number;
+      at: string;
+    }
+  | {
       /** E24: creates a group — a named wire section. */
       type: 'group.add';
       projectId: ObjectId;
@@ -638,6 +683,8 @@ export function normalizeCommand(project: Project, seq: number, command: Command
       };
     case 'curve.add':
       return { ...command, curveId: command.curveId ?? `crv_${suffix}` };
+    case 'stroke.add':
+      return { ...command, idSeed: command.idSeed ?? `stroke_${suffix}` };
     case 'curve.split':
       return { ...command, newCurveId: command.newCurveId ?? `crv_${suffix}` };
     case 'curve.offset':
@@ -1275,6 +1322,48 @@ function applyCommandInner(project: Project, command: Command): Project {
         modifiedAt: command.at,
         objects: { ...project.objects, [command.sketchId]: renamed },
         features: feature ? { ...project.features, [feature.id]: { ...feature, name } } : project.features
+      };
+    }
+    case 'sketch.setUnderlay': {
+      const sketch = project.objects[command.sketchId];
+      if (!sketch || sketch.type !== 'sketch') throw new Error(`Unknown sketch: ${command.sketchId}`);
+      if (command.underlay === null) {
+        if (!sketch.underlay) {
+          throw new Error(`Sketch ${command.sketchId} has no underlay to remove`);
+        }
+        const { underlay: _removed, ...rest } = sketch;
+        return {
+          ...project,
+          modifiedAt: command.at,
+          objects: { ...project.objects, [command.sketchId]: rest as SketchObject }
+        };
+      }
+      validateUnderlay(command.underlay);
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: { ...project.objects, [command.sketchId]: { ...sketch, underlay: command.underlay } }
+      };
+    }
+    case 'stroke.add': {
+      const sketch = project.objects[command.sketchId];
+      if (!sketch || sketch.type !== 'sketch') throw new Error(`Unknown sketch: ${command.sketchId}`);
+      if (command.curves.length === 0) throw new Error('stroke.add needs at least one segment');
+      if (command.curves.length > 512) throw new Error('stroke.add is limited to 512 segments');
+      const idSeed = command.idSeed!;
+      const curves: SketchObject['curves'] = { ...sketch.curves };
+      const curveIds = [...sketch.curveIds];
+      command.curves.forEach((entry, index) => {
+        validateSegment(entry.kind, entry.segment);
+        const id = `${idSeed}_${index}` as ObjectId;
+        if (curves[id]) throw new Error(`Curve id already exists in sketch: ${id}`);
+        curves[id] = { id, kind: entry.kind, closed: false, segment: entry.segment };
+        curveIds.push(id);
+      });
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: { ...project.objects, [sketch.id]: { ...sketch, curves, curveIds } }
       };
     }
     case 'curve.add': {
@@ -2162,6 +2251,36 @@ function applyCommandInner(project: Project, command: Command): Project {
         segment: curve.segment
       }));
       const outline = { id: command.outlineId!, curves };
+      const updated: ComponentObject = { ...component, outline };
+      validateComponent(updated);
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: { ...project.objects, [command.componentId]: updated }
+      };
+    }
+    case 'component.trace': {
+      const component = project.objects[command.componentId];
+      if (!component || !isComponentObject(component)) {
+        throw new Error(`Unknown component: ${command.componentId}`);
+      }
+      let points: { x: number; y: number }[];
+      if (command.source.kind === 'points') {
+        points = command.source.points;
+      } else {
+        const sketchId = command.sketchId;
+        if (!sketchId) throw new Error('component.trace needs the sketch of the traced curve');
+        const sketch = project.objects[sketchId];
+        if (!sketch || sketch.type !== 'sketch') throw new Error(`Unknown sketch: ${sketchId}`);
+        const record = sketch.curves[command.source.curveId];
+        if (!record) throw new Error(`Unknown curve in sketch: ${command.source.curveId}`);
+        points = pointsFromSegment(record.segment, 96);
+      }
+      const curves = outlineFromPoints(points, {
+        thresholdMm: command.thresholdMm,
+        toleranceMm: command.toleranceMm
+      });
+      const outline = { id: `cmp_outline_${command.componentId}`, curves };
       const updated: ComponentObject = { ...component, outline };
       validateComponent(updated);
       return {

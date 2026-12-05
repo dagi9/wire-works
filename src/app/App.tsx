@@ -27,6 +27,8 @@ import { jigPanel } from './panels/jigPanel';
 import { libraryPanel } from './panels/libraryPanel';
 import { runMakeability } from '../domain/makeability';
 import { DEFAULT_VIEW } from './canvas/viewTransform';
+import { imagePixelSize, readFileAsDataUrl, underlayRecordFor, underlaySizeMm } from './underlay';
+import type { UnderlayRecord } from '../domain/objects';
 
 registerPanel(componentPanel);
 registerPanel(weavePanel);
@@ -119,6 +121,12 @@ export function App() {
   );
   // E24: the named sections of the piece (groups).
   const groups = useMemo(() => groupObjects(project), [project]);
+  // E27: the reference image of the active sketch.
+  const activeSketch = useMemo(
+    () => sketches.find((sketch) => sketch.id === activeSketchId),
+    [sketches, activeSketchId]
+  );
+  const underlay: UnderlayRecord | undefined = activeSketch?.underlay;
   const primaryCurveId = selectedCurveIds[selectedCurveIds.length - 1];
   const selectedCurve: RenderedCurve | undefined = useMemo(
     () => curves.find((c) => c.id === primaryCurveId),
@@ -221,6 +229,49 @@ export function App() {
   const pickShape = (kind: ShapeKind) => {
     setShapeKind(kind);
     setTool('shape');
+  };
+
+  // E27: place a reference image under the active sketch.
+  const placeUnderlay = async (file: File) => {
+    if (!activeSketchId) {
+      useAppStore.setState({ status: 'Place an underlay in a sketch — run: sketch <name>' });
+      return;
+    }
+    try {
+      const dataUrl = await readFileAsDataUrl(file);
+      const size = await imagePixelSize(dataUrl);
+      dispatchCommand({
+        type: 'sketch.setUnderlay',
+        projectId: project.id,
+        sketchId: activeSketchId,
+        underlay: underlayRecordFor(dataUrl, size.width, size.height),
+        at: new Date().toISOString()
+      });
+    } catch (error) {
+      useAppStore.setState({ status: `Underlay failed: ${error instanceof Error ? error.message : String(error)}` });
+    }
+  };
+
+  const updateUnderlay = (changes: Partial<UnderlayRecord>) => {
+    if (!underlay || !activeSketchId) return;
+    dispatchCommand({
+      type: 'sketch.setUnderlay',
+      projectId: project.id,
+      sketchId: activeSketchId,
+      underlay: { ...underlay, ...changes },
+      at: new Date().toISOString()
+    });
+  };
+
+  const removeUnderlay = () => {
+    if (!activeSketchId) return;
+    dispatchCommand({
+      type: 'sketch.setUnderlay',
+      projectId: project.id,
+      sketchId: activeSketchId,
+      underlay: null,
+      at: new Date().toISOString()
+    });
   };
 
   const downloadText = (fileName: string, text: string, type: string) => {
@@ -366,7 +417,8 @@ export function App() {
               dispatchCommand,
               findings,
               selectEntity,
-              setSelection
+              setSelection,
+              underlay
             };
             if (panel.isVisible && !panel.isVisible(panelContext)) return null;
             const content = panel.render(panelContext);
@@ -500,6 +552,13 @@ export function App() {
               <>
                 <button className={tool === 'select' ? 'active' : ''} title="Select (V)" onClick={() => setTool('select')}>Select</button>
                 <button className={tool === 'pen' ? 'active' : ''} title="Pen (P)" onClick={() => setTool('pen')}>Pen</button>
+                <button
+                  className={tool === 'stroke' ? 'active' : ''}
+                  title="Freehand: drag a gesture, it becomes a smooth editable curve (F)"
+                  onClick={() => setTool('stroke')}
+                >
+                  Freehand
+                </button>
                 <button className={tool === 'pan' ? 'active' : ''} title="Pan (H or Space)" onClick={() => setTool('pan')}>Pan</button>
                 <button className={tool === 'knife' ? 'active' : ''} title="Knife: click a curve to split it at that point (K)" onClick={() => setTool('knife')}>Knife</button>
                 <button className={tool === 'shape' && shapeKind === 'rect' ? 'active' : ''} title="Rectangle: drag corner-to-corner (R)" onClick={() => pickShape('rect')}>Rect</button>
@@ -523,6 +582,67 @@ export function App() {
                 >
                   Fit
                 </button>
+                {/* E27: the reference image under the sketch, with its scale. */}
+                <span className="toolbar-separator" />
+                <label className="row" style={{ margin: 0 }} title="Place a reference image (a photo or a drawing) under the sketch">
+                  <span style={{ color: 'var(--muted)' }}>Underlay</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    data-testid="underlay-file"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) void placeUnderlay(file);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+                {underlay && (
+                  <>
+                    <label className="row" style={{ margin: 0 }} title="Millimetres per pixel of the picture">
+                      <span style={{ color: 'var(--muted)' }}>mm/px</span>
+                      <input
+                        className="mono"
+                        style={{ width: 70 }}
+                        aria-label="Underlay millimetres per pixel"
+                        data-testid="underlay-scale"
+                        value={String(underlay.mmPerPx)}
+                        onChange={(e) => {
+                          const value = Number(e.target.value);
+                          if (Number.isFinite(value) && value > 0) updateUnderlay({ mmPerPx: value });
+                        }}
+                      />
+                    </label>
+                    <label className="row" style={{ margin: 0 }} title="How strongly the picture shows through">
+                      <span style={{ color: 'var(--muted)' }}>Opacity</span>
+                      <input
+                        className="mono"
+                        style={{ width: 60 }}
+                        aria-label="Underlay opacity"
+                        data-testid="underlay-opacity"
+                        value={String(underlay.opacity)}
+                        onChange={(e) => {
+                          const value = Number(e.target.value);
+                          if (Number.isFinite(value) && value >= 0 && value <= 1) updateUnderlay({ opacity: value });
+                        }}
+                      />
+                    </label>
+                    <span className="mono" style={{ color: 'var(--muted)' }}>
+                      {underlaySizeMm(underlay).widthMm.toFixed(0)}×{underlaySizeMm(underlay).heightMm.toFixed(0)} mm
+                    </span>
+                    <button
+                      className={underlay.locked ? 'active' : ''}
+                      title="Lock the picture so it stays a fixed reference"
+                      data-testid="underlay-lock"
+                      onClick={() => updateUnderlay({ locked: !underlay.locked })}
+                    >
+                      {underlay.locked ? 'Locked' : 'Lock'}
+                    </button>
+                    <button title="Take the reference picture away" data-testid="underlay-remove" onClick={removeUnderlay}>
+                      Underlay ×
+                    </button>
+                  </>
+                )}
               </>
             )}
             {viewMode === '3d' &&
@@ -542,6 +662,7 @@ export function App() {
               components={components}
               weaves={weaves}
               findings={findings}
+              underlay={underlay}
               onOpenGuide={() => openHelp('quick-start')}
             />
           ) : (
@@ -586,7 +707,8 @@ export function App() {
               dispatchCommand,
               findings,
               selectEntity,
-              setSelection
+              setSelection,
+              underlay
             };
             if (panel.isVisible && !panel.isVisible(panelContext)) return null;
             const content = panel.render(panelContext);
