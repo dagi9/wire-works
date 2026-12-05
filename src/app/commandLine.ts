@@ -2,6 +2,8 @@ import type { Command } from '../document/commands';
 import type { ObjectId } from '../domain/ids';
 import { degreesToRadians } from '../domain/units';
 import { FINDING_TYPES, findingDefaultSizeMm, type FindingType } from '../domain/components';
+import { LIBRARY_COMPONENT_KINDS, LIBRARY_ENTRY_KINDS, type LibraryEntryKind } from '../domain/library';
+import { RECIPES, recipeById } from '../domain/recipes';
 
 export type ParseResult =
   | { ok: true; command: Omit<Command, 'projectId' | 'at'> }
@@ -136,6 +138,13 @@ export function parseCommandLine(input: string, now = new Date().toISOString()):
     return groupResult.ok
       ? { ok: true, command: groupResult.command, at }
       : { ok: false, error: groupResult.error, at };
+  }
+
+  const libraryResult = parseLibraryCommand(text);
+  if (libraryResult) {
+    return libraryResult.ok
+      ? { ok: true, command: libraryResult.command, at }
+      : { ok: false, error: libraryResult.error, at };
   }
 
   const materialMatch = text.match(/^material\s+(.+)$/i);
@@ -914,6 +923,131 @@ function parseGroupCommand(text: string): ParseResult | undefined {
     ok: false,
     error: `Unknown group verb: ${match[1]}. Use add, rename, lock, unlock, hide, show, join, leave or delete`
   };
+}
+
+/**
+ * E26 library and technique verbs.
+ *
+ *   - `library add <kind> <name> [key=value …]` saves a part as a library
+ *     entry; `library remove <id>` takes it out again.
+ *   - `recipe <id> [key=value …]` inserts a technique of the toolbox; the
+ *     values are the numbers of the technique (for example `recipe
+ *     rcp_bezel_stone stoneWidthMm=10`).
+ */
+function parseLibraryCommand(text: string): ParseResult | undefined {
+  const libraryMatch = text.match(/^library\s+(\S+)(?:\s+(.*))?$/i);
+  if (libraryMatch) {
+    const verb = libraryMatch[1].toLowerCase();
+    const rest = (libraryMatch[2] ?? '').trim();
+    if (verb === 'remove' || verb === 'rm' || verb === 'delete') {
+      if (!rest) return { ok: false, error: 'library remove needs an entry id' };
+      return { ok: true, command: { type: 'library.remove', libraryId: rest.split(/\s+/)[0] } as any };
+    }
+    if (verb === 'add' || verb === 'new' || verb === 'save') {
+      const tokens = rest.split(/\s+/).filter(Boolean);
+      if (tokens.length < 2) {
+        return { ok: false, error: 'library add needs a kind and a name' };
+      }
+      const kind = tokens[0].toLowerCase();
+      if (!LIBRARY_ENTRY_KINDS.includes(kind as LibraryEntryKind)) {
+        return {
+          ok: false,
+          error: `Unknown library kind: ${tokens[0]}. Use one of: ${LIBRARY_ENTRY_KINDS.join(', ')}`
+        };
+      }
+      const name = tokens[1];
+      const params: Record<string, number | string> = {};
+      const tags: string[] = [];
+      let componentKind: 'stone' | 'bead' | 'finding' | undefined;
+      let recipeId: string | undefined;
+      let description: string | undefined;
+      for (const token of tokens.slice(2)) {
+        const keyValue = token.match(/^([A-Za-z_]\w*)=(.*)$/);
+        if (!keyValue) {
+          tags.push(token);
+          continue;
+        }
+        const key = keyValue[1];
+        const raw = keyValue[2];
+        if (key === 'tag' || key === 'tags') {
+          tags.push(...raw.split(',').map((tag) => tag.trim()).filter(Boolean));
+          continue;
+        }
+        if (key === 'description' || key === 'note') {
+          description = raw;
+          continue;
+        }
+        if (key === 'recipe') {
+          recipeId = raw;
+          continue;
+        }
+        const numeric = Number(raw);
+        params[key] = Number.isFinite(numeric) && raw.trim() !== '' ? numeric : raw;
+      }
+      if (LIBRARY_COMPONENT_KINDS.includes(kind as LibraryEntryKind)) {
+        componentKind = kind as 'stone' | 'bead' | 'finding';
+      }
+      return {
+        ok: true,
+        command: {
+          type: 'library.add',
+          kind: kind as LibraryEntryKind,
+          name,
+          tags,
+          params,
+          componentKind,
+          recipeId,
+          description
+        } as any
+      };
+    }
+    return {
+      ok: false,
+      error: `Unknown library verb: ${libraryMatch[1]}. Use add or remove`
+    };
+  }
+
+  const recipeMatch = text.match(/^recipe\s+(\S+)(?:\s+(.*))?$/i);
+  if (recipeMatch) {
+    const recipeId = recipeMatch[1];
+    if (!recipeById(recipeId)) {
+      return {
+        ok: false,
+        error: `Unknown technique: ${recipeId}. Use one of: ${RECIPES.map((recipe) => recipe.id).join(', ')}`
+      };
+    }
+    const rest = (recipeMatch[2] ?? '').trim();
+    const params: Record<string, number> = {};
+    let position: { x: number; y: number } | undefined;
+    if (rest) {
+      for (const token of rest.split(/\s+/).filter(Boolean)) {
+        const keyValue = token.match(/^([A-Za-z_]\w*)=(.+)$/);
+        if (!keyValue) {
+          return { ok: false, error: `Expected key=value pairs, got: ${token}` };
+        }
+        const key = keyValue[1];
+        const raw = keyValue[2];
+        if (key === 'x' || key === 'y') {
+          const value = Number(raw);
+          if (!Number.isFinite(value)) return { ok: false, error: `recipe ${key}= needs a number` };
+          const base = position ?? { x: 0, y: 0 };
+          position = key === 'x' ? { x: value, y: base.y } : { x: base.x, y: value };
+          continue;
+        }
+        const value = Number(raw);
+        if (!Number.isFinite(value)) {
+          return { ok: false, error: `recipe ${key}= needs a number` };
+        }
+        params[key] = value;
+      }
+    }
+    return {
+      ok: true,
+      command: { type: 'recipe.insert', recipeId, params, position } as any
+    };
+  }
+
+  return undefined;
 }
 
 function parseKeyValues(input: string): { ok: true; values: Record<string, string> } | { ok: false; error: string } {  const values: Record<string, string> = {};

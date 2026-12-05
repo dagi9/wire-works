@@ -17,6 +17,14 @@ export interface DesktopBridge {
   checkForUpdates(): Promise<{ ok: boolean; message?: string }>;
   installUpdate(): Promise<{ ok: boolean; message?: string }>;
   onUpdateState(listener: (state: DesktopUpdateState) => void): () => void;
+  /** E26: the library of the maker, kept in the user-data folder. */
+  library?: DesktopLibraryBridge;
+}
+
+/** The desktop side of the library. */
+export interface DesktopLibraryBridge {
+  load(): Promise<{ version?: number; entries?: unknown[] }>;
+  save(payload: { version?: number; entries: unknown[] }): Promise<{ version?: number; entries?: unknown[] }>;
 }
 
 declare global {

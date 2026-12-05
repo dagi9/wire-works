@@ -112,6 +112,12 @@ function boundsOfSketch(sketch: { curves: Record<string, { segment: CurveSegment
  * `minBendRadius` — a bend tighter than the temper allows will kink the wire.
  * Required radius = temper factor × wire Ø (dead-soft 1.0, half-hard 2.0,
  * full-hard 4.0), taken from the shared mechanics layer.
+ *
+ * A **closed** path is a wrap, not a bend: the wire is coiled around a
+ * mandrel, which is supported on every side of the bend. The temper rule is
+ * about a free bend over a peg, so it does not apply to a wrap (the E25 path
+ * analysis reads a closed path as a wrap and gives it a post, not a form peg).
+ * What cannot be made at all is a loop that is smaller than the wire itself.
  */
 export const minBendRadius: Check = {
   id: 'minBendRadius',
@@ -123,6 +129,25 @@ export const minBendRadius: Check = {
     for (const curve of projectCurvesOf(ctx.project, ctx.wireDiameterMm)) {
       const radius = minimumBendRadiusMm(curve.segment);
       if (!Number.isFinite(radius)) continue;
+      if (curve.closed) {
+        // The wire has to fit inside its own loop.
+        if (radius >= curve.wireDiameterMm / 2) continue;
+        findings.push({
+          checkId: 'minBendRadius',
+          severity: 'block',
+          policySeverity: 'block',
+          entityId: curve.curveId,
+          entityKind: 'curve',
+          title: 'The wire does not fit its own loop',
+          message: `${curve.sketchName}: a Ø${curve.wireDiameterMm} mm wire cannot be coiled into a loop of ${radius.toFixed(2)} mm radius`,
+          measure: radius,
+          expected: curve.wireDiameterMm / 2,
+          unit: 'mm',
+          confidence: 'Exact',
+          note: 'A wrap is coiled around a mandrel; the mandrel has to be at least as thick as the wire.'
+        });
+        continue;
+      }
       let required;
       try {
         required = minimumBendRadiusPrediction({

@@ -1,13 +1,42 @@
 const { app, BrowserWindow, ipcMain, session } = require('electron');
 const path = require('node:path');
-const { existsSync } = require('node:fs');
+const { existsSync, readFileSync, writeFileSync } = require('node:fs');
 const { autoUpdater } = require('electron-updater');
 
 const UPDATE_CHANNEL = 'wire-works:update-state';
+const LIBRARY_FILE = 'library.json';
 const isDev = !app.isPackaged && !!process.env.ELECTRON_START_URL;
 let mainWindow;
 let updateState = { status: 'idle' };
 let downloadedUpdate = false;
+
+/** The file that holds the maker's own library entries. */
+function libraryPath() {
+  return path.join(app.getPath('userData'), LIBRARY_FILE);
+}
+
+/** Read the library file; a missing or broken file reads as an empty library. */
+function readLibrary() {
+  const file = libraryPath();
+  if (!existsSync(file)) return { version: 1, entries: [] };
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.entries)) {
+      return { version: 1, entries: [] };
+    }
+    return { version: parsed.version ?? 1, entries: parsed.entries };
+  } catch {
+    return { version: 1, entries: [] };
+  }
+}
+
+/** Write the library file. */
+function writeLibrary(payload) {
+  const entries = payload && Array.isArray(payload.entries) ? payload.entries : [];
+  const file = libraryPath();
+  writeFileSync(file, JSON.stringify({ version: 1, entries }, null, 2), 'utf8');
+  return { version: 1, entries };
+}
 
 function publishUpdateState(next) {
   updateState = { ...updateState, ...next };
@@ -143,6 +172,10 @@ if (!gotSingleInstanceLock) {
     autoUpdater.quitAndInstall(false, true);
     return { ok: true };
   });
+
+  // E26: the maker's own library — the parts and the techniques they saved.
+  ipcMain.handle('wireworks:library-load', () => readLibrary());
+  ipcMain.handle('wireworks:library-save', (_event, payload) => writeLibrary(payload));
 
   app.whenReady().then(() => {
     if (process.platform === 'win32') app.setAppUserModelId('com.dagi9.wireworks');
