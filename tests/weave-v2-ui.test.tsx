@@ -146,6 +146,62 @@ describe('weave panel', () => {
     expect(screen.getByText('Assembly')).toBeTruthy();
     // The draft preview shows the interlacement (once for the new weave, once for the active one).
     expect(screen.getAllByTestId('weave-draft-preview').length).toBeGreaterThan(0);
+    // The plan preview shows the solved panel: the base wires, the weaving wire and every crossing.
+    const plans = screen.getAllByTestId('weave-plan-preview');
+    expect(plans.length).toBeGreaterThan(0);
+    expect(plans[0].querySelectorAll('polyline').length).toBeGreaterThan(1);
+    // The live preview of the new weave (8 base wires × 6 picks) and of the active 4 × 4 weave.
+    expect(plans[0].querySelectorAll('circle').length).toBe(48);
+    expect(plans[1].querySelectorAll('circle').length).toBe(16);
+  });
+
+  it('switches the technique and asks for the fields of a cord', () => {
+    initFeatures();
+    const state = resetStoreWithWeave();
+    const commands: any[] = [];
+    render(
+      weavePanel.render(
+        panelContext(state, (command: any) => {
+          commands.push(command);
+          return true;
+        })
+      ) as React.ReactElement
+    );
+    const technique = screen.getByDisplayValue('Woven panel');
+    fireEvent.change(technique, { target: { value: 'cord' } });
+    // The fields of the cord replace the fields of the panel.
+    expect(screen.getByText('Lay length')).toBeTruthy();
+    expect(screen.getByText('Strand Ø')).toBeTruthy();
+    expect(screen.queryByText('Base wires')).toBeNull();
+    fireEvent.click(screen.getByText('Create cord'));
+    const command = commands.at(-1);
+    expect(command.type).toBe('weave.generate');
+    expect(command.technique).toBe('cord');
+    expect(command.strandCount).toBeGreaterThanOrEqual(2);
+    expect(command.lengthMm).toBeGreaterThan(0);
+  });
+
+  it('switches the technique and asks for the fields of a whip-stitch', () => {
+    initFeatures();
+    const state = resetStoreWithWeave();
+    const commands: any[] = [];
+    render(
+      weavePanel.render(
+        panelContext(state, (command: any) => {
+          commands.push(command);
+          return true;
+        })
+      ) as React.ReactElement
+    );
+    fireEvent.change(screen.getByDisplayValue('Woven panel'), { target: { value: 'whip' } });
+    expect(screen.getByText('Whip Ø')).toBeTruthy();
+    expect(screen.getByText('Turns')).toBeTruthy();
+    fireEvent.click(screen.getByText('Create whip-stitch'));
+    const command = commands.at(-1);
+    expect(command.type).toBe('weave.generate');
+    expect(command.technique).toBe('whip');
+    expect(command.pitchMm).toBeGreaterThan(0);
+    expect(command.turns).toBeGreaterThan(0);
   });
 
   it('adds and removes picks and base wires', () => {

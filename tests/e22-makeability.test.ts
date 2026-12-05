@@ -53,7 +53,7 @@ function firstFinding(project: Project, checkId: string): CheckFinding | undefin
 }
 
 describe('E22 makeability engine', () => {
-  it('registers the ten rules of the roadmap appendix', () => {
+  it('registers the ten rules of the roadmap appendix plus the weave rule', () => {
     expect(CHECK_IDS).toEqual([
       'minBendRadius',
       'wireLengthShortfall',
@@ -64,7 +64,8 @@ describe('E22 makeability engine', () => {
       'symmetryMismatch',
       'noSolderJointAccess',
       'wrapFeasibility',
-      'pegBoardFeasibility'
+      'pegBoardFeasibility',
+      'weaveUnverified'
     ]);
   });
 
@@ -79,7 +80,8 @@ describe('E22 makeability engine', () => {
       symmetryMismatch: 'warn',
       noSolderJointAccess: 'warn',
       wrapFeasibility: 'warn',
-      pegBoardFeasibility: 'warn'
+      pegBoardFeasibility: 'warn',
+      weaveUnverified: 'warn'
     };
     for (const check of CHECKS) expect(check.severity).toBe(expected[check.id]);
   });

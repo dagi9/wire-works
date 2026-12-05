@@ -6,6 +6,7 @@ Status: **PASS.** The check registry, the ten rules of the roadmap, the Design H
 
 - **Check registry** (`src/domain/makeability.ts`): `Check`, `CheckFinding`, `CheckSeverity`, `CHECKS`, `CHECK_IDS`, `checkById`, `runMakeability(project, options)`, `makeabilityContext`, `summariseFindings`, `countWouldBlock`, `effectiveSeverity` and `findingRequiresPhysicalTest`. The engine is a pure function over the project; every finding carries `entityId`, `entityKind`, `severity`, `policySeverity`, `measure`, `expected`, `unit`, `confidence` and `note`.
 - **The ten rules of roadmap appendix D** (`src/domain/checks.ts`): `minBendRadius`, `wireLengthShortfall`, `stoneClearance`, `beadHolePassability`, `resinCavityConfinement`, `componentCollision`, `symmetryMismatch`, `noSolderJointAccess`, `wrapFeasibility`, `pegBoardFeasibility`. A rule reports only when it is violated, and every rule documents its threshold in the source.
+- **One rule added with the weave v2 work**: `weaveUnverified` — a woven panel is a prediction (band width, pick pitch, dive gap) until a test piece confirms it, so the panel stays Preview. It follows the same contract: it reports only when the panel has no accepted physical test result.
 - **Reuse of the mechanics layer** (`src/domain/wireMechanics.ts`): the bend-radius rule calls `minimumBendRadiusPrediction` and `springbackFactorPrediction`, the wire-length rule calls `wireCutLengthPrediction`, and the wrap rule calls the new `wrapAllowanceMm`. No rule carries its own copy of the maths.
 - **Policy** (E22-T4): `block` is reserved for physically impossible states (a bend the wire cannot take, a wire through a stone, a wire that cannot pass a bore, two components in the same space). Everything else is a `warn`. Heuristic workshop rules are labelled `Heuristic` and are marked as needing a physical test piece. `runMakeability` ships in `advisory` mode; `enforced` mode exists for later.
 - **Design Health strip** (`src/app/DesignHealth.tsx`, `src/app/panels/designHealthPanel.tsx`): a permanent piece of sidebar chrome with the counts (*would block / warnings / info*), an expandable list and one click per finding that selects the offending entity through the store (UI state only — the document is never touched). It is registered in the panel registry, so `App.tsx` did not grow a new inline panel (invariant I13).
@@ -20,7 +21,7 @@ Status: **PASS.** The check registry, the ten rules of the roadmap, the Design H
 | Task | Status | Note |
 |---|---|---|
 | E22-T1 engine | done | `src/domain/makeability.ts` — registry, pure runner, severity policy |
-| E22-T2 wire checks | done | `src/domain/checks.ts` — the nine rules of appendix D plus `pegBoardFeasibility` |
+| E22-T2 wire checks | done | `src/domain/checks.ts` — the nine rules of appendix D plus `pegBoardFeasibility` (and `weaveUnverified`, added with the weave v2 work) |
 | E22-T3 reuse of the mechanics layer | done | bend radius, springback, cut length and wrap allowance come from `wireMechanics.ts` |
 | E22-T4 policy | done | block / warn / info defaults, heuristic labelling, advisory mode |
 | E22-T5 Design Health UI | done | `src/app/DesignHealth.tsx` + registered sidebar panel, click-to-select |

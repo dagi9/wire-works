@@ -16,6 +16,7 @@ import {
   emptyOverrides,
   solveRecipe,
   strandRecords,
+  techniqueDefaults,
   type WeaveOverrides,
   type WeaveOverridePatch,
   type WeaveRecipe,
@@ -25,6 +26,7 @@ import {
 } from '../weave/recipe';
 import { findPattern, type PatternId } from '../weave/patterns/library';
 import { predictWeaveMeasurement, weaveMeasurementDef, type WeaveMeasurementKind } from '../weave/measurements';
+import { CORD_DEFAULTS, WHIP_DEFAULTS, type WeaveTechnique } from '../weave/techniques';
 import type { WeaveDraft } from '../weave/draft/types';
 import type { CellState } from '../weave/matrix/types';
 import { hasAcceptedResultForBatch, type CalibrationFixture, type CalibrationMeasurement, type PhysicalTestResult, type PhysicalTestSpecimen } from '../domain/validation';
@@ -395,6 +397,28 @@ export type Command =
       draft?: WeaveDraft;
       /** Seed of the random pattern generator. */
       seed?: number;
+      /** Which technique to build: a woven panel, a twisted cord or a whip-stitch. */
+      technique?: WeaveTechnique;
+      /** Twisted cord: number of strands in the lay. */
+      strandCount?: number;
+      /** Twisted cord: diameter of one strand. */
+      strandWireMm?: number;
+      /** Twisted cord and whip-stitch: diameter of the core the wire is laid around. */
+      coreWireMm?: number;
+      /** Twisted cord: axial length of one full turn of the lay. */
+      layLengthMm?: number;
+      /** Twisted cord and whip-stitch: length of the piece along its axis. */
+      lengthMm?: number;
+      /** Twisted cord: +1 for a right-hand lay, -1 for a left-hand lay. */
+      layDirection?: 1 | -1;
+      /** Whip-stitch: diameter of the whipping wire. */
+      whipWireMm?: number;
+      /** Whip-stitch: axial distance between two coils. */
+      pitchMm?: number;
+      /** Whip-stitch: number of coils. */
+      turns?: number;
+      /** Whip-stitch: length of the core beyond the whipped section. */
+      coreTailMm?: number;
       at: string;
     }
   | {
@@ -1027,16 +1051,37 @@ function recipeFor(object: WeaveObject): WeaveRecipe {
 }
 
 function validateRecipeParams(params: WeaveRecipeParams): void {
-  if (!(params.widthMm > 0)) throw new Error('Weave width must be positive');
-  if (!(params.heightMm > 0)) throw new Error('Weave height must be positive');
-  if (!Number.isInteger(params.endCount) || params.endCount < 1) throw new Error('Weave needs at least one base wire');
-  if (!Number.isInteger(params.pickCount) || params.pickCount < 1) throw new Error('Weave needs at least one pick');
-  if (!(params.baseWireMm > 0) || !(params.weaveWireMm > 0)) throw new Error('Wire diameters must be positive');
+  const technique = params.technique ?? 'weave';
+  if (technique === 'weave') {
+    if (!(params.widthMm > 0)) throw new Error('Weave width must be positive');
+    if (!(params.heightMm > 0)) throw new Error('Weave height must be positive');
+    if (!Number.isInteger(params.endCount) || params.endCount < 1) throw new Error('Weave needs at least one base wire');
+    if (!Number.isInteger(params.pickCount) || params.pickCount < 1) throw new Error('Weave needs at least one pick');
+    if (!(params.baseWireMm > 0) || !(params.weaveWireMm > 0)) throw new Error('Wire diameters must be positive');
+  } else if (!(params.lengthMm && params.lengthMm > 0)) {
+    throw new Error('The length must be positive');
+  }
   if (!(params.bendFactor > 0)) throw new Error('Bend factor must be positive');
   if (params.clearanceMm < 0) throw new Error('Clearance cannot be negative');
   if (params.tailMm < 0) throw new Error('Tail length cannot be negative');
   if (params.cylinderRadiusMm !== null && !(params.cylinderRadiusMm > 0)) {
     throw new Error('Cylinder radius must be positive');
+  }
+  if (technique === 'cord') {
+    if (!Number.isInteger(params.strandCount) || (params.strandCount ?? 0) < 2) {
+      throw new Error('A twisted cord needs at least two strands');
+    }
+    if (!(params.strandWireMm && params.strandWireMm > 0)) throw new Error('The strand diameter must be positive');
+    if (!(params.layLengthMm && params.layLengthMm > 0)) throw new Error('The lay length must be positive');
+    if (params.coreWireMm !== undefined && params.coreWireMm < 0) throw new Error('The core diameter cannot be negative');
+  }
+  if (technique === 'whip') {
+    if (!(params.coreWireMm && params.coreWireMm > 0)) throw new Error('The core diameter must be positive');
+    if (!(params.whipWireMm && params.whipWireMm > 0)) throw new Error('The whipping wire diameter must be positive');
+    if (!(params.pitchMm && params.pitchMm > 0)) throw new Error('The coil pitch must be positive');
+    if (params.turns === undefined || !Number.isFinite(params.turns) || params.turns < 0) {
+      throw new Error('The number of coils cannot be negative');
+    }
   }
 }
 
@@ -1045,7 +1090,7 @@ function weaveMetrics(recipe: WeaveRecipe, solved: ReturnType<typeof solveRecipe
   const base = solved.weave.strands.filter((strand) => strand.role === 'base');
   const weft = solved.weave.strands.filter((strand) => strand.role === 'weft');
   const longestWeft = weft.reduce((max, strand) => Math.max(max, strand.lengthMm), 0);
-  return {
+  const metrics: WeaveMetrics = {
     bandWidthMm: solved.weave.actualHeightMm,
     pickPitchMm: solved.weave.pickSpacingMm,
     diveGapMm: solved.weave.transitionGapMm,
@@ -1053,6 +1098,24 @@ function weaveMetrics(recipe: WeaveRecipe, solved: ReturnType<typeof solveRecipe
     weftLengthMm: longestWeft,
     panelLengthMm: recipe.params.widthMm
   };
+  if (solved.weave.technique === 'cord') {
+    metrics.cordDiameterMm = solved.weave.cordDiameterMm;
+    metrics.layLengthMm = solved.weave.layLengthMm;
+    metrics.strandLengthMm = solved.weave.strandLengthMm;
+  }
+  if (solved.weave.technique === 'whip') {
+    metrics.coilDiameterMm = solved.weave.coilDiameterMm;
+    metrics.coilPitchMm = solved.weave.coilPitchMm ?? solved.weave.pickSpacingMm;
+    metrics.turns = solved.weave.turns;
+  }
+  return metrics;
+}
+
+/** The default name of a new technique. */
+function defaultWeaveName(technique: WeaveTechnique, params: WeaveRecipeParams): string {
+  if (technique === 'cord') return `Cord ${params.strandCount ?? CORD_DEFAULTS.strandCount}×${params.lengthMm ?? CORD_DEFAULTS.lengthMm} mm`;
+  if (technique === 'whip') return `Whip ${params.turns ?? WHIP_DEFAULTS.turns} turns`;
+  return `Weave ${params.widthMm}x${params.heightMm} mm`;
 }
 
 /** Build a version 2 weave object from a recipe and its overrides. */
@@ -1073,15 +1136,25 @@ function buildWeaveV2(
     over: crossing.warpOver ? ('warp' as const) : ('weft' as const)
   }));
   const strands: WeaveStrandRecord[] = strandRecords(solved.weave);
+  const technique = recipe.params.technique ?? 'weave';
+  // A cord and a whip-stitch are measured along their axis, not across a panel.
+  const along = technique === 'weave' ? recipe.params.widthMm : (recipe.params.lengthMm ?? recipe.params.widthMm);
+  const across = technique === 'weave' ? recipe.params.heightMm : solved.weave.actualHeightMm;
+  const strandDiameter =
+    technique === 'cord'
+      ? (recipe.params.strandWireMm ?? CORD_DEFAULTS.strandWireMm)
+      : technique === 'whip'
+        ? (recipe.params.whipWireMm ?? WHIP_DEFAULTS.whipWireMm)
+        : recipe.params.baseWireMm;
   return {
     type: 'weave',
     id: weaveId,
     name,
-    widthMm: recipe.params.widthMm,
-    heightMm: recipe.params.heightMm,
+    widthMm: along,
+    heightMm: across,
     warpCount: recipe.params.endCount,
     weftCount: recipe.params.pickCount,
-    wireDiameterMm: recipe.params.baseWireMm,
+    wireDiameterMm: strandDiameter,
     pattern: recipe.source.kind === 'library' ? (recipe.source.patternId as PatternId) : 'plain',
     crossingIds: crossings.map((c) => c.id),
     crossings: Object.fromEntries(crossings.map((c) => [c.id, c])),
@@ -1964,6 +2037,7 @@ function applyCommandInner(project: Project, command: Command): Project {
       if (project.objects[weaveId]) throw new Error(`Object id already exists: ${weaveId}`);
       if (command.version === 2) {
         const source = weaveSourceFromCommand(command);
+        const technique = command.technique ?? 'weave';
         const params: WeaveRecipeParams = {
           widthMm: command.widthMm,
           heightMm: command.heightMm,
@@ -1977,8 +2051,30 @@ function applyCommandInner(project: Project, command: Command): Project {
           allowBow: command.allowBow ?? true,
           cylinderRadiusMm: command.cylinderRadiusMm ?? null
         };
+        if (technique !== 'weave') {
+          params.technique = technique;
+          if (technique === 'cord') {
+            params.strandCount = command.strandCount ?? CORD_DEFAULTS.strandCount;
+            params.strandWireMm = command.strandWireMm ?? command.wireDiameterMm;
+            params.coreWireMm = command.coreWireMm ?? CORD_DEFAULTS.coreWireMm;
+            params.layLengthMm = command.layLengthMm ?? CORD_DEFAULTS.layLengthMm;
+            params.lengthMm = command.lengthMm ?? CORD_DEFAULTS.lengthMm;
+            params.layDirection = command.layDirection ?? CORD_DEFAULTS.layDirection;
+            params.tailMm = command.tailMm ?? CORD_DEFAULTS.tailMm;
+          }
+          if (technique === 'whip') {
+            params.coreWireMm = command.coreWireMm ?? WHIP_DEFAULTS.coreWireMm;
+            params.whipWireMm = command.whipWireMm ?? command.wireDiameterMm;
+            params.pitchMm = command.pitchMm ?? WHIP_DEFAULTS.pitchMm;
+            params.turns = command.turns ?? WHIP_DEFAULTS.turns;
+            params.coreTailMm = command.coreTailMm ?? WHIP_DEFAULTS.coreTailMm;
+            params.lengthMm = command.lengthMm ?? (command.turns ?? WHIP_DEFAULTS.turns) * (command.pitchMm ?? WHIP_DEFAULTS.pitchMm);
+            params.tailMm = command.tailMm ?? WHIP_DEFAULTS.tailMm;
+          }
+        }
+        validateRecipeParams(params);
         const recipe = buildRecipe(source, params);
-        const weave = buildWeaveV2(weaveId, command.name ?? `Weave ${command.widthMm}x${command.heightMm} mm`, recipe, emptyOverrides());
+        const weave = buildWeaveV2(weaveId, command.name ?? defaultWeaveName(technique, params), recipe, emptyOverrides());
         const feature: Feature = { id: featureId, kind: 'weave', name: weave.name, objectId: weaveId, confidence: 'Preview', calculationConfidence: 'Exact' };
         return {
           ...project,
@@ -2025,6 +2121,11 @@ function applyCommandInner(project: Project, command: Command): Project {
       const object = requireWeave(project, command.weaveId);
       const current = recipeFor(object);
       const params: WeaveRecipeParams = { ...current.params, ...command.changes };
+      // Switching the technique brings its own defaults with it.
+      const technique = params.technique ?? 'weave';
+      if (technique !== (current.params.technique ?? 'weave')) {
+        Object.assign(params, techniqueDefaults(technique));
+      }
       validateRecipeParams(params);
       const source = command.source ?? current.source;
       const recipe = buildRecipe(source, params);

@@ -1105,6 +1105,21 @@ export function SketchView({
                     pointerEvents="none"
                   />
                 ))}
+              {/* A cord or a whip-stitch has no crossings: show the strands themselves. */}
+              {weave.crossings.length === 0 &&
+                weave.strands
+                  .filter((strand) => strand.role === 'weft')
+                  .map((strand) => (
+                    <polyline
+                      key={strand.id}
+                      points={strand.points.map((p) => `${p.x},${-p.y}`).join(' ')}
+                      fill="none"
+                      stroke="#35c4dc"
+                      strokeWidth={1.2}
+                      vectorEffect="non-scaling-stroke"
+                      pointerEvents="none"
+                    />
+                  ))}
               {weave.crossings.map((crossing) => (
                 <circle
                   key={crossing.id}

@@ -137,9 +137,13 @@ export const HELP_SECTIONS: GuideSection[] = [
       },
       {
         id: 'recipe-weave',
-        title: 'Plain or twill weave panel',
-        body: 'Generate a warp/weft crossing plan. Inspect the crossing order and collision warnings before using it for a bracelet or pendant.',
-        commands: [{ label: 'Twill cuff weave', command: 'weave width=40 height=20 warp=8 weft=6 wire=0.8 pattern=twill2 name=CuffWeave' }]
+        title: 'Woven panel, twisted cord or whip-stitch',
+        body: 'The weave engine builds three techniques from the same recipe: a woven panel of foundation wires with a weaving wire that dives over and under them, a twisted cord of strands laid around each other, and a whip-stitch of a wire coiled around a core. Every one of them is checked against the wire: a bend that is too tight, a lay that is too steep and a coil that cannot fit are refused with the fix. The panel shows the cut list, the assembly steps and the quantities you can measure on the bench; nothing is called validated until a test piece confirms it.',
+        commands: [
+          { label: 'Twill cuff weave', command: 'weave width=40 height=20 warp=8 weft=6 wire=0.8 pattern=twill2 name=CuffWeave' },
+          { label: 'Twisted cord', command: 'weave technique=cord wire=0.8 strands=3 lay=12 length=80' },
+          { label: 'Whip-stitch', command: 'weave technique=whip wire=0.3 core=1.2 pitch=0.5 turns=12' }
+        ]
       },
       {
         id: 'recipe-components',

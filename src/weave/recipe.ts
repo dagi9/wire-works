@@ -7,6 +7,9 @@ import { findPattern, PLAIN_PATTERN } from './patterns/library';
 import { generateRandomPattern } from './patterns/random';
 import { checkMatrix, type WeaveDiagnostic, type WeaveRuleOptions } from './matrix/rules';
 import { mapWeaveToCylinder } from './geometry/cylinder';
+import { solveCord } from './geometry/cord';
+import { solveWhip } from './geometry/whip';
+import { CORD_DEFAULTS, WHIP_DEFAULTS, type WeaveTechnique } from './techniques';
 import {
   solveWeave,
   type SolvedStrand,
@@ -45,6 +48,28 @@ export interface WeaveRecipeParams {
   allowBow: boolean;
   /** Radius of the cylinder the panel is wrapped around; null for a flat panel. */
   cylinderRadiusMm: number | null;
+  /** Which technique the recipe builds: a woven panel, a twisted cord or a whip-stitch. */
+  technique?: WeaveTechnique;
+  /** Twisted cord: number of strands in the lay. */
+  strandCount?: number;
+  /** Twisted cord: diameter of one strand. */
+  strandWireMm?: number;
+  /** Twisted cord and whip-stitch: diameter of the core the wire is laid around. */
+  coreWireMm?: number;
+  /** Twisted cord: axial length of one full turn of the lay. */
+  layLengthMm?: number;
+  /** Twisted cord and whip-stitch: length of the piece along its axis. */
+  lengthMm?: number;
+  /** Twisted cord: +1 for a right-hand lay, -1 for a left-hand lay. */
+  layDirection?: 1 | -1;
+  /** Whip-stitch: diameter of the whipping wire. */
+  whipWireMm?: number;
+  /** Whip-stitch: axial distance between two coils. */
+  pitchMm?: number;
+  /** Whip-stitch: number of coils. */
+  turns?: number;
+  /** Whip-stitch: length of the core beyond the whipped section. */
+  coreTailMm?: number;
 }
 
 export const DEFAULT_RECIPE_PARAMS: WeaveRecipeParams = {
@@ -236,8 +261,17 @@ export interface SolvedRecipe {
  *
  * Crossings dragged by hand pull the base wire sideways where they sit, which
  * is how the physical panel behaves when you tug a single crossing.
+ *
+ * A recipe that builds a twisted cord or a whip-stitch is solved by its own
+ * solver; the result has the same shape, so everything downstream — the
+ * renderer, the cut list, the exports, the physical test — works on all three
+ * without knowing which one it is.
  */
 export function solveRecipe(recipe: WeaveRecipe, overrides: WeaveOverrides = emptyOverrides()): SolvedRecipe {
+  const technique = recipe.params.technique ?? 'weave';
+  if (technique === 'cord') return solveCordRecipe(recipe, overrides);
+  if (technique === 'whip') return solveWhipRecipe(recipe, overrides);
+
   const matrix = matrixWithOverrides(recipe, overrides);
   const params: WeaveGeometryParams = {
     widthMm: recipe.params.widthMm,
@@ -257,7 +291,70 @@ export function solveRecipe(recipe: WeaveRecipe, overrides: WeaveOverrides = emp
     ? mapWeaveToCylinder(second, recipe.params.cylinderRadiusMm)
     : second;
 
-  return { weave, matrix, diagnostics: weave.diagnostics };
+  return {
+    weave: withAdditions(weave, overrides),
+    matrix,
+    diagnostics: weave.diagnostics
+  };
+}
+
+/** The hand-drawn paths that were laid on top of the weave. */
+function withAdditions(weave: SolvedWeave, overrides: WeaveOverrides): SolvedWeave {
+  const additions = overrides.additions ?? [];
+  if (additions.length === 0) return weave;
+  const strands = [...weave.strands];
+  for (const addition of additions) {
+    strands.push({
+      id: addition.id,
+      role: addition.role,
+      index: strands.filter((strand) => strand.role === addition.role).length,
+      wireDiameterMm: addition.wireDiameterMm,
+      lengthMm: addition.path.lengthMm,
+      path: addition.path
+    });
+  }
+  return { ...weave, strands };
+}
+
+/** Solve a twisted cord. */
+function solveCordRecipe(recipe: WeaveRecipe, overrides: WeaveOverrides): SolvedRecipe {
+  const params = recipe.params;
+  const weave = solveCord({
+    strandCount: params.strandCount ?? CORD_DEFAULTS.strandCount,
+    strandWireMm: params.strandWireMm ?? CORD_DEFAULTS.strandWireMm,
+    coreWireMm: params.coreWireMm ?? CORD_DEFAULTS.coreWireMm,
+    layLengthMm: params.layLengthMm ?? CORD_DEFAULTS.layLengthMm,
+    lengthMm: params.lengthMm ?? CORD_DEFAULTS.lengthMm,
+    direction: params.layDirection ?? CORD_DEFAULTS.layDirection,
+    clearanceMm: params.clearanceMm,
+    bendFactor: params.bendFactor,
+    tailMm: params.tailMm
+  });
+  return {
+    weave: withAdditions(weave, overrides),
+    matrix: recipe.matrix,
+    diagnostics: weave.diagnostics
+  };
+}
+
+/** Solve a whip-stitch. */
+function solveWhipRecipe(recipe: WeaveRecipe, overrides: WeaveOverrides): SolvedRecipe {
+  const params = recipe.params;
+  const weave = solveWhip({
+    coreWireMm: params.coreWireMm ?? WHIP_DEFAULTS.coreWireMm,
+    whipWireMm: params.whipWireMm ?? WHIP_DEFAULTS.whipWireMm,
+    pitchMm: params.pitchMm ?? WHIP_DEFAULTS.pitchMm,
+    turns: params.turns ?? WHIP_DEFAULTS.turns,
+    coreTailMm: params.coreTailMm ?? WHIP_DEFAULTS.coreTailMm,
+    tailMm: params.tailMm,
+    clearanceMm: params.clearanceMm,
+    bendFactor: params.bendFactor
+  });
+  return {
+    weave: withAdditions(weave, overrides),
+    matrix: recipe.matrix,
+    diagnostics: weave.diagnostics
+  };
 }
 
 function buildDisplacement(
@@ -307,6 +404,13 @@ export function strandRecords(weave: SolvedWeave): WeaveStrandRecord[] {
     lengthMm: strand.lengthMm,
     path: strand.path
   }));
+}
+
+/** The default parameters of a technique, so switching never leaves stale numbers. */
+export function techniqueDefaults(technique: WeaveTechnique): Partial<WeaveRecipeParams> {
+  if (technique === 'cord') return { ...CORD_DEFAULTS };
+  if (technique === 'whip') return { ...WHIP_DEFAULTS };
+  return {};
 }
 
 /** A default interlacement for an empty recipe. */

@@ -37,7 +37,7 @@ Status: **PASS.** The maker can now start from a picture and a gesture: a refere
 | E27-T4 trace to outline | done | `src/app/trace/contour.ts` — threshold, Douglas–Peucker, the crack-boundary silhouette; `component.trace` |
 | E27-T5 UI | done | the underlay controls in the canvas toolbar, the trace entry point in the component inspector |
 | E27-T6 tests | done | `tests/e27-stroke.test.ts` (51) + `tests/e27-sketch-input-ui.test.tsx` (9) |
-| E27-T7 gate + docs | done | this file, `docs/roadmap.md`, `README.md`, traceability REQ-098…101 |
+| E27-T7 gate + docs | done | this file, `docs/roadmap.md`, `README.md`, traceability REQ-110…113 |
 
 ## Evidence
 
@@ -93,7 +93,7 @@ Browser verification on the running production build (`vite preview`, Chrome, ze
 - [x] Every advertised command parses under `parseCommandLine` (invariant I10).
 - [x] The new panel fields go through the panel registry (invariant I13) — the underlay reaches the panels through `PanelContext`.
 - [x] `npm run typecheck`, `npm test` and the production build are green.
-- [x] `docs/e27-sketch-input-gate.md` written; traceability rows REQ-098…101 added.
+- [x] `docs/e27-sketch-input-gate.md` written; traceability rows REQ-110…113 added.
 
 ## Not included
 

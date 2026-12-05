@@ -122,6 +122,18 @@ export interface WeaveMetrics {
   weftLengthMm: number;
   /** Length of the woven panel along the picks. */
   panelLengthMm: number;
+  /** Twisted cord: diameter of the finished cord. */
+  cordDiameterMm?: number;
+  /** Twisted cord: axial length of one full turn of the lay. */
+  layLengthMm?: number;
+  /** Twisted cord: length of one strand, tails included. */
+  strandLengthMm?: number;
+  /** Whip-stitch: diameter of the coil over the wire. */
+  coilDiameterMm?: number;
+  /** Whip-stitch: axial distance between two coils. */
+  coilPitchMm?: number;
+  /** Whip-stitch: number of coils. */
+  turns?: number;
 }
 
 export interface WeaveObject {

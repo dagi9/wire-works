@@ -1,6 +1,7 @@
 import type { CellState, InterlaceMatrix } from '../matrix/types';
 import { cellAt } from '../matrix/types';
 import { checkMatrix, type WeaveDiagnostic, type WeaveRuleOptions } from '../matrix/rules';
+import type { WeaveTechnique } from '../techniques';
 import {
   bendFactorOf,
   BEND_ERROR_FACTOR,
@@ -75,6 +76,8 @@ export interface SolvedCrossing {
 }
 
 export interface SolvedWeave {
+  /** Which technique was solved; a woven panel when it is not set. */
+  technique?: WeaveTechnique;
   strands: SolvedStrand[];
   crossings: SolvedCrossing[];
   diagnostics: WeaveDiagnostic[];
@@ -91,6 +94,26 @@ export interface SolvedWeave {
   /** Bend radius as a multiple of the weaving wire diameter. */
   transitionBendFactor: number;
   clearance: ClearanceReport;
+  /** Twisted cord: radius of the helix the strands follow. */
+  helixRadiusMm?: number;
+  /** Twisted cord: diameter of the finished cord. */
+  cordDiameterMm?: number;
+  /** Twisted cord: axial length of one full turn of the lay. */
+  layLengthMm?: number;
+  /** Twisted cord: the lay angle against the axis, in degrees. */
+  layAngleDeg?: number;
+  /** Twisted cord: length of one strand, tails included. */
+  strandLengthMm?: number;
+  /** Whip-stitch: radius of the coil. */
+  coilRadiusMm?: number;
+  /** Whip-stitch: diameter of the coil over the wire. */
+  coilDiameterMm?: number;
+  /** Whip-stitch: axial distance between two coils. */
+  coilPitchMm?: number;
+  /** Whip-stitch: number of coils. */
+  turns?: number;
+  /** Whip-stitch: length of the whipped section. */
+  whippedLengthMm?: number;
 }
 
 export interface WeaveDisplacement {

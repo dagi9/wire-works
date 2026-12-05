@@ -3,6 +3,7 @@ import type { ObjectId } from '../domain/ids';
 import type { WeaveMetrics, WeaveObject } from '../domain/objects';
 import type { Project } from '../domain/project';
 import { hasAcceptedResultForBatch } from '../domain/validation';
+import type { WeaveTechnique } from './techniques';
 
 /**
  * The quantities of a woven panel that can be checked on the bench.
@@ -17,7 +18,11 @@ export type WeaveMeasurementKind =
   | 'pickPitchMm'
   | 'diveGapMm'
   | 'basePitchMm'
-  | 'weftLengthMm';
+  | 'weftLengthMm'
+  | 'cordDiameterMm'
+  | 'layLengthMm'
+  | 'coilDiameterMm'
+  | 'coilPitchMm';
 
 export interface WeaveMeasurementDef {
   kind: WeaveMeasurementKind;
@@ -26,6 +31,8 @@ export interface WeaveMeasurementDef {
   unit: 'mm';
   /** How the measurement is taken at the bench. */
   how: string;
+  /** The technique the quantity belongs to; a woven panel when it is not set. */
+  technique?: WeaveTechnique;
 }
 
 export const WEAVE_MEASUREMENTS: readonly WeaveMeasurementDef[] = [
@@ -58,8 +65,41 @@ export const WEAVE_MEASUREMENTS: readonly WeaveMeasurementDef[] = [
     label: 'Length of one weaving wire, tip to tip',
     unit: 'mm',
     how: 'Weave a single pick and measure the wire from tip to tip before trimming the tails; it must reach around both edge base wires.'
+  },
+  {
+    kind: 'cordDiameterMm',
+    label: 'Diameter of the twisted cord',
+    unit: 'mm',
+    how: 'Measure the cord across the bundle with calipers, between two opposite strands — not over the lay.',
+    technique: 'cord'
+  },
+  {
+    kind: 'layLengthMm',
+    label: 'Lay length — one full turn of the cord',
+    unit: 'mm',
+    how: 'Measure along the axis of the finished cord the distance of one full turn of the lay.',
+    technique: 'cord'
+  },
+  {
+    kind: 'coilDiameterMm',
+    label: 'Diameter of the whipped coil',
+    unit: 'mm',
+    how: 'Measure the coil across the core with calipers, over the whipping wire.',
+    technique: 'whip'
+  },
+  {
+    kind: 'coilPitchMm',
+    label: 'Distance between two coils',
+    unit: 'mm',
+    how: 'Measure the centre-to-centre distance of two neighbouring coils of the whipping wire.',
+    technique: 'whip'
   }
 ];
+
+/** The measurements that belong to a technique. */
+export function measurementsForTechnique(technique: WeaveTechnique): WeaveMeasurementDef[] {
+  return WEAVE_MEASUREMENTS.filter((entry) => (entry.technique ?? 'weave') === technique);
+}
 
 /** The catalogue entry of a measurement kind. */
 export function weaveMeasurementDef(kind: string): WeaveMeasurementDef | undefined {
@@ -81,7 +121,7 @@ export function predictWeaveMeasurement(
   const def = weaveMeasurementDef(kind);
   const value = metrics[kind];
   return {
-    value,
+    value: value ?? 0,
     unit: def?.unit ?? 'mm',
     confidence: 'Heuristic',
     materialBatchId,
