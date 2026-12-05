@@ -194,4 +194,107 @@ describe('weave panel', () => {
     expect(commands.at(-1).type).toBe('weave.resolve');
     expect(commands.at(-1).clearOverrides).toBe(true);
   });
+
+  it('makes a test piece that measures the chosen quantity', () => {
+    initFeatures();
+    let state = resetStoreWithWeave();
+    state = dispatch(state, {
+      type: 'material.batch.add',
+      projectId: state.project.id,
+      batchId: 'mat_cu',
+      batch: {
+        supplier: 'Metal',
+        productName: 'Copper',
+        lot: 'L-1',
+        alloy: 'Cu',
+        temper: 'dead-soft',
+        surface: 'bare',
+        nominalDiameterMm: 0.8
+      },
+      at: AT
+    });
+    state = dispatch(state, {
+      type: 'weave.setMaterialBatch',
+      projectId: state.project.id,
+      weaveId: 'wv_test',
+      materialBatchId: 'mat_cu',
+      at: AT
+    });
+    const commands: any[] = [];
+    render(
+      weavePanel.render(
+        panelContext(state, (command: any) => {
+          commands.push(command);
+          return true;
+        })
+      ) as React.ReactElement
+    );
+    // The panel shows what the solver predicts for the quantity.
+    expect(screen.getByText('Predicted')).toBeTruthy();
+    expect(screen.getByText('predictions only')).toBeTruthy();
+    fireEvent.click(screen.getByText('Make a test piece'));
+    const specimen = commands.at(-1);
+    expect(specimen.type).toBe('physicalTest.specimen.add');
+    expect(specimen.specimen.featureId).toBe('feat_test');
+    expect(specimen.specimen.materialBatchId).toBe('mat_cu');
+    expect(specimen.specimen.quantity).toBe('bandWidthMm');
+  });
+
+  it('promotes the panel once an accepted result is on file', () => {
+    initFeatures();
+    let state = resetStoreWithWeave();
+    state = dispatch(state, {
+      type: 'material.batch.add',
+      projectId: state.project.id,
+      batchId: 'mat_cu',
+      batch: {
+        supplier: 'Metal',
+        productName: 'Copper',
+        lot: 'L-1',
+        alloy: 'Cu',
+        temper: 'dead-soft',
+        surface: 'bare',
+        nominalDiameterMm: 0.8
+      },
+      at: AT
+    });
+    state = dispatch(state, {
+      type: 'physicalTest.specimen.add',
+      projectId: state.project.id,
+      specimenId: 'spc_test',
+      specimen: {
+        description: 'Test weave — band width',
+        featureId: 'feat_test',
+        materialBatchId: 'mat_cu',
+        quantity: 'bandWidthMm',
+        createdAt: AT
+      },
+      at: AT
+    });
+    const expected = state.project.specimens['spc_test'].expected!.value;
+    state = dispatch(state, {
+      type: 'physicalTest.result.record',
+      projectId: state.project.id,
+      specimenId: 'spc_test',
+      measuredValue: expected,
+      unit: 'mm',
+      at: AT
+    });
+    const commands: any[] = [];
+    render(
+      weavePanel.render(
+        panelContext(state, (command: any) => {
+          commands.push(command);
+          return true;
+        })
+      ) as React.ReactElement
+    );
+    expect(screen.getByText('accepted')).toBeTruthy();
+    expect(screen.getByText('verified on the bench')).toBeTruthy();
+    const promote = screen.getByText('Mark as ManufacturingValidated');
+    expect((promote as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(promote);
+    expect(commands.at(-1).type).toBe('feature.setReleaseLabel');
+    expect(commands.at(-1).label).toBe('ManufacturingValidated');
+  });
 });

@@ -24,13 +24,14 @@ import {
   type WeaveStrandRecord
 } from '../weave/recipe';
 import { findPattern, type PatternId } from '../weave/patterns/library';
+import { predictWeaveMeasurement, weaveMeasurementDef, type WeaveMeasurementKind } from '../weave/measurements';
 import type { WeaveDraft } from '../weave/draft/types';
 import type { CellState } from '../weave/matrix/types';
 import { hasAcceptedResultForBatch, type CalibrationFixture, type CalibrationMeasurement, type PhysicalTestResult, type PhysicalTestSpecimen } from '../domain/validation';
 import type { FeatureReleaseLabel } from '../domain/confidence';
 import type { CalibrationSet, WireBatch } from '../domain/material';
 import { validateWireBatch } from '../domain/material';
-import type { ExportManifest, Feature, GroupObject, JigBoard, SketchObject, StrandObject, WeaveObject } from '../domain/objects';
+import type { ExportManifest, Feature, GroupObject, JigBoard, SketchObject, StrandObject, WeaveMetrics, WeaveObject } from '../domain/objects';
 import {
   isComponentObject,
   validateComponent,
@@ -394,6 +395,15 @@ export type Command =
       at: string;
     }
   | {
+      /** Sets (or clears) the wire batch the panel is cut from. */
+      type: 'weave.setMaterialBatch';
+      projectId: ObjectId;
+      weaveId: ObjectId;
+      /** The batch id; omit it to clear the link. */
+      materialBatchId?: ObjectId;
+      at: string;
+    }
+  | {
       /** Removes a weave and its feature. */
       type: 'weave.remove';
       projectId: ObjectId;
@@ -430,7 +440,8 @@ export type Command =
       specimenId: ObjectId;
       measuredValue: number;
       unit: string;
-      accepted: boolean;
+      /** The bench decision; without it a result inside tolerance is accepted. */
+      accepted?: boolean;
       reason?: string;
       at: string;
     }
@@ -719,6 +730,7 @@ function featureMaterialBatchId(project: Project, featureId: ObjectId): ObjectId
   if (!feature) return undefined;
   const object = project.objects[feature.objectId];
   if (object?.type === 'strand') return object.materialBatchId;
+  if (object?.type === 'weave') return object.materialBatchId;
   if (object?.type === 'sketch') {
     const strand = Object.values(project.objects).find((o) => o.type === 'strand' && o.sketchId === object.id);
     return strand?.type === 'strand' ? strand.materialBatchId : undefined;
@@ -922,12 +934,28 @@ function validateRecipeParams(params: WeaveRecipeParams): void {
   }
 }
 
+/** The bench-measurable quantities the solver predicts for a weave. */
+function weaveMetrics(recipe: WeaveRecipe, solved: ReturnType<typeof solveRecipe>): WeaveMetrics {
+  const base = solved.weave.strands.filter((strand) => strand.role === 'base');
+  const weft = solved.weave.strands.filter((strand) => strand.role === 'weft');
+  const longestWeft = weft.reduce((max, strand) => Math.max(max, strand.lengthMm), 0);
+  return {
+    bandWidthMm: solved.weave.actualHeightMm,
+    pickPitchMm: solved.weave.pickSpacingMm,
+    diveGapMm: solved.weave.transitionGapMm,
+    basePitchMm: solved.weave.baseGapMm + recipe.params.baseWireMm,
+    weftLengthMm: longestWeft,
+    panelLengthMm: recipe.params.widthMm
+  };
+}
+
 /** Build a version 2 weave object from a recipe and its overrides. */
 function buildWeaveV2(
   weaveId: ObjectId,
   name: string,
   recipe: WeaveRecipe,
-  overrides: WeaveOverrides
+  overrides: WeaveOverrides,
+  materialBatchId?: ObjectId
 ): WeaveObject {
   const solved = solveRecipe(recipe, overrides);
   const crossings = solved.weave.crossings.map((crossing) => ({
@@ -956,7 +984,9 @@ function buildWeaveV2(
     recipe,
     overrides,
     strands,
-    diagnostics: solved.diagnostics
+    diagnostics: solved.diagnostics,
+    materialBatchId,
+    metrics: weaveMetrics(recipe, solved)
   };
 }
 
@@ -967,6 +997,30 @@ function weaveSourceFromCommand(command: Extract<Command, { type: 'weave.generat
   const pattern = findPattern(command.pattern);
   if (!pattern) throw new Error(`Unknown weave pattern: ${command.pattern}`);
   return { kind: 'library', patternId: pattern.id };
+}
+
+/**
+ * The value a specimen is expected to show.
+ *
+ * A specimen that points at a weave feature and names a bench quantity gets
+ * the solver's prediction, so the maker measures one number and the app knows
+ * what it should be.
+ */
+function expectedForSpecimen(
+  project: Project,
+  specimen: Omit<PhysicalTestSpecimen, 'id'>
+): PhysicalTestSpecimen['expected'] {
+  const quantity = specimen.quantity;
+  if (!quantity || !specimen.featureId) return undefined;
+  const feature = project.features[specimen.featureId];
+  if (!feature) return undefined;
+  const object = project.objects[feature.objectId];
+  if (object?.type !== 'weave') return undefined;
+  const def = weaveMeasurementDef(quantity);
+  if (!def) return undefined;
+  const metrics = object.metrics;
+  if (!metrics) return undefined;
+  return predictWeaveMeasurement(metrics, def.kind as WeaveMeasurementKind, object.materialBatchId);
 }
 
 /**
@@ -1826,7 +1880,7 @@ function applyCommandInner(project: Project, command: Command): Project {
       const source = command.source ?? current.source;
       const recipe = buildRecipe(source, params);
       const overrides = object.overrides ?? emptyOverrides();
-      const weave = buildWeaveV2(object.id, object.name, recipe, overrides);
+      const weave = buildWeaveV2(object.id, object.name, recipe, overrides, object.materialBatchId);
       return {
         ...project,
         modifiedAt: command.at,
@@ -1837,7 +1891,7 @@ function applyCommandInner(project: Project, command: Command): Project {
       const object = requireWeave(project, command.weaveId);
       const recipe = recipeFor(object);
       const overrides = applyOverridePatch(object.overrides ?? emptyOverrides(), command.patch);
-      const weave = buildWeaveV2(object.id, object.name, recipe, overrides);
+      const weave = buildWeaveV2(object.id, object.name, recipe, overrides, object.materialBatchId);
       return {
         ...project,
         modifiedAt: command.at,
@@ -1848,7 +1902,22 @@ function applyCommandInner(project: Project, command: Command): Project {
       const object = requireWeave(project, command.weaveId);
       const recipe = recipeFor(object);
       const overrides = command.clearOverrides ? emptyOverrides() : (object.overrides ?? emptyOverrides());
-      const weave = buildWeaveV2(object.id, object.name, recipe, overrides);
+      const weave = buildWeaveV2(object.id, object.name, recipe, overrides, object.materialBatchId);
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: { ...project.objects, [object.id]: weave }
+      };
+    }
+    case 'weave.setMaterialBatch': {
+      const object = requireWeave(project, command.weaveId);
+      const materialBatchId = command.materialBatchId;
+      if (materialBatchId && !project.materials[materialBatchId]) {
+        throw new Error(`Unknown material batch: ${materialBatchId}`);
+      }
+      const recipe = recipeFor(object);
+      const overrides = object.overrides ?? emptyOverrides();
+      const weave = buildWeaveV2(object.id, object.name, recipe, overrides, materialBatchId);
       return {
         ...project,
         modifiedAt: command.at,
@@ -1908,7 +1977,12 @@ function applyCommandInner(project: Project, command: Command): Project {
       if (command.specimen.strandId && (!project.objects[command.specimen.strandId] || project.objects[command.specimen.strandId]?.type !== 'strand')) {
         throw new Error(`Unknown strand: ${command.specimen.strandId}`);
       }
-      const specimen: PhysicalTestSpecimen = { ...command.specimen, id, createdAt: command.specimen.createdAt || command.at };
+      const specimen: PhysicalTestSpecimen = {
+        ...command.specimen,
+        expected: command.specimen.expected ?? expectedForSpecimen(project, command.specimen),
+        id,
+        createdAt: command.specimen.createdAt || command.at
+      };
       return { ...project, modifiedAt: command.at, specimens: { ...project.specimens, [id]: specimen } };
     }
     case 'physicalTest.result.record': {
@@ -1919,7 +1993,10 @@ function applyCommandInner(project: Project, command: Command): Project {
       const expected = specimen.expected?.value;
       const error = expected !== undefined ? command.measuredValue - expected : undefined;
       const withinTolerance = error !== undefined ? Math.abs(error) <= project.tolerances.fabricationMm : undefined;
-      if (command.accepted && withinTolerance === false) {
+      // Without an explicit decision the bench decides: a result inside the
+      // fabrication tolerance is accepted, anything else is not.
+      const accepted = command.accepted ?? withinTolerance === true;
+      if (accepted && withinTolerance === false) {
         throw new Error(`Cannot accept result outside fabrication tolerance: error ${error} mm > ${project.tolerances.fabricationMm} mm`);
       }
       const result: PhysicalTestResult = {
@@ -1930,7 +2007,7 @@ function applyCommandInner(project: Project, command: Command): Project {
         expectedValue: expected,
         error,
         withinTolerance,
-        accepted: command.accepted,
+        accepted,
         reason: command.reason,
         recordedAt: command.at
       };

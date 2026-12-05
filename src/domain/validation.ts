@@ -46,6 +46,14 @@ export interface PhysicalTestSpecimen {
   featureId?: ObjectId;
   materialBatchId: ObjectId;
   calibrationSetId?: ObjectId;
+  /**
+   * What is measured on this specimen.
+   *
+   * For a weave this is one of the bench quantities of the panel
+   * (`bandWidthMm`, `pickPitchMm`, `diveGapMm`, `basePitchMm`,
+   * `weftLengthMm`); the solver predicts it and the test confirms it.
+   */
+  quantity?: string;
   expected?: Prediction;
   createdAt: string;
 }

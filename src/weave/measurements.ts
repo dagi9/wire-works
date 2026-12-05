@@ -1,0 +1,131 @@
+import type { Prediction } from '../domain/confidence';
+import type { ObjectId } from '../domain/ids';
+import type { WeaveMetrics, WeaveObject } from '../domain/objects';
+import type { Project } from '../domain/project';
+import { hasAcceptedResultForBatch } from '../domain/validation';
+
+/**
+ * The quantities of a woven panel that can be checked on the bench.
+ *
+ * A weave is not a length of wire that either fits or does not: the panel
+ * takes up while it is woven, the base wires spring apart at every dive and
+ * the weaver decides how hard the panel is beaten up. The solver predicts the
+ * numbers, and a physical test says whether the prediction held.
+ */
+export type WeaveMeasurementKind =
+  | 'bandWidthMm'
+  | 'pickPitchMm'
+  | 'diveGapMm'
+  | 'basePitchMm'
+  | 'weftLengthMm';
+
+export interface WeaveMeasurementDef {
+  kind: WeaveMeasurementKind;
+  /** What the maker reads on the caliper. */
+  label: string;
+  unit: 'mm';
+  /** How the measurement is taken at the bench. */
+  how: string;
+}
+
+export const WEAVE_MEASUREMENTS: readonly WeaveMeasurementDef[] = [
+  {
+    kind: 'bandWidthMm',
+    label: 'Band width across the base wires',
+    unit: 'mm',
+    how: 'Measure the widest part of the woven band with calipers, across the base wires — that is where the base wires open for a dive.'
+  },
+  {
+    kind: 'pickPitchMm',
+    label: 'Distance between two neighbouring weaving wires',
+    unit: 'mm',
+    how: 'Measure the centre-to-centre distance of two adjacent weaving wires over several picks and divide by the number of gaps.'
+  },
+  {
+    kind: 'diveGapMm',
+    label: 'Clear gap where the weaving wire dives',
+    unit: 'mm',
+    how: 'With a feeler gauge, measure the free gap between two base wires where the weaving wire passes underneath.'
+  },
+  {
+    kind: 'basePitchMm',
+    label: 'Distance between two neighbouring base wires',
+    unit: 'mm',
+    how: 'Measure the centre-to-centre distance of two base wires between two dives, where they lie next to each other.'
+  },
+  {
+    kind: 'weftLengthMm',
+    label: 'Length of one weaving wire, tip to tip',
+    unit: 'mm',
+    how: 'Weave a single pick and measure the wire from tip to tip before trimming the tails; it must reach around both edge base wires.'
+  }
+];
+
+/** The catalogue entry of a measurement kind. */
+export function weaveMeasurementDef(kind: string): WeaveMeasurementDef | undefined {
+  return WEAVE_MEASUREMENTS.find((entry) => entry.kind === kind);
+}
+
+/**
+ * The value the solver predicts for a measurement.
+ *
+ * The confidence is `Heuristic` on purpose: the geometry is exact, but the
+ * hand tension and the springback of the wire are not, so the app treats the
+ * number as something a test piece has to confirm.
+ */
+export function predictWeaveMeasurement(
+  metrics: WeaveMetrics,
+  kind: WeaveMeasurementKind,
+  materialBatchId?: string
+): Prediction {
+  const def = weaveMeasurementDef(kind);
+  const value = metrics[kind];
+  return {
+    value,
+    unit: def?.unit ?? 'mm',
+    confidence: 'Heuristic',
+    materialBatchId,
+    note: def?.how
+  };
+}
+
+/** How the physical test of a panel stands. */
+export interface WeaveVerification {
+  /** True when a physical test confirmed the panel. */
+  verified: boolean;
+  /** Why the panel is still unverified. */
+  reason?: string;
+  /** The accepted result that verified it. */
+  resultId?: ObjectId;
+  /** The specimen the accepted result belongs to. */
+  specimenId?: ObjectId;
+}
+
+/**
+ * The verification state of a woven panel.
+ *
+ * A panel is verified when a test piece of the panel itself — or of the wire
+ * batch it is cut from — was measured and accepted. Until then the panel
+ * numbers are predictions and the panel stays Preview.
+ */
+export function weaveVerification(project: Project, weave: WeaveObject): WeaveVerification {
+  const feature = Object.values(project.features).find(
+    (candidate) => candidate.objectId === weave.id && candidate.kind === 'weave'
+  );
+  const accepted = Object.values(project.testResults).filter((result) => result.accepted);
+  for (const result of accepted) {
+    const specimen = project.specimens[result.specimenId];
+    if (feature && specimen?.featureId === feature.id) {
+      return { verified: true, resultId: result.id, specimenId: specimen.id };
+    }
+  }
+  if (weave.materialBatchId && hasAcceptedResultForBatch(project.specimens, project.testResults, weave.materialBatchId)) {
+    return { verified: true };
+  }
+  return {
+    verified: false,
+    reason: feature
+      ? 'No accepted physical test result for this panel or for its wire batch.'
+      : 'The panel has no feature, so no physical test can be attached to it.'
+  };
+}

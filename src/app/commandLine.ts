@@ -348,6 +348,7 @@ export function parseCommandLine(input: string, now = new Date().toISOString()):
           featureId: kv.values.feature,
           materialBatchId: kv.values.batch,
           calibrationSetId: kv.values.calibration,
+          quantity: kv.values.quantity,
           expected: kv.values.expected !== undefined ? { value: Number(kv.values.expected), unit: kv.values.unit ?? 'mm', confidence: (kv.values.confidence as any) ?? 'Heuristic' } : undefined,
           createdAt: at
         }
@@ -368,7 +369,8 @@ export function parseCommandLine(input: string, now = new Date().toISOString()):
         specimenId: testResultMatch[1],
         measuredValue: Number(kv.values.value),
         unit: kv.values.unit ?? 'mm',
-        accepted: (kv.values.accepted ?? 'false').toLowerCase() === 'true',
+        // Without an explicit decision the bench decides: inside tolerance is accepted.
+        accepted: kv.values.accepted === undefined ? undefined : kv.values.accepted.toLowerCase() === 'true',
         reason: kv.values.reason
       } as any
     };
@@ -918,6 +920,7 @@ const WEAVE_SUBCOMMANDS = new Set([
   'param',
   'set',
   'edit',
+  'batch',
   'resolve',
   'reset',
   'remove',
@@ -1148,6 +1151,12 @@ function parseWeaveCommand(rest: string): WeaveCliResult | undefined {
   if (sub === 'generate' || sub === 'new') return parseWeaveGenerate(args);
   if (sub === 'param' || sub === 'set') return parseWeaveParam(args);
   if (sub === 'edit') return parseWeaveEdit(args);
+  if (sub === 'batch') {
+    const [weaveId, batch] = args.split(/\s+/);
+    if (!weaveId || !batch) return { ok: false, error: 'weave batch expects a weave id and a material batch id' };
+    const materialBatchId = batch.toLowerCase() === 'none' ? undefined : batch;
+    return { ok: true, command: { type: 'weave.setMaterialBatch', weaveId, materialBatchId } };
+  }
   if (sub === 'resolve' || sub === 'reset' || sub === 'remove' || sub === 'rm') {
     const weaveId = args.split(/\s+/)[0];
     if (!weaveId) return { ok: false, error: `weave ${sub} expects a weave id` };
