@@ -4,9 +4,9 @@ import { createDocument, dispatch } from '../src/document/store';
 import { dxfFromProject } from '../src/export/dxf';
 import { csvWeaveCutList, stlAsciiFromProject } from '../src/export/interchange';
 import { svgDocumentForProject } from '../src/export/svg';
-import { weaveAssemblySteps, weaveCutList } from '../src/weave/instructions';
-import { buildRecipe, emptyOverrides, solveRecipe } from '../src/weave/recipe';
-import { PLAIN_PATTERN } from '../src/weave/patterns/library';
+import { weaveAssemblySteps, weaveCutList } from '../src/features/weave/engine/instructions';
+import { buildRecipe, emptyOverrides, solveRecipe } from '../src/features/weave/engine/recipe';
+import { PLAIN_PATTERN } from '../src/features/weave/engine/patterns/library';
 import { projectWeaves } from '../src/app/weaveRendering';
 
 function v2Project() {

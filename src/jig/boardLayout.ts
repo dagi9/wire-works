@@ -1,4 +1,5 @@
 import type { ObjectId } from '../domain/ids';
+import type { JigBoard } from '../domain/objects';
 import type { PlannedPeg } from './pegPlanner';
 
 /**
@@ -39,6 +40,44 @@ export function minimumPegSpacingMm(aDiameterMm: number, bDiameterMm: number): n
  */
 export function pegLabel(peg: { role: string }, index: number): string {
   return `${peg.role} peg ${index + 1}`;
+}
+
+/**
+ * Where the pegs are drilled on the board of a jig.
+ *
+ * E28 — the printable jig sheet needs the drill coordinates, and the pegs of
+ * the design carry their position in the *design*, not on the sheet. The v2
+ * generator stores the placements with the jig; an older board (or a v1
+ * board, which has no layout at all) gets its placements derived here: the
+ * pegs keep their position relative to each other and the group is moved
+ * into the board with the edge margin.
+ */
+export function boardPlacements(jig: JigBoard, edgeMarginMm = 10): BoardPlacement[] {
+  if (jig.boardPlacements && jig.boardPlacements.length > 0) {
+    return jig.boardPlacements.map((placement) => ({
+      pegId: placement.pegId,
+      xMm: placement.xMm,
+      yMm: placement.yMm,
+      diameterMm: placement.diameterMm
+    }));
+  }
+  const pegs = jig.pegIds
+    .map((pegId) => jig.pegs[pegId])
+    .filter((peg): peg is NonNullable<typeof peg> => !!peg);
+  if (pegs.length === 0) return [];
+  const minX = Math.min(...pegs.map((peg) => peg.xMm));
+  const maxX = Math.max(...pegs.map((peg) => peg.xMm));
+  const minY = Math.min(...pegs.map((peg) => peg.yMm));
+  const maxY = Math.max(...pegs.map((peg) => peg.yMm));
+  const maxRadius = Math.max(...pegs.map((peg) => peg.diameterMm / 2));
+  const offsetX = edgeMarginMm + maxRadius - minX;
+  const offsetY = edgeMarginMm + maxRadius - minY;
+  return pegs.map((peg) => ({
+    pegId: peg.id,
+    xMm: peg.xMm + offsetX,
+    yMm: peg.yMm + offsetY,
+    diameterMm: peg.diameterMm
+  }));
 }
 
 export interface BoardLayoutOptions {

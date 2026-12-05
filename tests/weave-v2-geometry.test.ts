@@ -8,7 +8,7 @@ import {
   requiredClearGap,
   transitionRadius,
   transitionSweepAngle
-} from '../src/weave/geometry/clearance';
+} from '../src/features/weave/engine/geometry/clearance';
 import {
   arcEnd,
   arcStart,
@@ -19,10 +19,10 @@ import {
   sub3,
   type Path3D,
   type Vec3
-} from '../src/weave/geometry/path3d';
-import { solveWeave, type WeaveGeometryParams } from '../src/weave/geometry/solve';
-import { PLAIN_PATTERN, TWILL_2_2_PATTERN } from '../src/weave/patterns/library';
-import { cellAt } from '../src/weave/matrix/types';
+} from '../src/features/weave/engine/geometry/path3d';
+import { solveWeave, type WeaveGeometryParams } from '../src/features/weave/engine/geometry/solve';
+import { PLAIN_PATTERN, TWILL_2_2_PATTERN } from '../src/features/weave/engine/patterns/library';
+import { cellAt } from '../src/features/weave/engine/matrix/types';
 
 const BASE = {
   widthMm: 40,

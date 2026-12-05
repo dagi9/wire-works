@@ -3,7 +3,7 @@ import { parseCommandLine } from '../src/app/commandLine';
 import { createDocument, dispatch } from '../src/document/store';
 import { runMakeability } from '../src/domain/makeability';
 import type { WeaveObject } from '../src/domain/objects';
-import { WEAVE_MEASUREMENTS, measurementsForTechnique, predictWeaveMeasurement, weaveVerification } from '../src/weave/measurements';
+import { WEAVE_MEASUREMENTS, measurementsForTechnique, predictWeaveMeasurement, weaveVerification } from '../src/features/weave/engine/measurements';
 
 const AT = '2026-12-05T00:00:00.000Z';
 

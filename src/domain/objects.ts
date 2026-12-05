@@ -3,9 +3,9 @@ import type { CalculationConfidence, FeatureReleaseLabel } from './confidence';
 import type { ComponentKind, ComponentObject } from './components';
 import type { ObjectId } from './ids';
 import type { CalibrationSet, WireBatch } from './material';
-import type { PatternId } from '../weave/patterns/library';
-import type { WeaveDiagnostic } from '../weave/matrix/rules';
-import type { WeaveOverrides, WeaveRecipe, WeaveStrandRecord } from '../weave/recipe';
+import type { PatternId } from '../features/weave/engine/patterns/library';
+import type { WeaveDiagnostic } from '../features/weave/engine/matrix/rules';
+import type { WeaveOverrides, WeaveRecipe, WeaveStrandRecord } from '../features/weave/engine/recipe';
 import type { Vec2 } from '../math/vector';
 
 export interface SketchCurveRecord {
@@ -364,12 +364,33 @@ export interface JigBoard {
   generator?: 'v1' | 'v2';
   /** E25: the warnings of the board layout (pegs too close, a peg the material cannot hold). */
   warnings?: string[];
+  /**
+   * E28: where every peg is drilled on the board, in board millimetres.
+   *
+   * The pegs of the design carry their position in the design; the sheet they
+   * are drilled on has its own origin. The placements are the bridge between
+   * the two, so the printable jig sheet drills the holes where the plan says.
+   */
+  boardPlacements?: { pegId: ObjectId; xMm: number; yMm: number; diameterMm: number }[];
   confidence: FeatureReleaseLabel;
 }
 
 export interface ExportManifest {
   id: ObjectId;
-  kind: 'step-ap242' | 'pdf-1to1' | 'svg' | 'dxf' | 'stl' | '3mf' | 'csv';
+  kind:
+    | 'step-ap242'
+    | 'pdf-1to1'
+    | 'svg'
+    | 'dxf'
+    | 'stl'
+    | '3mf'
+    | 'csv'
+    /** E28: the 1:1 jig sheet — the board with its drill coordinates. */
+    | 'jig-sheet-1to1'
+    /** E28: the printable cut list per named section (HTML/Markdown). */
+    | 'cut-list'
+    /** E28: the printable assembly checklist (HTML/Markdown). */
+    | 'assembly-checklist';
   fileName: string;
   createdAt: string;
   units: { length: 'mm'; angle: 'degree' };

@@ -8,27 +8,24 @@ import { curveIntersections } from '../geometry/intersect';
 import { filletLines } from '../geometry/fillet';
 import { DEFAULT_JIG_OPTIONS, generateJigFromSketch, DEFAULT_JIG_V2_OPTIONS, generateJigV2, type JigV2Options } from '../jig/jigGenerator';
 import { generateProductSpec, type ProductKind } from '../products/generators';
-import { generateWeave } from '../weave/weaveGenerator';
 import {
   applyOverridePatch,
   buildRecipe,
   cellKey,
   emptyOverrides,
-  solveRecipe,
-  strandRecords,
   techniqueDefaults,
   type WeaveOverrides,
   type WeaveOverridePatch,
   type WeaveRecipe,
   type WeaveRecipeParams,
-  type WeaveSource,
-  type WeaveStrandRecord
-} from '../weave/recipe';
-import { findPattern, type PatternId } from '../weave/patterns/library';
-import { predictWeaveMeasurement, weaveMeasurementDef, type WeaveMeasurementKind } from '../weave/measurements';
-import { CORD_DEFAULTS, WHIP_DEFAULTS, type WeaveTechnique } from '../weave/techniques';
-import type { WeaveDraft } from '../weave/draft/types';
-import type { CellState } from '../weave/matrix/types';
+  type WeaveSource
+} from '../features/weave/engine/recipe';
+import { findPattern, type PatternId } from '../features/weave/engine/patterns/library';
+import { predictWeaveMeasurement, weaveMeasurementDef, type WeaveMeasurementKind } from '../features/weave/engine/measurements';
+import { CORD_DEFAULTS, WHIP_DEFAULTS, type WeaveTechnique } from '../features/weave/engine/techniques';
+import type { WeaveDraft } from '../features/weave/engine/draft/types';
+import type { CellState } from '../features/weave/engine/matrix/types';
+import { resolveWeaveProvider } from '../features/weave/registry';
 import { hasAcceptedResultForBatch, type CalibrationFixture, type CalibrationMeasurement, type PhysicalTestResult, type PhysicalTestSpecimen } from '../domain/validation';
 import type { FeatureReleaseLabel } from '../domain/confidence';
 import type { CalibrationSet, WireBatch } from '../domain/material';
@@ -1085,32 +1082,6 @@ function validateRecipeParams(params: WeaveRecipeParams): void {
   }
 }
 
-/** The bench-measurable quantities the solver predicts for a weave. */
-function weaveMetrics(recipe: WeaveRecipe, solved: ReturnType<typeof solveRecipe>): WeaveMetrics {
-  const base = solved.weave.strands.filter((strand) => strand.role === 'base');
-  const weft = solved.weave.strands.filter((strand) => strand.role === 'weft');
-  const longestWeft = weft.reduce((max, strand) => Math.max(max, strand.lengthMm), 0);
-  const metrics: WeaveMetrics = {
-    bandWidthMm: solved.weave.actualHeightMm,
-    pickPitchMm: solved.weave.pickSpacingMm,
-    diveGapMm: solved.weave.transitionGapMm,
-    basePitchMm: solved.weave.baseGapMm + recipe.params.baseWireMm,
-    weftLengthMm: longestWeft,
-    panelLengthMm: recipe.params.widthMm
-  };
-  if (solved.weave.technique === 'cord') {
-    metrics.cordDiameterMm = solved.weave.cordDiameterMm;
-    metrics.layLengthMm = solved.weave.layLengthMm;
-    metrics.strandLengthMm = solved.weave.strandLengthMm;
-  }
-  if (solved.weave.technique === 'whip') {
-    metrics.coilDiameterMm = solved.weave.coilDiameterMm;
-    metrics.coilPitchMm = solved.weave.coilPitchMm ?? solved.weave.pickSpacingMm;
-    metrics.turns = solved.weave.turns;
-  }
-  return metrics;
-}
-
 /** The default name of a new technique. */
 function defaultWeaveName(technique: WeaveTechnique, params: WeaveRecipeParams): string {
   if (technique === 'cord') return `Cord ${params.strandCount ?? CORD_DEFAULTS.strandCount}×${params.lengthMm ?? CORD_DEFAULTS.lengthMm} mm`;
@@ -1118,55 +1089,27 @@ function defaultWeaveName(technique: WeaveTechnique, params: WeaveRecipeParams):
   return `Weave ${params.widthMm}x${params.heightMm} mm`;
 }
 
-/** Build a version 2 weave object from a recipe and its overrides. */
+/**
+ * Rebuild a version 2 weave object from a recipe and its overrides.
+ *
+ * E28: the weaving goes through the provider contract — the core does not
+ * call the solver itself, so the fork can take the algorithm over. The
+ * provider gets the object as it is in the document, so a fork can read what
+ * it needs from it before it rebuilds.
+ */
 function buildWeaveV2(
-  weaveId: ObjectId,
-  name: string,
+  current: WeaveObject,
   recipe: WeaveRecipe,
   overrides: WeaveOverrides,
   materialBatchId?: ObjectId
 ): WeaveObject {
-  const solved = solveRecipe(recipe, overrides);
-  const crossings = solved.weave.crossings.map((crossing) => ({
-    id: `x_${weaveId}_${crossing.endIndex}_${crossing.pickIndex}`,
-    warpIndex: crossing.endIndex,
-    weftIndex: crossing.pickIndex,
-    xMm: crossing.xMm,
-    yMm: crossing.yMm,
-    over: crossing.warpOver ? ('warp' as const) : ('weft' as const)
-  }));
-  const strands: WeaveStrandRecord[] = strandRecords(solved.weave);
-  const technique = recipe.params.technique ?? 'weave';
-  // A cord and a whip-stitch are measured along their axis, not across a panel.
-  const along = technique === 'weave' ? recipe.params.widthMm : (recipe.params.lengthMm ?? recipe.params.widthMm);
-  const across = technique === 'weave' ? recipe.params.heightMm : solved.weave.actualHeightMm;
-  const strandDiameter =
-    technique === 'cord'
-      ? (recipe.params.strandWireMm ?? CORD_DEFAULTS.strandWireMm)
-      : technique === 'whip'
-        ? (recipe.params.whipWireMm ?? WHIP_DEFAULTS.whipWireMm)
-        : recipe.params.baseWireMm;
-  return {
-    type: 'weave',
-    id: weaveId,
-    name,
-    widthMm: along,
-    heightMm: across,
-    warpCount: recipe.params.endCount,
-    weftCount: recipe.params.pickCount,
-    wireDiameterMm: strandDiameter,
-    pattern: recipe.source.kind === 'library' ? (recipe.source.patternId as PatternId) : 'plain',
-    crossingIds: crossings.map((c) => c.id),
-    crossings: Object.fromEntries(crossings.map((c) => [c.id, c])),
-    confidence: 'Preview',
-    version: 2,
+  const provider = resolveWeaveProvider();
+  const { object } = provider.rebuild({
+    object: { ...current, materialBatchId },
     recipe,
-    overrides,
-    strands,
-    diagnostics: solved.diagnostics,
-    materialBatchId,
-    metrics: weaveMetrics(recipe, solved)
-  };
+    overrides
+  });
+  return object;
 }
 
 /** The pattern source of a weave.generate command. */
@@ -1941,6 +1884,14 @@ function applyCommandInner(project: Project, command: Command): Project {
           boardMaterial: generated.layout.material,
           generator: 'v2',
           warnings: generated.warnings,
+          // E28: the drill coordinates of the sheet, so the printable jig
+          // sheet drills the holes where the plan says.
+          boardPlacements: generated.layout.placements.map((placement) => ({
+            pegId: placement.pegId,
+            xMm: placement.xMm,
+            yMm: placement.yMm,
+            diameterMm: placement.diameterMm
+          })),
           confidence: 'Preview'
         };
         const feature: Feature = { id: featureId, kind: 'jig', name: jig.name, objectId: jigId, confidence: 'Preview' };
@@ -2073,8 +2024,17 @@ function applyCommandInner(project: Project, command: Command): Project {
           }
         }
         validateRecipeParams(params);
-        const recipe = buildRecipe(source, params);
-        const weave = buildWeaveV2(weaveId, command.name ?? defaultWeaveName(technique, params), recipe, emptyOverrides());
+        // E28: the weaving goes through the provider contract. The core does
+        // not call the solver itself — the fork can take the algorithm over.
+        const provider = resolveWeaveProvider({ version: 2, technique, weaveId });
+        const { object: weave } = provider.generate({
+          weaveId,
+          name: command.name ?? defaultWeaveName(technique, params),
+          version: 2,
+          technique,
+          source,
+          params
+        });
         const feature: Feature = { id: featureId, kind: 'weave', name: weave.name, objectId: weaveId, confidence: 'Preview', calculationConfidence: 'Exact' };
         return {
           ...project,
@@ -2085,28 +2045,22 @@ function applyCommandInner(project: Project, command: Command): Project {
           features: { ...project.features, [featureId]: feature }
         };
       }
-      const generated = generateWeave(weaveId, {
-        widthMm: command.widthMm,
-        heightMm: command.heightMm,
-        warpCount: command.warpCount,
-        weftCount: command.weftCount,
-        wireDiameterMm: command.wireDiameterMm,
-        pattern: command.pattern as 'plain' | 'twill2'
-      });
-      const weave: WeaveObject = {
-        type: 'weave',
-        id: weaveId,
+      // The first generator — the flat panel — goes through the provider too.
+      const provider = resolveWeaveProvider({ version: 1, technique: 'weave', weaveId });
+      const { object: weave } = provider.generate({
+        weaveId,
         name: command.name ?? `Weave ${command.widthMm}x${command.heightMm} mm`,
-        widthMm: command.widthMm,
-        heightMm: command.heightMm,
-        warpCount: command.warpCount,
-        weftCount: command.weftCount,
-        wireDiameterMm: command.wireDiameterMm,
-        pattern: command.pattern,
-        crossingIds: generated.crossings.map((c) => c.id),
-        crossings: Object.fromEntries(generated.crossings.map((c) => [c.id, c])),
-        confidence: 'Preview'
-      };
+        version: 1,
+        technique: 'weave',
+        panel: {
+          widthMm: command.widthMm,
+          heightMm: command.heightMm,
+          warpCount: command.warpCount,
+          weftCount: command.weftCount,
+          wireDiameterMm: command.wireDiameterMm,
+          pattern: command.pattern as 'plain' | 'twill2'
+        }
+      });
       const feature: Feature = { id: featureId, kind: 'weave', name: weave.name, objectId: weaveId, confidence: 'Preview', calculationConfidence: 'Exact' };
       return {
         ...project,
@@ -2130,7 +2084,7 @@ function applyCommandInner(project: Project, command: Command): Project {
       const source = command.source ?? current.source;
       const recipe = buildRecipe(source, params);
       const overrides = object.overrides ?? emptyOverrides();
-      const weave = buildWeaveV2(object.id, object.name, recipe, overrides, object.materialBatchId);
+      const weave = buildWeaveV2(object, recipe, overrides, object.materialBatchId);
       return {
         ...project,
         modifiedAt: command.at,
@@ -2141,7 +2095,7 @@ function applyCommandInner(project: Project, command: Command): Project {
       const object = requireWeave(project, command.weaveId);
       const recipe = recipeFor(object);
       const overrides = applyOverridePatch(object.overrides ?? emptyOverrides(), command.patch);
-      const weave = buildWeaveV2(object.id, object.name, recipe, overrides, object.materialBatchId);
+      const weave = buildWeaveV2(object, recipe, overrides, object.materialBatchId);
       return {
         ...project,
         modifiedAt: command.at,
@@ -2152,7 +2106,7 @@ function applyCommandInner(project: Project, command: Command): Project {
       const object = requireWeave(project, command.weaveId);
       const recipe = recipeFor(object);
       const overrides = command.clearOverrides ? emptyOverrides() : (object.overrides ?? emptyOverrides());
-      const weave = buildWeaveV2(object.id, object.name, recipe, overrides, object.materialBatchId);
+      const weave = buildWeaveV2(object, recipe, overrides, object.materialBatchId);
       return {
         ...project,
         modifiedAt: command.at,
@@ -2167,7 +2121,7 @@ function applyCommandInner(project: Project, command: Command): Project {
       }
       const recipe = recipeFor(object);
       const overrides = object.overrides ?? emptyOverrides();
-      const weave = buildWeaveV2(object.id, object.name, recipe, overrides, materialBatchId);
+      const weave = buildWeaveV2(object, recipe, overrides, materialBatchId);
       return {
         ...project,
         modifiedAt: command.at,

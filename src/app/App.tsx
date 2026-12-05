@@ -43,7 +43,9 @@ import type { SketchObject } from '../domain/objects';
 import { requiresPhysicalTest } from '../domain/confidence';
 import { massPerMeterPrediction, minimumBendRadiusPrediction, wireCutLengthPrediction } from '../domain/wireMechanics';
 import { createExportManifest } from '../export/manifest';
-import { svgDocumentForProject } from '../export/svg';
+import { svgDocumentForProject, projectJigs, svgJigSheet } from '../export/svg';
+import { cutListHtml } from '../export/cutList';
+import { assemblyChecklistHtml } from '../export/assemblyChecklist';
 import { csvJigSchedule, csvWeaveCutList, stlAsciiFromProject, stepAp242Bytes } from '../export/interchange';
 import { dxfFromProject } from '../export/dxf';
 import { jobManager } from '../platform/jobs';
@@ -284,6 +286,53 @@ export function App() {
     URL.revokeObjectURL(url);
   };
 
+  // E28: the bench outputs. Every file gets its own manifest (invariant I11).
+  const slug = project.name.replace(/\s+/g, '-').toLowerCase();
+  const exportJigSheets = () => {
+    const jigs = projectJigs(project);
+    if (jigs.length === 0) {
+      useAppStore.setState({ status: 'No jig to print — run: jig v2' });
+      return;
+    }
+    for (const jig of jigs) {
+      const fileName = `${slug}-${jig.name.replace(/\s+/g, '-').toLowerCase()}-jig-sheet.svg`;
+      downloadText(fileName, svgJigSheet(project, { jigId: jig.id }), 'image/svg+xml');
+      dispatchCommand({
+        type: 'export.add',
+        projectId: project.id,
+        manifest: createExportManifest('jig-sheet-1to1', fileName, project, {
+          note: '1:1 jig sheet — check the verification bar against the print tolerance'
+        }),
+        at: new Date().toISOString()
+      });
+    }
+    useAppStore.setState({ status: `OK: ${jigs.length} jig sheet(s) exported` });
+  };
+
+  const exportCutList = () => {
+    const fileName = `${slug}-cut-list.html`;
+    downloadText(fileName, cutListHtml(project), 'text/html');
+    dispatchCommand({
+      type: 'export.add',
+      projectId: project.id,
+      manifest: createExportManifest('cut-list', fileName, project, { note: 'Printable cut list per named section' }),
+      at: new Date().toISOString()
+    });
+  };
+
+  const exportAssemblyChecklist = () => {
+    const fileName = `${slug}-assembly-checklist.html`;
+    downloadText(fileName, assemblyChecklistHtml(project), 'text/html');
+    dispatchCommand({
+      type: 'export.add',
+      projectId: project.id,
+      manifest: createExportManifest('assembly-checklist', fileName, project, {
+        note: 'Printable assembly checklist — the derived operation sequence'
+      }),
+      at: new Date().toISOString()
+    });
+  };
+
   return (
     <div className="app">
       <div className="toolbar">
@@ -309,13 +358,32 @@ export function App() {
           Export SVG 1:1
         </button>
         <button
+          onClick={exportJigSheets}
+          title="Print the jig board 1:1: the outline, every drill coordinate, the numbered peg map and the operation summary"
+        >
+          Export jig sheet
+        </button>
+        <button
+          onClick={exportCutList}
+          title="The printable cut list: how much wire every named section needs"
+        >
+          Export cut list
+        </button>
+        <button
+          onClick={exportAssemblyChecklist}
+          title="The printable assembly checklist: the order of the work and the tools"
+        >
+          Export checklist
+        </button>
+        <button
           onClick={() => {
-            const fileName = `${project.name.replace(/\s+/g, '-').toLowerCase()}-jig-schedule.csv`;
+            const fileName = `${slug}-jig-schedule.csv`;
             downloadText(fileName, csvJigSchedule(project), 'text/csv');
             dispatchCommand({ type: 'export.add', projectId: project.id, manifest: createExportManifest('csv', fileName, project), at: new Date().toISOString() });
           }}
+          title="The peg schedule as CSV — for machines and interchange, not for the bench"
         >
-          Export CSV
+          Export peg CSV
         </button>
         <button
           onClick={() => {

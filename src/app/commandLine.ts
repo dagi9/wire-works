@@ -4,9 +4,9 @@ import { degreesToRadians } from '../domain/units';
 import { FINDING_TYPES, findingDefaultSizeMm, type FindingType } from '../domain/components';
 import { LIBRARY_COMPONENT_KINDS, LIBRARY_ENTRY_KINDS, type LibraryEntryKind } from '../domain/library';
 import { RECIPES, recipeById } from '../domain/recipes';
-import { findPattern, patternIds, type PatternId } from '../weave/patterns/library';
-import { parseDraft } from '../weave/draft/parse';
-import type { WeaveDraft } from '../weave/draft/types';
+import { findPattern, patternIds, type PatternId } from '../features/weave/engine/patterns/library';
+import { parseDraft } from '../features/weave/engine/draft/parse';
+import type { WeaveDraft } from '../features/weave/engine/draft/types';
 import { fitSpline } from './stroke/fitSpline';
 
 export type ParseResult =

@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { createDocument, dispatch, parseDocument, serializeDocument } from '../src/document/store';
 import type { WeaveObject } from '../src/domain/objects';
-import { compileDraft } from '../src/weave/draft/compile';
-import { parseDraft } from '../src/weave/draft/parse';
-import { cellAt } from '../src/weave/matrix/types';
+import { compileDraft } from '../src/features/weave/engine/draft/compile';
+import { parseDraft } from '../src/features/weave/engine/draft/parse';
+import { cellAt } from '../src/features/weave/engine/matrix/types';
 
 const AT = '2026-12-05T00:00:00.000Z';
 

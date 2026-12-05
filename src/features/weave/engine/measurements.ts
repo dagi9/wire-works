@@ -1,8 +1,8 @@
-import type { Prediction } from '../domain/confidence';
-import type { ObjectId } from '../domain/ids';
-import type { WeaveMetrics, WeaveObject } from '../domain/objects';
-import type { Project } from '../domain/project';
-import { hasAcceptedResultForBatch } from '../domain/validation';
+import type { Prediction } from '../../../domain/confidence';
+import type { ObjectId } from '../../../domain/ids';
+import type { WeaveMetrics, WeaveObject } from '../../../domain/objects';
+import type { Project } from '../../../domain/project';
+import { hasAcceptedResultForBatch } from '../../../domain/validation';
 import type { WeaveTechnique } from './techniques';
 
 /**
