@@ -11,6 +11,7 @@ import {
 import { pickCurve, pickComponent, rectFromDrag } from './canvas/hitTest';
 import { applyMarqueeWithGroups, selectAllWithGroups } from './canvas/selection';
 import type { RenderedComponent } from './componentRendering';
+import type { RenderedWeave } from './weaveRendering';
 import { findSnap, nearestOnCurve } from './canvas/snap';
 import { shapePieces, type ShapeKind, type ShapeParams } from '../geometry/shapes';
 import {
@@ -34,6 +35,8 @@ export interface SketchViewProps {
   curves: RenderedCurve[];
   /** Jewellery components (stones, beads, resin regions, findings) drawn under the wire. */
   components?: RenderedComponent[];
+  /** Woven panels shown as a weaving draft; crossings can be flipped by hand. */
+  weaves?: RenderedWeave[];
   /** E22 design-health findings; the offending entity is marked on the canvas. */
   findings?: CheckFinding[];
   /** Fixed canvas size in px (testing). When omitted, the wrapper is measured. */
@@ -62,9 +65,74 @@ type DragState =
       startWorld: Vec2;
     }
   | { kind: 'shape'; sketchId: string; startWorld: Vec2; currentWorld: Vec2 }
+  | {
+      kind: 'weaveCrossing';
+      weaveId: string;
+      pick: number;
+      end: number;
+      startWorld: Vec2;
+      currentWorld: Vec2;
+    }
+  | {
+      kind: 'weaveBase';
+      weaveId: string;
+      end: number;
+      startYMm: number;
+      currentWorld: Vec2;
+    }
   | null;
 
 const dist = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y);
+
+/** The crossing of a weave under the pointer, if any. */
+function pickWeaveCrossing(
+  weaves: RenderedWeave[],
+  world: Vec2,
+  toleranceMm: number
+): { weaveId: string; pick: number; end: number } | null {
+  let best: { weaveId: string; pick: number; end: number; distance: number } | null = null;
+  for (const weave of weaves) {
+    for (const crossing of weave.crossings) {
+      const distance = Math.hypot(crossing.xMm - world.x, crossing.yMm - world.y);
+      if (distance > toleranceMm) continue;
+      if (!best || distance < best.distance) {
+        best = { weaveId: weave.id, pick: crossing.pickIndex, end: crossing.endIndex, distance };
+      }
+    }
+  }
+  return best ? { weaveId: best.weaveId, pick: best.pick, end: best.end } : null;
+}
+
+/** The base wire of a weave under the pointer, if any. */
+function pickWeaveBaseWire(
+  weaves: RenderedWeave[],
+  world: Vec2,
+  toleranceMm: number
+): { weaveId: string; end: number; yMm: number } | null {
+  let best: { weaveId: string; end: number; yMm: number; distance: number } | null = null;
+  for (const weave of weaves) {
+    for (const strand of weave.strands) {
+      if (strand.role !== 'base') continue;
+      for (let i = 0; i < strand.points.length - 1; i++) {
+        const a = strand.points[i];
+        const b = strand.points[i + 1];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const lenSq = dx * dx + dy * dy;
+        let t = lenSq === 0 ? 0 : ((world.x - a.x) * dx + (world.y - a.y) * dy) / lenSq;
+        t = Math.max(0, Math.min(1, t));
+        const px = a.x + dx * t;
+        const py = a.y + dy * t;
+        const distance = Math.hypot(px - world.x, py - world.y);
+        if (distance > toleranceMm) continue;
+        if (!best || distance < best.distance) {
+          best = { weaveId: weave.id, end: strand.index, yMm: py, distance };
+        }
+      }
+    }
+  }
+  return best ? { weaveId: best.weaveId, end: best.end, yMm: best.yMm } : null;
+}
 
 /** Drag rectangle/point → shape parameters. A tiny drag falls back to a default size. */
 function shapeParamsForDrag(kind: ShapeKind, a: Vec2, b: Vec2): ShapeParams {
@@ -91,7 +159,14 @@ function shapeParamsForDrag(kind: ShapeKind, a: Vec2, b: Vec2): ShapeParams {
   }
 }
 
-export function SketchView({ curves, components = [], findings = [], canvasSize: fixedSize, onOpenGuide }: SketchViewProps) {
+export function SketchView({
+  curves,
+  components = [],
+  weaves = [],
+  findings = [],
+  canvasSize: fixedSize,
+  onOpenGuide
+}: SketchViewProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const [drag, setDrag] = useState<DragState>(null);
@@ -541,6 +616,31 @@ export function SketchView({ curves, components = [], findings = [], canvasSize:
       toggleCurveSelected(componentHit.id, e.shiftKey);
       return;
     }
+    const crossingHit = pickWeaveCrossing(weaves, world, HIT_PX / view.scale);
+    if (crossingHit) {
+      // Dragging a crossing moves it; a click without movement flips it.
+      setDrag({
+        kind: 'weaveCrossing',
+        weaveId: crossingHit.weaveId,
+        pick: crossingHit.pick,
+        end: crossingHit.end,
+        startWorld: world,
+        currentWorld: world
+      });
+      return;
+    }
+    const baseHit = pickWeaveBaseWire(weaves, world, HIT_PX / view.scale);
+    if (baseHit) {
+      // Dragging a base wire moves it sideways.
+      setDrag({
+        kind: 'weaveBase',
+        weaveId: baseHit.weaveId,
+        end: baseHit.end,
+        startYMm: baseHit.yMm,
+        currentWorld: world
+      });
+      return;
+    }
     setDrag({ kind: 'marquee', startScreen: screen, currentScreen: screen, additive: e.shiftKey });
   };
 
@@ -565,6 +665,14 @@ export function SketchView({ curves, components = [], findings = [], canvasSize:
     }
     if (!drag) return;
     if (drag.kind === 'shape') {
+      setDrag({ ...drag, currentWorld: world });
+      return;
+    }
+    if (drag.kind === 'weaveCrossing') {
+      setDrag({ ...drag, currentWorld: world });
+      return;
+    }
+    if (drag.kind === 'weaveBase') {
       setDrag({ ...drag, currentWorld: world });
       return;
     }
@@ -653,6 +761,53 @@ export function SketchView({ curves, components = [], findings = [], canvasSize:
         dispatchSegmentEntries(Object.entries(dragPreview).map(([curveId, segment]) => ({ curveId, segment })));
       }
       setDragPreview(null);
+      setDrag(null);
+      return;
+    }
+    if (drag?.kind === 'weaveCrossing') {
+      const moved = Math.hypot(drag.currentWorld.x - drag.startWorld.x, drag.currentWorld.y - drag.startWorld.y);
+      const weave = weaves.find((w) => w.id === drag.weaveId);
+      const crossing = weave?.crossings.find((c) => c.pickIndex === drag.pick && c.endIndex === drag.end);
+      if (weave && crossing) {
+        if (moved * view.scale < 3) {
+          // A click flips the crossing over/under.
+          dispatchCommand({
+            type: 'weave.setOverride',
+            projectId,
+            weaveId: drag.weaveId,
+            patch: { kind: 'flipCell', pick: drag.pick, end: drag.end, state: crossing.warpOver ? 'D' : 'U' },
+            at: new Date().toISOString()
+          } as never);
+        } else {
+          dispatchCommand({
+            type: 'weave.setOverride',
+            projectId,
+            weaveId: drag.weaveId,
+            patch: {
+              kind: 'moveCrossing',
+              pick: drag.pick,
+              end: drag.end,
+              xMm: drag.currentWorld.x,
+              yMm: drag.currentWorld.y
+            },
+            at: new Date().toISOString()
+          } as never);
+        }
+      }
+      setDrag(null);
+      return;
+    }
+    if (drag?.kind === 'weaveBase') {
+      const offsetMm = drag.currentWorld.y - drag.startYMm;
+      if (Math.abs(offsetMm) * view.scale >= 2) {
+        dispatchCommand({
+          type: 'weave.setOverride',
+          projectId,
+          weaveId: drag.weaveId,
+          patch: { kind: 'moveBaseWire', end: drag.end, offsetMm },
+          at: new Date().toISOString()
+        } as never);
+      }
       setDrag(null);
       return;
     }
@@ -848,6 +1003,38 @@ export function SketchView({ curves, components = [], findings = [], canvasSize:
               </g>
             );
           })}
+        </g>
+        {/* Woven panels drawn as a weaving draft: base wires plus crossings */}
+        <g className="weave-layer" data-testid="weave-layer">
+          {weaves.map((weave) => (
+            <g key={weave.id} data-weave-id={weave.id}>
+              {weave.strands
+                .filter((strand) => strand.role === 'base')
+                .map((strand) => (
+                  <polyline
+                    key={strand.id}
+                    points={strand.points.map((p) => `${p.x},${-p.y}`).join(' ')}
+                    fill="none"
+                    stroke="#e8b04b"
+                    strokeWidth={1.4}
+                    strokeDasharray="6 3"
+                    vectorEffect="non-scaling-stroke"
+                    pointerEvents="none"
+                  />
+                ))}
+              {weave.crossings.map((crossing) => (
+                <circle
+                  key={crossing.id}
+                  cx={crossing.xMm}
+                  cy={-crossing.yMm}
+                  r={3.4 * u}
+                  className={crossing.warpOver ? 'weave-cell weave-cell-warp' : 'weave-cell weave-cell-weft'}
+                  data-weave-cell={`${weave.id}:${crossing.pickIndex}:${crossing.endIndex}`}
+                  data-over={crossing.warpOver ? 'warp' : 'weft'}
+                />
+              ))}
+            </g>
+          ))}
         </g>
         {displayCurves.map((curve) => {
           const selected = selSet.has(curve.id);

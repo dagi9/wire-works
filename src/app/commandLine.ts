@@ -4,6 +4,9 @@ import { degreesToRadians } from '../domain/units';
 import { FINDING_TYPES, findingDefaultSizeMm, type FindingType } from '../domain/components';
 import { LIBRARY_COMPONENT_KINDS, LIBRARY_ENTRY_KINDS, type LibraryEntryKind } from '../domain/library';
 import { RECIPES, recipeById } from '../domain/recipes';
+import { findPattern, patternIds, type PatternId } from '../weave/patterns/library';
+import { parseDraft } from '../weave/draft/parse';
+import type { WeaveDraft } from '../weave/draft/types';
 
 export type ParseResult =
   | { ok: true; command: Omit<Command, 'projectId' | 'at'> }
@@ -245,28 +248,20 @@ export function parseCommandLine(input: string, now = new Date().toISOString()):
   const productMatch = text.match(/^(ring|pendant|cuff|weave)\s+(.+)$/i);
   if (productMatch) {
     const kind = productMatch[1].toLowerCase();
+    if (kind === 'weave') {
+      const rest = productMatch[2].trim();
+      const first = rest.split(/\s+/)[0]?.toLowerCase() ?? '';
+      if (WEAVE_SUBCOMMANDS.has(first)) {
+        const result = parseWeaveCommand(rest);
+        if (!result) return { ok: false, error: `Unknown weave command: ${first}`, at };
+        return result.ok ? { ok: true, command: result.command, at } : { ok: false, error: result.error, at };
+      }
+      const result = parseWeaveGenerate(rest);
+      if (!result.ok) return { ok: false, error: result.error, at };
+      return { ok: true, at, command: result.command as any };
+    }
     const kv = parseKeyValues(productMatch[2]);
     if (!kv.ok) return { ok: false, error: kv.error, at };
-    if (kind === 'weave') {
-      const required = ['width', 'height', 'warp', 'weft', 'wire'] as const;
-      for (const key of required) if (kv.values[key] === undefined) return { ok: false, error: `weave requires ${key}=...`, at };
-      const pattern = (kv.values.pattern ?? 'plain').toLowerCase();
-      if (!['plain', 'twill2'].includes(pattern)) return { ok: false, error: `Unsupported weave pattern: ${pattern}`, at };
-      return {
-        ok: true,
-        at,
-        command: {
-          type: 'weave.generate',
-          name: kv.values.name,
-          widthMm: Number(kv.values.width),
-          heightMm: Number(kv.values.height),
-          warpCount: Number(kv.values.warp),
-          weftCount: Number(kv.values.weft),
-          wireDiameterMm: Number(kv.values.wire),
-          pattern
-        } as any
-      };
-    }
     const params: Record<string, number> = {};
     for (const [key, value] of Object.entries(kv.values)) {
       if (key === 'name' || key === 'material' || key === 'jig') continue;
@@ -1050,13 +1045,270 @@ function parseLibraryCommand(text: string): ParseResult | undefined {
   return undefined;
 }
 
-function parseKeyValues(input: string): { ok: true; values: Record<string, string> } | { ok: false; error: string } {  const values: Record<string, string> = {};
-  for (const part of input.trim().split(/\s+/)) {
-    const match = part.match(/^([A-Za-z_]\w*)=(.*)$/);
-    if (!match) return { ok: false, error: `Expected key=value pairs, got: ${part}` };
-    const key = match[1].startsWith('raw_') || match[1].startsWith('derived_') ? match[1] : match[1].toLowerCase();
-    values[key] = match[2];
+/** Sub-commands of `weave …` on the command line. */
+const WEAVE_SUBCOMMANDS = new Set([
+  'generate',
+  'new',
+  'param',
+  'set',
+  'edit',
+  'resolve',
+  'reset',
+  'remove',
+  'rm'
+]);
+
+/** Recipe parameters that can be changed from the command line. */
+const WEAVE_PARAM_KEYS: Record<string, string> = {
+  width: 'widthMm',
+  height: 'heightMm',
+  ends: 'endCount',
+  picks: 'pickCount',
+  base: 'baseWireMm',
+  weavewire: 'weaveWireMm',
+  bend: 'bendFactor',
+  clearance: 'clearanceMm',
+  tail: 'tailMm',
+  cylinder: 'cylinderRadiusMm'
+};
+
+type WeaveCliResult = { ok: true; command: any } | { ok: false; error: string };
+
+/** `weave width=… height=… warp=… weft=… wire=… [pattern=…]` — creates a weave. */
+function parseWeaveGenerate(rest: string): WeaveCliResult {
+  const kv = parseKeyValues(rest);
+  if (!kv.ok) return { ok: false, error: kv.error };
+  const required = ['width', 'height', 'warp', 'weft', 'wire'] as const;
+  for (const key of required) {
+    if (kv.values[key] === undefined) return { ok: false, error: `weave requires ${key}=...` };
   }
+  const pattern = (kv.values.pattern ?? 'plain').toLowerCase();
+  const v2Keys = ['base', 'weavewire', 'bend', 'clearance', 'tail', 'cylinder', 'seed', 'draft', 'bow', 'v2'];
+  const wantsV2 = v2Keys.some((key) => kv.values[key] !== undefined) || !['plain', 'twill2'].includes(pattern);
+  if (wantsV2) {
+    if (!findPattern(pattern)) {
+      return { ok: false, error: `Unknown weave pattern: ${pattern}. Known: ${patternIds().join(', ')}` };
+    }
+    let draft: WeaveDraft | undefined;
+    if (kv.values.draft !== undefined) {
+      try {
+        draft = parseDraft(kv.values.draft);
+      } catch (error) {
+        return { ok: false, error: `Bad weaving draft: ${error instanceof Error ? error.message : String(error)}` };
+      }
+    }
+    const numbers: Record<string, number> = {};
+    for (const key of ['base', 'weavewire', 'bend', 'clearance', 'tail', 'cylinder', 'seed']) {
+      if (kv.values[key] === undefined) continue;
+      const value = Number(kv.values[key]);
+      if (!Number.isFinite(value)) return { ok: false, error: `weave parameter ${key} must be numeric` };
+      numbers[key] = value;
+    }
+    const bow = kv.values.bow === undefined ? undefined : kv.values.bow.toLowerCase() === 'true';
+    return {
+      ok: true,
+      command: {
+        type: 'weave.generate',
+        version: 2,
+        name: kv.values.name,
+        widthMm: Number(kv.values.width),
+        heightMm: Number(kv.values.height),
+        warpCount: Number(kv.values.warp),
+        weftCount: Number(kv.values.weft),
+        wireDiameterMm: Number(kv.values.wire),
+        pattern: pattern as PatternId,
+        baseWireMm: numbers.base,
+        weaveWireMm: numbers.weavewire,
+        bendFactor: numbers.bend,
+        clearanceMm: numbers.clearance,
+        tailMm: numbers.tail,
+        cylinderRadiusMm: numbers.cylinder,
+        seed: numbers.seed,
+        allowBow: bow,
+        draft
+      }
+    };
+  }
+  if (!['plain', 'twill2'].includes(pattern)) return { ok: false, error: `Unsupported weave pattern: ${pattern}` };
+  return {
+    ok: true,
+    command: {
+      type: 'weave.generate',
+      name: kv.values.name,
+      widthMm: Number(kv.values.width),
+      heightMm: Number(kv.values.height),
+      warpCount: Number(kv.values.warp),
+      weftCount: Number(kv.values.weft),
+      wireDiameterMm: Number(kv.values.wire),
+      pattern
+    }
+  };
+}
+
+/** `weave param <id> width=… base=… [pattern=…|seed=…|draft=…]` — changes the recipe. */
+function parseWeaveParam(args: string): WeaveCliResult {
+  const split = args.match(/^(\S+)\s+([\s\S]+)$/);
+  if (!split) return { ok: false, error: 'weave param expects a weave id and key=value pairs' };
+  const weaveId = split[1];
+  const kv = parseKeyValues(split[2]);
+  if (!kv.ok) return { ok: false, error: kv.error };
+  const changes: Record<string, unknown> = {};
+  let source: any;
+  for (const [key, raw] of Object.entries(kv.values)) {
+    const target = WEAVE_PARAM_KEYS[key];
+    if (target) {
+      if (target === 'cylinderRadiusMm' && (raw === '' || raw.toLowerCase() === 'flat' || raw.toLowerCase() === 'none')) {
+        changes[target] = null;
+        continue;
+      }
+      const value = Number(raw);
+      if (!Number.isFinite(value)) return { ok: false, error: `weave parameter ${key} must be numeric` };
+      changes[target] = value;
+      continue;
+    }
+    if (key === 'bow') {
+      changes.allowBow = raw.toLowerCase() === 'true';
+      continue;
+    }
+    if (key === 'pattern') {
+      const pattern = raw.toLowerCase();
+      if (!findPattern(pattern)) {
+        return { ok: false, error: `Unknown weave pattern: ${raw}. Known: ${patternIds().join(', ')}` };
+      }
+      source = { kind: 'library', patternId: pattern };
+      continue;
+    }
+    if (key === 'seed') {
+      const seed = Number(raw);
+      if (!Number.isFinite(seed)) return { ok: false, error: 'weave parameter seed must be numeric' };
+      source = { kind: 'random', seed };
+      continue;
+    }
+    if (key === 'draft') {
+      try {
+        source = { kind: 'draft', draft: parseDraft(raw) };
+      } catch (error) {
+        return { ok: false, error: `Bad weaving draft: ${error instanceof Error ? error.message : String(error)}` };
+      }
+      continue;
+    }
+    return { ok: false, error: `Unknown weave parameter: ${key}` };
+  }
+  if (Object.keys(changes).length === 0 && !source) {
+    return { ok: false, error: 'weave param expects at least one parameter' };
+  }
+  return { ok: true, command: { type: 'weave.setParam', weaveId, changes, source } };
+}
+
+/** `weave edit <id> flip=0:1 state=D` — one hand-made change on top of the recipe. */
+function parseWeaveEdit(args: string): WeaveCliResult {
+  const split = args.match(/^(\S+)\s+([\s\S]+)$/);
+  if (!split) return { ok: false, error: 'weave edit expects a weave id and key=value pairs' };
+  const weaveId = split[1];
+  const kv = parseKeyValues(split[2]);
+  if (!kv.ok) return { ok: false, error: kv.error };
+  const cell = (value: string): { pick: number; end: number } | null => {
+    const parts = value.split(':');
+    if (parts.length !== 2) return null;
+    const pick = Number(parts[0]);
+    const end = Number(parts[1]);
+    if (!Number.isInteger(pick) || !Number.isInteger(end)) return null;
+    return { pick, end };
+  };
+  const index = (value: string): number | null => {
+    const parsed = Number(value);
+    return Number.isInteger(parsed) ? parsed : null;
+  };
+  let patch: any = null;
+  if (kv.values.flip !== undefined) {
+    const target = cell(kv.values.flip);
+    if (!target) return { ok: false, error: 'weave edit flip expects pick:end, e.g. flip=0:1' };
+    const state = (kv.values.state ?? '').toUpperCase();
+    if (state !== 'U' && state !== 'D') return { ok: false, error: 'weave edit flip needs state=U or state=D' };
+    patch = { kind: 'flipCell', pick: target.pick, end: target.end, state };
+  } else if (kv.values.move !== undefined) {
+    const target = cell(kv.values.move);
+    if (!target) return { ok: false, error: 'weave edit move expects pick:end, e.g. move=0:1' };
+    const xMm = Number(kv.values.x);
+    const yMm = Number(kv.values.y);
+    if (!Number.isFinite(xMm) || !Number.isFinite(yMm)) {
+      return { ok: false, error: 'weave edit move needs x=… and y=… in mm' };
+    }
+    patch = { kind: 'moveCrossing', pick: target.pick, end: target.end, xMm, yMm };
+  } else if (kv.values.base !== undefined) {
+    const end = index(kv.values.base);
+    if (end === null) return { ok: false, error: 'weave edit base expects a base wire index' };
+    const offsetMm = Number(kv.values.offset);
+    if (!Number.isFinite(offsetMm)) return { ok: false, error: 'weave edit base needs offset=… in mm' };
+    patch = { kind: 'moveBaseWire', end, offsetMm };
+  } else if (kv.values.addpick !== undefined) {
+    const at = index(kv.values.addpick);
+    if (at === null) return { ok: false, error: 'weave edit addpick expects an index' };
+    const row = (kv.values.row ?? '').toUpperCase();
+    if (!/^[UD]+$/.test(row)) return { ok: false, error: 'weave edit addpick needs row=U…/D…' };
+    patch = { kind: 'addPick', index: at, row };
+  } else if (kv.values.addend !== undefined) {
+    const at = index(kv.values.addend);
+    if (at === null) return { ok: false, error: 'weave edit addend expects an index' };
+    const column = (kv.values.column ?? '').toUpperCase();
+    if (!/^[UD]+$/.test(column)) return { ok: false, error: 'weave edit addend needs column=U…/D…' };
+    patch = { kind: 'addEnd', index: at, column };
+  } else if (kv.values.removepick !== undefined) {
+    const pick = index(kv.values.removepick);
+    if (pick === null) return { ok: false, error: 'weave edit removepick expects a pick index' };
+    patch = { kind: 'removePick', pick };
+  } else if (kv.values.removeend !== undefined) {
+    const end = index(kv.values.removeend);
+    if (end === null) return { ok: false, error: 'weave edit removeend expects a base wire index' };
+    patch = { kind: 'removeEnd', end };
+  } else if (kv.values.removepath !== undefined) {
+    patch = { kind: 'removePath', additionId: kv.values.removepath };
+  }
+  if (!patch) {
+    return {
+      ok: false,
+      error: 'weave edit expects one of flip=, move=, base=, addpick=, addend=, removepick=, removeend=, removepath='
+    };
+  }
+  return { ok: true, command: { type: 'weave.setOverride', weaveId, patch } };
+}
+
+/** `weave generate|param|edit|resolve|reset|remove …` */
+function parseWeaveCommand(rest: string): WeaveCliResult | undefined {
+  const match = rest.trim().match(/^(\S+)(?:\s+([\s\S]*))?$/);
+  if (!match) return undefined;
+  const sub = match[1].toLowerCase();
+  const args = (match[2] ?? '').trim();
+  if (sub === 'generate' || sub === 'new') return parseWeaveGenerate(args);
+  if (sub === 'param' || sub === 'set') return parseWeaveParam(args);
+  if (sub === 'edit') return parseWeaveEdit(args);
+  if (sub === 'resolve' || sub === 'reset' || sub === 'remove' || sub === 'rm') {
+    const weaveId = args.split(/\s+/)[0];
+    if (!weaveId) return { ok: false, error: `weave ${sub} expects a weave id` };
+    if (sub === 'resolve') return { ok: true, command: { type: 'weave.resolve', weaveId } };
+    if (sub === 'reset') return { ok: true, command: { type: 'weave.resolve', weaveId, clearOverrides: true } };
+    return { ok: true, command: { type: 'weave.remove', weaveId } };
+  }
+  return undefined;
+}
+
+function parseKeyValues(input: string): { ok: true; values: Record<string, string> } | { ok: false; error: string } {
+  const values: Record<string, string> = {};
+  // Values may be quoted so they can carry spaces, e.g. name="Cuff weave".
+  const pattern = /([A-Za-z_]\w*)=(?:"([^"]*)"|'([^']*)'|(\S+))/g;
+  let consumed = 0;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(input)) !== null) {
+    const between = input.slice(consumed, match.index);
+    if (between.trim().length > 0) {
+      return { ok: false, error: `Expected key=value pairs, got: ${between.trim()}` };
+    }
+    const key = match[1].startsWith('raw_') || match[1].startsWith('derived_') ? match[1] : match[1].toLowerCase();
+    values[key] = match[2] ?? match[3] ?? match[4];
+    consumed = pattern.lastIndex;
+  }
+  const rest = input.slice(consumed);
+  if (rest.trim().length > 0) return { ok: false, error: `Expected key=value pairs, got: ${rest.trim()}` };
   if (Object.keys(values).length === 0) return { ok: false, error: 'Expected at least one key=value pair' };
   return { ok: true, values };
 }

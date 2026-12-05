@@ -1,0 +1,119 @@
+import type { SolvedWeave } from './geometry/solve';
+import { bendFactorOf } from './geometry/clearance';
+
+/**
+ * The bench paperwork for a woven panel: what to cut and what to do.
+ *
+ * Both are derived from the solved geometry, so they always describe the
+ * weave that is actually on screen.
+ */
+
+export interface WeaveCutListEntry {
+  /** Stable id so the list can be diffed between revisions. */
+  id: string;
+  role: 'base' | 'weft';
+  label: string;
+  wireDiameterMm: number;
+  /** Length to cut to — the longest strand of the group. */
+  lengthMm: number;
+  /** Shortest strand of the group; strands differ where the base wires ripple. */
+  minLengthMm: number;
+  count: number;
+}
+
+export interface WeaveAssemblyStep {
+  step: number;
+  title: string;
+  detail: string;
+  warning?: string;
+}
+
+const round = (value: number, decimals = 2): number => {
+  const factor = 10 ** decimals;
+  return Math.round(value * factor) / factor;
+};
+
+/** Group the strands into cut instructions. */
+export function weaveCutList(weave: SolvedWeave): WeaveCutListEntry[] {
+  const groups = new Map<string, WeaveCutListEntry & { min: number }>();
+  for (const strand of weave.strands) {
+    const length = round(strand.lengthMm);
+    const key = `${strand.role}:${strand.wireDiameterMm}`;
+    const existing = groups.get(key);
+    if (existing) {
+      existing.count += 1;
+      existing.lengthMm = Math.max(existing.lengthMm, length);
+      existing.min = Math.min(existing.min, length);
+      continue;
+    }
+    groups.set(key, {
+      id: key,
+      role: strand.role,
+      label: strand.role === 'base' ? 'Base (foundation) wire' : 'Weaving wire',
+      wireDiameterMm: strand.wireDiameterMm,
+      lengthMm: length,
+      minLengthMm: length,
+      min: length,
+      count: 1
+    });
+  }
+  return [...groups.values()]
+    .map(({ min, ...entry }) => ({ ...entry, minLengthMm: min }))
+    .sort((a, b) => (a.role === b.role ? a.lengthMm - b.lengthMm : a.role === 'base' ? -1 : 1));
+}
+
+/** The bench steps for weaving the panel. */
+export function weaveAssemblySteps(weave: SolvedWeave): WeaveAssemblyStep[] {
+  const cutList = weaveCutList(weave);
+  const base = cutList.find((entry) => entry.role === 'base');
+  const weft = cutList.find((entry) => entry.role === 'weft');
+  const steps: WeaveAssemblyStep[] = [];
+
+  let step = 1;
+  if (base) {
+    steps.push({
+      step: step++,
+      title: 'Cut the base wires',
+      detail: `Cut ${base.count} base wire${base.count === 1 ? '' : 's'} of Ø${base.wireDiameterMm} mm, each ${base.lengthMm.toFixed(1)} mm long.`
+    });
+  }
+  if (weft) {
+    const spread = weft.lengthMm - weft.minLengthMm;
+    steps.push({
+      step: step++,
+      title: 'Cut the weaving wire',
+      detail: `Cut ${weft.count} weaving wire${weft.count === 1 ? '' : 's'} of Ø${weft.wireDiameterMm} mm, each ${weft.lengthMm.toFixed(1)} mm long. The tie-off turns and tails are already included.${
+        spread > 0.05 ? ` The picks differ by up to ${spread.toFixed(1)} mm — cut them all to the longest and trim after weaving.` : ''
+      }`
+    });
+  }
+  steps.push({
+    step: step++,
+    title: 'Set the base wires',
+    detail: `Lay the base wires parallel and straight on a flat bench. They rest ${weave.baseGapMm.toFixed(2)} mm apart and open to ${weave.transitionGapMm.toFixed(2)} mm wherever the weaving wire dives between them.`
+  });
+  steps.push({
+    step: step++,
+    title: 'Tie on the first pick',
+    detail: 'Wrap the first weaving wire around the end base wire, then work across the panel following the draft: over where the cell is filled, under where it is open.'
+  });
+  steps.push({
+    step: step++,
+    title: 'Work the picks',
+    detail: `Beat each pick up against the previous one so the panel stays ${weave.pickSpacingMm.toFixed(2)} mm per pick. Keep an even pull — the weaving wire grips only when the base wires stay tight against each other.`,
+    warning: 'Never pull the weaving wire hard against the base wires: the wire kinks if it is bent too sharply.'
+  });
+  const bendFactor = bendFactorOf(weave.transitionRadiusMm, weft?.wireDiameterMm ?? 1);
+  steps.push({
+    step: step++,
+    title: 'Watch the dive',
+    detail: `Every time the weaving wire changes side it dives through the gap with a bend radius of ${weave.transitionRadiusMm.toFixed(2)} mm (${bendFactor.toFixed(2)}× the wire diameter). If the base wires do not open far enough the wire will crease — spread the pair by hand before pulling the pick through.`,
+    warning: bendFactor < 1.5 ? 'This bend is tight. Use a thinner weaving wire or leave more room between the base wires.' : undefined
+  });
+  steps.push({
+    step: step++,
+    title: 'Finish and trim',
+    detail: 'Wrap the last pick around the end base wire, pull the panel flat and trim the tails. Leave a little slack in the tails until the panel has relaxed.'
+  });
+  return steps;
+}

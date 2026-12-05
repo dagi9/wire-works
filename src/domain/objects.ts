@@ -3,6 +3,9 @@ import type { CalculationConfidence, FeatureReleaseLabel } from './confidence';
 import type { ComponentKind, ComponentObject } from './components';
 import type { ObjectId } from './ids';
 import type { CalibrationSet, WireBatch } from './material';
+import type { PatternId } from '../weave/patterns/library';
+import type { WeaveDiagnostic } from '../weave/matrix/rules';
+import type { WeaveOverrides, WeaveRecipe, WeaveStrandRecord } from '../weave/recipe';
 
 export interface SketchCurveRecord {
   id: ObjectId;
@@ -54,10 +57,20 @@ export interface WeaveObject {
   warpCount: number;
   weftCount: number;
   wireDiameterMm: number;
-  pattern: 'plain' | 'twill2';
+  pattern: PatternId;
   crossingIds: ObjectId[];
   crossings: Record<ObjectId, Crossing>;
   confidence: FeatureReleaseLabel;
+  /** Version 2 of the weave engine: a parametric recipe plus solved strands. */
+  version?: 2;
+  /** The parametric recipe the weave was built from. */
+  recipe?: WeaveRecipe;
+  /** Hand-made changes on top of the recipe. */
+  overrides?: WeaveOverrides;
+  /** The solved 3D strands. */
+  strands?: WeaveStrandRecord[];
+  /** Problems found while solving. */
+  diagnostics?: WeaveDiagnostic[];
 }
 
 /**

@@ -13,11 +13,13 @@ import { ArrangePanel } from './ArrangePanel';
 import { makeStrandFromSelection } from './makeStrand';
 import { VIEW_PRESETS, type ViewPreset } from './viewPresets';
 import { projectCurves, boundsOfCurves, type RenderedCurve } from './sketchGeometry';
+import { projectWeaves } from './weaveRendering';
 import { projectComponents } from './componentRendering';
 import { isComponentObject, type ComponentObject } from '../domain/components';
 import { groupObjects, isEntityHidden, isGroupObject } from '../domain/groups';
 import { panelsFor, registerPanel } from './panels/registry';
 import { componentPanel } from './panels/componentPanel';
+import { weavePanel } from './panels/weavePanel';
 import { designHealthPanel } from './panels/designHealthPanel';
 import { relationPanel } from './panels/relationPanel';
 import { groupPanel } from './panels/groupPanel';
@@ -27,6 +29,7 @@ import { runMakeability } from '../domain/makeability';
 import { DEFAULT_VIEW } from './canvas/viewTransform';
 
 registerPanel(componentPanel);
+registerPanel(weavePanel);
 registerPanel(designHealthPanel);
 registerPanel(relationPanel);
 registerPanel(groupPanel);
@@ -39,7 +42,7 @@ import { requiresPhysicalTest } from '../domain/confidence';
 import { massPerMeterPrediction, minimumBendRadiusPrediction, wireCutLengthPrediction } from '../domain/wireMechanics';
 import { createExportManifest } from '../export/manifest';
 import { svgDocumentForProject } from '../export/svg';
-import { csvJigSchedule, stlAsciiFromProject, stepAp242Bytes } from '../export/interchange';
+import { csvJigSchedule, csvWeaveCutList, stlAsciiFromProject, stepAp242Bytes } from '../export/interchange';
 import { dxfFromProject } from '../export/dxf';
 import { jobManager } from '../platform/jobs';
 import { parseSvg } from './svgImport';
@@ -93,6 +96,13 @@ export function App() {
   );
   // E24: a hidden group hides its members on the canvas (the document keeps them).
   const curves = useMemo(() => projectCurves(sketches).filter((c) => !isEntityHidden(project, c.id)), [sketches, project]);
+  const weaves = useMemo(
+    () =>
+      projectWeaves(project.objectIds.map((id) => project.objects[id]).filter(Boolean)).filter(
+        (w) => !isEntityHidden(project, w.id)
+      ),
+    [project.objects, project.objectIds, project]
+  );
   const components = useMemo(
     () =>
       projectComponents(project.objectIds.map((id) => project.objects[id]).filter(Boolean)).filter(
@@ -258,6 +268,16 @@ export function App() {
         </button>
         <button
           onClick={() => {
+            const fileName = `${project.name.replace(/\s+/g, '-').toLowerCase()}-weave-cut-list.csv`;
+            downloadText(fileName, csvWeaveCutList(project), 'text/csv');
+            dispatchCommand({ type: 'export.add', projectId: project.id, manifest: createExportManifest('csv', fileName, project), at: new Date().toISOString() });
+          }}
+          title="Cut list of every woven panel: wire diameter and length per strand"
+        >
+          Export weave cut list
+        </button>
+        <button
+          onClick={() => {
             const fileName = `${project.name.replace(/\s+/g, '-').toLowerCase()}.stl`;
             downloadText(fileName, stlAsciiFromProject(project, wireDiameterMm), 'model/stl');
             dispatchCommand({
@@ -308,7 +328,7 @@ export function App() {
         <button onClick={() => runCommandLine(`ring finger=17 wire=${wireDiameterMm} jig=true${materialBatch ? ` material=${materialBatch.id}` : ''}`)}>Ring</button>
         <button onClick={() => runCommandLine(`pendant width=30 height=40 bail=6 corner=5 wire=${wireDiameterMm}${materialBatch ? ` material=${materialBatch.id}` : ''}`)}>Pendant</button>
         <button onClick={() => runCommandLine(`cuff wrist=60 wire=${wireDiameterMm} gapDeg=45 jig=true${materialBatch ? ` material=${materialBatch.id}` : ''}`)}>Cuff</button>
-        <button onClick={() => runCommandLine(`weave width=40 height=20 warp=8 weft=6 wire=${wireDiameterMm} pattern=twill2 name=Cuff weave`)}>Weave</button>
+        <button onClick={() => runCommandLine(`weave width=40 height=30 warp=8 weft=6 wire=${wireDiameterMm} base=1 weaveWire=0.8 pattern=twill2 name="Cuff weave"`)}>Weave</button>
         <label className="row" style={{ margin: 0 }}>
           <span style={{ color: 'var(--muted)' }}>Import</span>
           <input type="file" accept=".json,application/json" onChange={(e) => e.target.files?.[0] && importJson(e.target.files[0])} />
@@ -517,12 +537,19 @@ export function App() {
             <button title="Keyboard shortcuts (?)" onClick={() => openHelp('shortcuts')}>?</button>
           </div>
           {viewMode === '2d' ? (
-            <SketchView curves={curves} components={components} findings={findings} onOpenGuide={() => openHelp('quick-start')} />
+            <SketchView
+              curves={curves}
+              components={components}
+              weaves={weaves}
+              findings={findings}
+              onOpenGuide={() => openHelp('quick-start')}
+            />
           ) : (
             <div className="viewport-3d">
               <React.Suspense fallback={<div className="placeholder">Loading 3D viewport…</div>}>
                 <Viewport3D
                   curves={curves}
+                  weaves={weaves}
                   wireDiameterMm={wireDiameterMm}
                   selectedCurveId={primaryCurveId}
                   viewPreset={viewPreset}
