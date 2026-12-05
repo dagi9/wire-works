@@ -25,6 +25,8 @@ export interface SketchObject {
   curveIds: ObjectId[];
   curves: Record<ObjectId, SketchCurveRecord>;
   confidence: FeatureReleaseLabel;
+  /** Set on a mirrored copy: the sketch this one was mirrored from. */
+  mirroredFrom?: ObjectId;
 }
 
 export interface StrandObject {
@@ -71,9 +73,36 @@ export interface WeaveObject {
   diagnostics?: WeaveDiagnostic[];
 }
 
-export type DomainObject = SketchObject | StrandObject | WeaveObject | ComponentObject;
+/**
+ * E24 — a group of objects.
+ *
+ * A group is organisational, not transform-bearing (roadmap decision): it
+ * carries a name, its membership and the two flags a maker needs while working
+ * (hidden, locked). A group whose members are wire paths is a *named wire
+ * section* (`earring hook`, `stone frame`, `bail`) — the unit of the cut list.
+ */
+export interface GroupObject {
+  type: 'group';
+  id: ObjectId;
+  name: string;
+  /**
+   * The members of the group. A member id points at a document object (a
+   * component, a sketch, a strand) or at a curve inside a sketch — a wire
+   * section holds curves.
+   */
+  memberIds: ObjectId[];
+  /** Nested groups. */
+  childGroupIds: ObjectId[];
+  /** A hidden group stays in the document but is not rendered or picked. */
+  visible?: boolean;
+  /** A locked group cannot be selected or edited, but stays visible. */
+  locked?: boolean;
+  confidence: FeatureReleaseLabel;
+}
 
-export type FeatureKind = 'sketch' | 'strand' | 'jig' | 'weave' | ComponentKind;
+export type DomainObject = SketchObject | StrandObject | WeaveObject | ComponentObject | GroupObject;
+
+export type FeatureKind = 'sketch' | 'strand' | 'jig' | 'weave' | 'group' | ComponentKind;
 
 export interface Feature {
   id: ObjectId;
@@ -85,22 +114,143 @@ export interface Feature {
   calculationConfidence?: CalculationConfidence;
 }
 
+/**
+ * E25 — the role of a jig peg.
+ *
+ * The first five roles are ours: a peg that forms a smooth bend (`form`), a
+ * peg that forms a sharp corner (`corner`), a peg that holds the wire
+ * (`anchor`), a post the wire wraps around (`wrapPost`) and a seat for a
+ * stone or a bead (`mandrel`). `stop` and `depth` are the workshop roles: a
+ * wire stop and a depth gauge next to a wrap.
+ *
+ * The prototype's eight roles are kept so an old jig document still loads;
+ * `mapPrototypePegRole` maps them onto ours.
+ */
+export type PegRole =
+  | 'form'
+  | 'corner'
+  | 'anchor'
+  | 'wrapPost'
+  | 'mandrel'
+  | 'stop'
+  | 'depth'
+  | 'pivot'
+  | 'tension'
+  | 'registration'
+  | 'clamp'
+  | 'gauge';
+
+export const PEG_ROLES: readonly PegRole[] = [
+  'form',
+  'corner',
+  'anchor',
+  'wrapPost',
+  'mandrel',
+  'stop',
+  'depth',
+  'pivot',
+  'tension',
+  'registration',
+  'clamp',
+  'gauge'
+];
+
+/** The roles the v2 planner emits (the prototype roles are read-only history). */
+export type PlannedPegRole = 'form' | 'corner' | 'anchor' | 'wrapPost' | 'mandrel' | 'stop' | 'depth';
+
+/** Map a prototype peg role onto ours. */
+export function mapPrototypePegRole(role: string): PlannedPegRole {
+  switch (role) {
+    case 'pivot':
+    case 'tension':
+      return 'form';
+    case 'registration':
+      return 'anchor';
+    case 'clamp':
+      return 'stop';
+    case 'gauge':
+      return 'depth';
+    case 'mandrel':
+      return 'mandrel';
+    case 'stop':
+      return 'stop';
+    case 'anchor':
+      return 'anchor';
+    default:
+      return 'form';
+  }
+}
+
+/** Is this string a known peg role? */
+export function isPegRole(value: unknown): value is PegRole {
+  return typeof value === 'string' && (PEG_ROLES as readonly string[]).includes(value);
+}
+
 export interface Peg {
   id: ObjectId;
-  role: string;
+  role: PegRole;
   xMm: number;
   yMm: number;
   diameterMm: number;
   exposedLengthMm: number;
   cutLengthMm: number;
+  /** E25: the wire path this peg belongs to. */
+  sourceCurveId?: ObjectId;
+  /** E25: the position along that path (0…1). */
+  curveT?: number;
+  /** E25: the radius of the bend this peg forms (mm). */
+  bendRadiusMm?: number;
+  /** E25: the corner angle this peg forms (degrees). */
+  angleDeg?: number;
+  /** E25: why this peg is on the board, in the words of the maker. */
+  purposeNote?: string;
+  /** E25: the peg exists only to host a bench step (a wrap, a closure). */
+  requiresBenchWork?: boolean;
 }
+
+/**
+ * E25 — a bench step: work that happens at the bench and not on the peg board.
+ * The step carries the reason and the confidence of the rule that produced it.
+ */
+export interface BenchStep {
+  id: ObjectId;
+  /** The order of the step inside the bench work. */
+  seq: number;
+  /** The short name of the step ("Close the jump ring"). */
+  title: string;
+  /** What the maker does, in one sentence. */
+  description: string;
+  /** The reason this step is needed. */
+  reason: string;
+  /** The object the step belongs to (a group, a curve or a component). */
+  subjectId?: ObjectId;
+  /** The confidence of the rule that produced the step. */
+  confidence: 'Heuristic' | 'Exact' | 'Measured';
+  /** The maker can switch the step off (D5). */
+  overridden?: boolean;
+}
+
+/** The tool a jig operation uses. The bench tools arrive with E25. */
+export type JigTool =
+  | 'drill'
+  | 'saw'
+  | 'hammer'
+  | 'pliers'
+  | 'hand-form'
+  | 'mandrel'
+  | 'solder'
+  | 'loop-closers'
+  | 'flush-cutter'
+  | 'pin-vise';
 
 export interface JigOperation {
   id: ObjectId;
   seq: number;
   description: string;
-  tool: 'drill' | 'saw' | 'hammer' | 'pliers' | 'hand-form';
+  tool: JigTool;
   pegIds?: ObjectId[];
+  /** E25: the bench steps that happen at this point of the sequence. */
+  benchStepIds?: ObjectId[];
 }
 
 export interface JigBoard {
@@ -114,6 +264,14 @@ export interface JigBoard {
   pegIds: ObjectId[];
   pegs: Record<ObjectId, Peg>;
   operations: JigOperation[];
+  /** E25: the bench work of the piece, merged into the operation sequence. */
+  benchSteps?: BenchStep[];
+  /** E25: the material of the board ("MDF", "steel", "printed"). */
+  boardMaterial?: string;
+  /** E25: the jig generator that produced this board ("v1" or "v2"). */
+  generator?: 'v1' | 'v2';
+  /** E25: the warnings of the board layout (pegs too close, a peg the material cannot hold). */
+  warnings?: string[];
   confidence: FeatureReleaseLabel;
 }
 

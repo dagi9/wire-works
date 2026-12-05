@@ -133,3 +133,44 @@ export function wireCutLengthPrediction(curveLengthMm: number, trimAllowanceMm =
     note: allowance === 0 ? 'Analytic centreline length' : 'Centreline length plus heuristic trim allowance; test piece required for the allowance'
   };
 }
+
+/** Turns used by a P-loop, eye-loop or wrapped loop (workshop rule: 3–4 turns). */
+export const WRAP_TURN_MIN = 3;
+export const WRAP_TURN_MAX = 4;
+export const DEFAULT_WRAP_TURNS = WRAP_TURN_MIN;
+
+function wrapTurns(turns: number): number {
+  if (!Number.isFinite(turns) || turns < 1) throw new Error('Wrap turns must be a positive finite number');
+  return turns;
+}
+
+/**
+ * Wire consumed by a wrap around a post of `postDiameterMm` (mm).
+ *
+ * One turn of wire around a post wraps the post *and* the wire itself, so the
+ * path length of a turn is π × (post Ø + wire Ø). `postDiameterMm` defaults to
+ * the wire diameter, which is the case of a wrap around its own stem.
+ */
+export function wrapAllowanceMm(wireDiameterMm: number, postDiameterMm = wireDiameterMm, turns = DEFAULT_WRAP_TURNS): number {
+  if (!Number.isFinite(wireDiameterMm) || wireDiameterMm <= 0) throw new Error('Wire diameter must be a positive finite number');
+  if (!Number.isFinite(postDiameterMm) || postDiameterMm <= 0) throw new Error('Post diameter must be a positive finite number');
+  return wrapTurns(turns) * Math.PI * (postDiameterMm + wireDiameterMm);
+}
+
+/**
+ * The same wrap allowance as a prediction, so the UI can label its confidence.
+ * The number is analytic geometry, but the number of turns is a workshop rule.
+ */
+export function wrapAllowancePrediction(
+  wireDiameterMm: number,
+  postDiameterMm = wireDiameterMm,
+  turns = DEFAULT_WRAP_TURNS
+): Prediction {
+  const value = wrapAllowanceMm(wireDiameterMm, postDiameterMm, turns);
+  return {
+    value,
+    unit: 'mm',
+    confidence: 'Heuristic',
+    note: `Analytic length of ${turns} wrap turn(s) around a Ø${postDiameterMm.toFixed(2)} mm post (workshop rule: ${WRAP_TURN_MIN}–${WRAP_TURN_MAX} turns); confirm on a test piece`
+  };
+}

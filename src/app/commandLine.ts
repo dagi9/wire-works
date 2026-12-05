@@ -113,6 +113,34 @@ export function parseCommandLine(input: string, now = new Date().toISOString()):
     };
   }
 
+  const paramSetMatch = text.match(/^param\s+set\s+([A-Za-z_]\w*)\s*=\s*(.+)$/i);
+  if (paramSetMatch) {
+    return {
+      ok: true,
+      at,
+      command: { type: 'parameter.set', name: paramSetMatch[1], expression: paramSetMatch[2].trim() } as any
+    };
+  }
+
+  const paramRemoveMatch = text.match(/^param\s+remove\s+([A-Za-z_]\w*)$/i);
+  if (paramRemoveMatch) {
+    return { ok: true, at, command: { type: 'parameter.remove', name: paramRemoveMatch[1] } as any };
+  }
+
+  const relationResult = parseRelationCommand(text);
+  if (relationResult) {
+    return relationResult.ok
+      ? { ok: true, command: relationResult.command, at }
+      : { ok: false, error: relationResult.error, at };
+  }
+
+  const groupResult = parseGroupCommand(text);
+  if (groupResult) {
+    return groupResult.ok
+      ? { ok: true, command: groupResult.command, at }
+      : { ok: false, error: groupResult.error, at };
+  }
+
   const materialMatch = text.match(/^material\s+(.+)$/i);
   if (materialMatch) {
     const kv = parseKeyValues(materialMatch[1]);
@@ -128,6 +156,9 @@ export function parseCommandLine(input: string, now = new Date().toISOString()):
     }
     if (!['bare', 'coated'].includes(surface)) return { ok: false, error: `Unsupported surface: ${surface}`, at };
     const nominal = Number(kv.values.nominal);
+    if (kv.values.stock !== undefined && !(Number(kv.values.stock) > 0)) {
+      return { ok: false, error: 'material stock must be a positive length in millimetres', at };
+    }
     const batch = {
       supplier: kv.values.supplier!,
       productName: kv.values.product!,
@@ -139,6 +170,7 @@ export function parseCommandLine(input: string, now = new Date().toISOString()):
       measuredDiameterMm: kv.values.measured !== undefined ? Number(kv.values.measured) : undefined,
       ovalityMm: kv.values.ovality !== undefined ? Number(kv.values.ovality) : undefined,
       measuredMassPerMeterG: kv.values.mass !== undefined ? Number(kv.values.mass) : undefined,
+      stockLengthMm: kv.values.stock !== undefined ? Number(kv.values.stock) : undefined,
       coating: kv.values.coating,
       purchasedAt: kv.values.purchasedAt,
       notes: kv.values.notes
@@ -345,6 +377,52 @@ export function parseCommandLine(input: string, now = new Date().toISOString()):
   const releaseMatch = text.match(/^release\s+(feat_\S+)\s+(Preview|ManufacturingValidated)$/i);
   if (releaseMatch) {
     return { ok: true, at, command: { type: 'feature.setReleaseLabel', featureId: releaseMatch[1], label: releaseMatch[2] as any } as any };
+  }
+
+  // E25: `jig v2` — the smart jig: peg roles, bench work, the derived
+  // operation sequence and the cut list by named section. The check comes
+  // before the plain `jig` verb, which would read "v2" as a name.
+  const jigV2Match = text.match(/^jig\s+v2(?:\s+(.*))?$/i);
+  if (jigV2Match) {
+    const rest = (jigV2Match[1] ?? '').trim();
+    const tokens = rest ? rest.split(/\s+/) : [];
+    let sketchId = ACTIVE;
+    let name: string | undefined;
+    const options: Record<string, string> = {};
+    for (const token of tokens) {
+      const keyValue = token.match(/^([a-zA-Z]+)=(.+)$/);
+      if (keyValue) {
+        options[keyValue[1].toLowerCase()] = keyValue[2];
+        continue;
+      }
+      if (token.startsWith('sk_')) sketchId = token;
+      else name = name ? `${name} ${token}` : token;
+    }
+    const wireDiameterMm = options.wire ? Number(options.wire) : undefined;
+    const minBendRadiusMm = options.radius ? Number(options.radius) : undefined;
+    if (options.wire !== undefined && (!Number.isFinite(wireDiameterMm!) || wireDiameterMm! <= 0)) {
+      return { ok: false, error: 'jig v2 wire= needs a positive diameter in mm', at };
+    }
+    if (options.radius !== undefined && (!Number.isFinite(minBendRadiusMm!) || minBendRadiusMm! <= 0)) {
+      return { ok: false, error: 'jig v2 radius= needs a positive radius in mm', at };
+    }
+    const material = options.material?.toLowerCase();
+    if (material !== undefined && !['mdf', 'steel', 'printed'].includes(material)) {
+      return { ok: false, error: 'jig v2 material= must be MDF, steel or printed', at };
+    }
+    return {
+      ok: true,
+      at,
+      command: {
+        type: 'jig.generate',
+        sketchId,
+        name,
+        mode: 'v2',
+        wireDiameterMm,
+        minBendRadiusMm,
+        boardMaterial: material ? (material as 'MDF' | 'steel' | 'printed') : undefined
+      } as any
+    };
   }
 
   const jigMatch = text.match(/^jig(?:\s+(.+))?$/i);
@@ -625,6 +703,212 @@ function parseComponentCommand(text: string): ParseResult | undefined {
   }
 
   return undefined;
+}
+
+/**
+ * E23 relation verbs: `relation wrap|tangent|concentric|symmetric|offset|length`
+ * and `relation remove`. The ids are the object ids of the driver and target;
+ * the sketch of a curve is resolved by the command layer.
+ */
+function parseRelationCommand(text: string): ParseResult | undefined {
+  const match = text.match(/^relation\s+(\S+)(?:\s+(.*))?$/i);
+  if (!match) return undefined;
+  const verb = match[1].toLowerCase();
+  const rest = (match[2] ?? '').trim();
+
+  if (verb === 'remove' || verb === 'delete' || verb === 'rm') {
+    if (!rest) return { ok: false, error: 'relation remove needs a relation id' };
+    return { ok: true, command: { type: 'relation.remove', relationId: rest.split(/\s+/)[0] } as any };
+  }
+
+  const tokens = rest.split(/\s+/).filter(Boolean);
+  const options: Record<string, string> = {};
+  const ids: string[] = [];
+  for (const token of tokens) {
+    const option = token.match(/^([A-Za-z_]\w*)=(.*)$/);
+    if (option) options[option[1].toLowerCase()] = option[2];
+    else ids.push(token);
+  }
+
+  if (verb === 'wrap' || verb === 'tangent') {
+    if (ids.length !== 2) return { ok: false, error: `relation ${verb} needs a component id and a curve id` };
+    const clearanceMm = options.clearance === undefined ? undefined : Number(options.clearance);
+    if (clearanceMm !== undefined && (!Number.isFinite(clearanceMm) || clearanceMm < 0)) {
+      return { ok: false, error: 'relation clearance must be a non-negative number' };
+    }
+    const wireDiameterMm = options.wire === undefined ? undefined : Number(options.wire);
+    if (wireDiameterMm !== undefined && (!Number.isFinite(wireDiameterMm) || wireDiameterMm <= 0)) {
+      return { ok: false, error: 'relation wire must be a positive number' };
+    }
+    const cornerRadiusMm = options.corner === undefined ? undefined : Number(options.corner);
+    if (cornerRadiusMm !== undefined && (!Number.isFinite(cornerRadiusMm) || cornerRadiusMm <= 0)) {
+      return { ok: false, error: 'relation corner must be a positive number' };
+    }
+    if (verb === 'wrap') {
+      if (wireDiameterMm === undefined) {
+        return { ok: false, error: 'relation wrap needs wire=<diameter in mm>' };
+      }
+      return {
+        ok: true,
+        command: {
+          type: 'relation.add',
+          relation: {
+            type: 'wrapAround',
+            driver: { kind: 'component', id: ids[0] },
+            target: { kind: 'curve', id: ids[1] },
+            clearanceMm: clearanceMm ?? 0.2,
+            wireDiameterMm,
+            cornerRadiusMm
+          }
+        } as any
+      };
+    }
+    return {
+      ok: true,
+      command: {
+        type: 'relation.add',
+        relation: {
+          type: 'tangentTo',
+          driver: { kind: 'component', id: ids[0] },
+          target: { kind: 'curve', id: ids[1] },
+          clearanceMm: clearanceMm ?? 0
+        }
+      } as any
+    };
+  }
+
+  if (verb === 'concentric' || verb === 'symmetric') {
+    if (ids.length !== 2) return { ok: false, error: `relation ${verb} needs two object ids` };
+    if (verb === 'concentric') {
+      return {
+        ok: true,
+        command: {
+          type: 'relation.add',
+          relation: {
+            type: 'concentricWith',
+            driver: { kind: 'component', id: ids[0] },
+            target: { kind: 'component', id: ids[1] }
+          }
+        } as any
+      };
+    }
+    const axis = (options.axis ?? 'x').toLowerCase();
+    if (!['x', 'y'].includes(axis)) return { ok: false, error: 'relation symmetric axis must be x or y' };
+    return {
+      ok: true,
+      command: {
+        type: 'relation.add',
+        relation: {
+          type: 'symmetricTo',
+          driver: { kind: 'curve', id: ids[0] },
+          target: { kind: 'curve', id: ids[1] },
+          axis: axis as 'x' | 'y'
+        }
+      } as any
+    };
+  }
+
+  if (verb === 'offset') {
+    if (ids.length < 2) return { ok: false, error: 'relation offset needs two curve ids' };
+    const distanceMm = Number(ids[2]);
+    if (!Number.isFinite(distanceMm) || distanceMm === 0) {
+      return { ok: false, error: 'relation offset needs a non-zero distance in millimetres' };
+    }
+    return {
+      ok: true,
+      command: {
+        type: 'relation.add',
+        relation: {
+          type: 'offsetFrom',
+          driver: { kind: 'curve', id: ids[0] },
+          target: { kind: 'curve', id: ids[1] },
+          distanceMm
+        }
+      } as any
+    };
+  }
+
+  if (verb === 'length' || verb === 'lengthequals') {
+    if (ids.length !== 2) return { ok: false, error: `relation ${verb} needs two curve ids` };
+    return {
+      ok: true,
+      command: {
+        type: 'relation.add',
+        relation: {
+          type: 'lengthEquals',
+          driver: { kind: 'curve', id: ids[0] },
+          target: { kind: 'curve', id: ids[1] }
+        }
+      } as any
+    };
+  }
+
+  return { ok: false, error: `Unknown relation verb: ${match[1]}. Use wrap, tangent, concentric, symmetric, offset, length or remove` };
+}
+
+/**
+ * E24 group verbs: `group add|rename|lock|unlock|hide|show|delete|join|leave`.
+ * The ids are the object ids of the members; the group id is the id of the
+ * group object.
+ */
+function parseGroupCommand(text: string): ParseResult | undefined {
+  const match = text.match(/^group\s+(\S+)(?:\s+(.*))?$/i);
+  if (!match) return undefined;
+  const verb = match[1].toLowerCase();
+  const rest = (match[2] ?? '').trim();
+  const tokens = rest.split(/\s+/).filter(Boolean);
+
+  if (verb === 'add' || verb === 'new') {
+    if (tokens.length === 0) return { ok: false, error: 'group add needs a name' };
+    const name = tokens[0];
+    return {
+      ok: true,
+      command: { type: 'group.add', name, memberIds: tokens.slice(1) } as any
+    };
+  }
+  if (verb === 'rename') {
+    if (tokens.length < 2) return { ok: false, error: 'group rename needs a group id and a name' };
+    return {
+      ok: true,
+      command: { type: 'group.rename', groupId: tokens[0], name: tokens.slice(1).join(' ') } as any
+    };
+  }
+  if (verb === 'lock' || verb === 'unlock') {
+    if (tokens.length < 1) return { ok: false, error: `group ${verb} needs a group id` };
+    return {
+      ok: true,
+      command: { type: 'group.setLocked', groupId: tokens[0], locked: verb === 'lock' } as any
+    };
+  }
+  if (verb === 'hide' || verb === 'show') {
+    if (tokens.length < 1) return { ok: false, error: `group ${verb} needs a group id` };
+    return {
+      ok: true,
+      command: { type: 'group.setVisible', groupId: tokens[0], visible: verb === 'show' } as any
+    };
+  }
+  if (verb === 'delete' || verb === 'remove' || verb === 'rm') {
+    if (tokens.length < 1) return { ok: false, error: 'group delete needs a group id' };
+    return { ok: true, command: { type: 'group.delete', groupId: tokens[0] } as any };
+  }
+  if (verb === 'join' || verb === 'addmembers') {
+    if (tokens.length < 2) return { ok: false, error: `group ${verb} needs a group id and member ids` };
+    return {
+      ok: true,
+      command: { type: 'group.addMembers', groupId: tokens[0], memberIds: tokens.slice(1) } as any
+    };
+  }
+  if (verb === 'leave' || verb === 'removemembers') {
+    if (tokens.length < 2) return { ok: false, error: `group ${verb} needs a group id and member ids` };
+    return {
+      ok: true,
+      command: { type: 'group.removeMembers', groupId: tokens[0], memberIds: tokens.slice(1) } as any
+    };
+  }
+  return {
+    ok: false,
+    error: `Unknown group verb: ${match[1]}. Use add, rename, lock, unlock, hide, show, join, leave or delete`
+  };
 }
 
 /** Sub-commands of `weave …` on the command line. */

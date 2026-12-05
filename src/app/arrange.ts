@@ -1,4 +1,8 @@
 import type { RenderedCurve } from './sketchGeometry';
+import type { RenderedComponent } from './componentRendering';
+import type { Project } from '../domain/project';
+import type { GroupObject } from '../domain/objects';
+import { groupCurveIds, groupComponentIds } from '../domain/groups';
 
 export interface BBox {
   minX: number;
@@ -88,5 +92,99 @@ export function distributeDeltas(curves: RenderedCurve[], axis: 'h' | 'v'): { id
     const target = first + i * step;
     const delta = target - entry.center;
     return axis === 'h' ? { id: entry.id, dx: delta, dy: 0 } : { id: entry.id, dx: 0, dy: delta };
+  });
+}
+
+/**
+ * E24 — the bounding box of a group.
+ *
+ * The box is the box of its members (wire paths and parts), so a group can be
+ * aligned, distributed or rotated as one unit.
+ */
+export function groupBBox(
+  project: Project,
+  group: GroupObject,
+  curves: RenderedCurve[],
+  components: RenderedComponent[]
+): BBox {
+  const curveIds = new Set(groupCurveIds(project, group));
+  const componentIds = new Set(groupComponentIds(project, group));
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const curve of curves) {
+    if (!curveIds.has(curve.id)) continue;
+    const b = bboxOf(curve);
+    minX = Math.min(minX, b.minX);
+    minY = Math.min(minY, b.minY);
+    maxX = Math.max(maxX, b.maxX);
+    maxY = Math.max(maxY, b.maxY);
+  }
+  for (const component of components) {
+    if (!componentIds.has(component.id)) continue;
+    minX = Math.min(minX, component.bounds.minX);
+    minY = Math.min(minY, component.bounds.minY);
+    maxX = Math.max(maxX, component.bounds.maxX);
+    maxY = Math.max(maxY, component.bounds.maxY);
+  }
+  if (!Number.isFinite(minX)) return { minX: 0, minY: 0, maxX: 0, maxY: 0 };
+  return { minX, minY, maxX, maxY };
+}
+
+/** E24 — the translations that align a set of groups. */
+export function alignGroupDeltas(
+  groups: { groupId: string; box: BBox }[],
+  mode: AlignMode
+): { groupId: string; dx: number; dy: number }[] {
+  if (groups.length === 0) return [];
+  const box = groups
+    .map((entry) => entry.box)
+    .reduce((acc, b) => ({
+      minX: Math.min(acc.minX, b.minX),
+      minY: Math.min(acc.minY, b.minY),
+      maxX: Math.max(acc.maxX, b.maxX),
+      maxY: Math.max(acc.maxY, b.maxY)
+    }));
+  const centerX = (box.minX + box.maxX) / 2;
+  const centerY = (box.minY + box.maxY) / 2;
+  return groups.map((entry) => {
+    const b = entry.box;
+    const cx = (b.minX + b.maxX) / 2;
+    const cy = (b.minY + b.maxY) / 2;
+    switch (mode) {
+      case 'left':
+        return { groupId: entry.groupId, dx: box.minX - b.minX, dy: 0 };
+      case 'right':
+        return { groupId: entry.groupId, dx: box.maxX - b.maxX, dy: 0 };
+      case 'hcenter':
+        return { groupId: entry.groupId, dx: centerX - cx, dy: 0 };
+      case 'top':
+        return { groupId: entry.groupId, dx: 0, dy: box.maxY - b.maxY };
+      case 'bottom':
+        return { groupId: entry.groupId, dx: 0, dy: box.minY - b.minY };
+      case 'vcenter':
+        return { groupId: entry.groupId, dx: 0, dy: centerY - cy };
+    }
+  });
+}
+
+/** E24 — equal centre spacing of a set of groups along an axis. */
+export function distributeGroupDeltas(
+  groups: { groupId: string; box: BBox }[],
+  axis: 'h' | 'v'
+): { groupId: string; dx: number; dy: number }[] {
+  if (groups.length < 3) return groups.map((entry) => ({ groupId: entry.groupId, dx: 0, dy: 0 }));
+  const withCenter = groups.map((entry) => ({
+    groupId: entry.groupId,
+    center: axis === 'h' ? (entry.box.minX + entry.box.maxX) / 2 : (entry.box.minY + entry.box.maxY) / 2
+  }));
+  withCenter.sort((a, b) => a.center - b.center);
+  const first = withCenter[0].center;
+  const last = withCenter[withCenter.length - 1].center;
+  const step = (last - first) / (withCenter.length - 1);
+  return withCenter.map((entry, i) => {
+    const delta = first + i * step - entry.center;
+    return axis === 'h' ? { groupId: entry.groupId, dx: delta, dy: 0 } : { groupId: entry.groupId, dx: 0, dy: delta };
   });
 }

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import type { Command } from '../../document/commands';
+import type { CheckFinding } from '../../domain/makeability';
 import type { ObjectId } from '../../domain/ids';
 import type { Project } from '../../domain/project';
 import type { RenderedComponent } from '../componentRendering';
@@ -22,6 +23,12 @@ export interface PanelContext {
   selectedIds: ObjectId[];
   /** Returns false when the command was rejected (the reason lands in the status bar). */
   dispatchCommand: (command: Command) => boolean;
+  /** E22: makeability findings of the current project (advisory by default). */
+  findings: CheckFinding[];
+  /** Selects the entity a finding points at (curve, component, sketch or jig). */
+  selectEntity: (id: ObjectId) => void;
+  /** E24: sets the selection (a group panel selects a whole group). */
+  setSelection: (ids: ObjectId[]) => void;
 }
 
 export interface PanelDefinition {

@@ -1,5 +1,6 @@
 import { sampleCurve, type CurveSegment } from '../geometry/curves';
 import { segmentEndpoints } from '../geometry/curveEdit';
+import { ellipsePolygon, rectanglePolygon } from '../geometry/polygon';
 import type { FeatureReleaseLabel } from './confidence';
 import type { ObjectId } from './ids';
 import type { Vec2 } from '../math/vector';
@@ -68,6 +69,8 @@ export interface ComponentBase {
   outline?: ComponentOutline;
   /** Hidden components stay in the document but are not rendered or picked. */
   visible?: boolean;
+  /** E23: field bindings — component field -> project parameter name. */
+  parameterRefs?: Record<string, string>;
   confidence: FeatureReleaseLabel;
 }
 
@@ -178,6 +181,8 @@ export type ComponentUpdate =
       facetCount?: number;
       settingType?: StoneSettingType;
       visible?: boolean;
+      /** E23: field bindings — component field -> project parameter name. */
+      parameterRefs?: Record<string, string>;
     }
   | {
       kind: 'bead';
@@ -188,6 +193,8 @@ export type ComponentUpdate =
       material?: string;
       opacity?: number;
       visible?: boolean;
+      /** E23: field bindings — component field -> project parameter name. */
+      parameterRefs?: Record<string, string>;
     }
   | {
       kind: 'resin';
@@ -199,6 +206,8 @@ export type ComponentUpdate =
       layerCount?: number;
       cureSchedule?: CureStep[];
       visible?: boolean;
+      /** E23: field bindings — component field -> project parameter name. */
+      parameterRefs?: Record<string, string>;
     }
   | {
       kind: 'finding';
@@ -209,6 +218,8 @@ export type ComponentUpdate =
       lengthMm?: number;
       holeDiameterMm?: number;
       visible?: boolean;
+      /** E23: field bindings — component field -> project parameter name. */
+      parameterRefs?: Record<string, string>;
     };
 
 export interface ComponentBoundsMm {
@@ -235,6 +246,59 @@ export function isComponentObject(value: unknown): value is ComponentObject {
 
 export function componentKind(component: ComponentObject): ComponentKind {
   return component.type;
+}
+
+/**
+ * E24: the spec that recreates a component.
+ *
+ * A copied group has to carry its parts with it, so the clipboard needs the
+ * inverse of `component.add`: a spec that describes the same part.
+ */
+export function componentSpecFrom(component: ComponentObject): ComponentSpec {
+  switch (component.type) {
+    case 'stone':
+      return {
+        kind: 'stone',
+        name: component.name,
+        position: { ...component.position },
+        widthMm: component.widthMm,
+        heightMm: component.heightMm,
+        depthMm: component.depthMm,
+        facetCount: component.facetCount,
+        settingType: component.settingType
+      };
+    case 'bead':
+      return {
+        kind: 'bead',
+        name: component.name,
+        position: { ...component.position },
+        outerDiameterMm: component.outerDiameterMm,
+        holeDiameterMm: component.holeDiameterMm,
+        material: component.material,
+        opacity: component.opacity
+      };
+    case 'resin':
+      return {
+        kind: 'resin',
+        name: component.name,
+        position: { ...component.position },
+        widthMm: component.widthMm,
+        heightMm: component.heightMm,
+        depthMm: component.depthMm,
+        layerCount: component.layerCount,
+        cureSchedule: component.cureSchedule?.map((step) => ({ ...step }))
+      };
+    case 'finding':
+      return {
+        kind: 'finding',
+        name: component.name,
+        position: { ...component.position },
+        findingType: component.findingType,
+        wireDiameterMm: component.wireDiameterMm,
+        lengthMm: component.lengthMm,
+        holeDiameterMm: component.holeDiameterMm
+      };
+  }
 }
 
 function requirePositive(value: number, label: string): void {
@@ -366,6 +430,24 @@ export function findingDefaultSizeMm(findingType: FindingType): FindingDefaultSi
       return { lengthMm: 6, wireDiameterMm: 0.6, holeDiameterMm: 1.2 };
     case 'connector':
       return { lengthMm: 8, wireDiameterMm: 0.8, holeDiameterMm: 1.2 };
+  }
+}
+
+/** Shape of a component without a traced outline, derived from its primitive dimensions. */
+export function componentShapePoints(component: ComponentObject): { points: Vec2[]; closed: boolean } {
+  if (component.outline && component.outline.curves.length > 0) {
+    return { points: outlinePoints(component.outline), closed: true };
+  }
+  const { x, y } = component.position;
+  switch (component.type) {
+    case 'stone':
+      return { points: rectanglePolygon({ x, y }, component.widthMm, component.heightMm), closed: true };
+    case 'bead':
+      return { points: ellipsePolygon({ x, y }, component.outerDiameterMm / 2, component.outerDiameterMm / 2), closed: true };
+    case 'resin':
+      return { points: rectanglePolygon({ x, y }, component.widthMm, component.heightMm), closed: true };
+    case 'finding':
+      return { points: rectanglePolygon({ x, y }, component.lengthMm, component.wireDiameterMm), closed: true };
   }
 }
 

@@ -1,9 +1,13 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import type { RenderedCurve } from './sketchGeometry';
 import { useAppStore } from './store';
 import { degreesToRadians, radiansToDegrees } from '../domain/units';
 import type { ArcSegment, CurveSegment } from '../geometry/curves';
 import { formatLengthMm } from '../domain/units';
+import { evaluateParameters } from '../math/expressions';
+import { minimumBendRadiusMm } from '../domain/checks';
+import { minimumBendRadiusPrediction, wrapAllowancePrediction } from '../domain/wireMechanics';
+import { DEFAULT_WIRE_DIAMETER_MM } from '../domain/makeability';
 
 const WIRE_PRESETS = [0.2, 0.3, 0.4, 0.5, 0.6, 0.8, 1.0, 1.2, 1.6, 2.0];
 
@@ -79,6 +83,9 @@ export function CurveInspector({ curve }: { curve: RenderedCurve }) {
   const clearSelection = useAppStore((s) => s.clearSelection);
   const setSelection = useAppStore((s) => s.setSelection);
   const projectId = useAppStore((s) => s.doc.project.id);
+  const parameters = useAppStore((s) => s.doc.project.parameters);
+  const materials = useAppStore((s) => s.doc.project.materials);
+  const calibrations = useAppStore((s) => s.doc.project.calibrations);
   const sketchId = curve.sketchId;
 
   const commit = (segment: CurveSegment) => {
@@ -88,18 +95,68 @@ export function CurveInspector({ curve }: { curve: RenderedCurve }) {
   const fields = fieldsFor(curve.segment);
   const wireValue = curve.wireDiameterMm;
 
+  // Always-on makeability numbers (E22-T7): effective wire, modelled bend,
+  // required bend radius for the temper in use and the wrap allowance.
+  const effectiveWireMm = useMemo(() => {
+    if (curve.wireDiameterMm !== undefined) return curve.wireDiameterMm;
+    const evaluated = evaluateParameters(parameters);
+    return evaluated.wireDiameter?.value ?? DEFAULT_WIRE_DIAMETER_MM;
+  }, [curve.wireDiameterMm, parameters]);
+
+  const bendRadiusMm = useMemo(() => minimumBendRadiusMm(curve.segment), [curve.segment]);
+
+  const bendPrediction = useMemo(() => {
+    try {
+      return minimumBendRadiusPrediction({
+        batch: Object.values(materials)[0],
+        calibration: Object.values(calibrations)[0],
+        diameterMm: effectiveWireMm
+      });
+    } catch {
+      return null;
+    }
+  }, [materials, calibrations, effectiveWireMm]);
+
+  const wrapPrediction = useMemo(() => wrapAllowancePrediction(effectiveWireMm), [effectiveWireMm]);
+
   return (
     <div className="curve-inspector">
       <div className="row"><label>Curve</label><span className="mono">{curve.id.slice(-8)}</span></div>
       <div className="row"><label>Kind</label><span>{curve.kind}{curve.closed ? ' · closed' : ''}</span></div>
       <div className="row"><label>Centreline</label><span>{formatLengthMm(curve.lengthMm)}</span></div>
+      <div className="row" data-testid="curve-wire-diameter">
+        <label>Wire Ø</label>
+        <span>{formatLengthMm(effectiveWireMm)}</span>
+      </div>
+      <div className="row" data-testid="curve-bend-radius">
+        <label>Bend R</label>
+        <span>{Number.isFinite(bendRadiusMm) ? formatLengthMm(bendRadiusMm) : 'straight'}</span>
+      </div>
+      <div className="row" data-testid="curve-min-bend-radius">
+        <label>Min bend R</label>
+        <span>
+          {bendPrediction ? (
+            <>
+              {formatLengthMm(bendPrediction.value)} <em>({bendPrediction.confidence})</em>
+            </>
+          ) : (
+            <span style={{ color: 'var(--muted)' }}>needs a wire diameter</span>
+          )}
+        </span>
+      </div>
+      <div className="row" data-testid="curve-wrap-allowance">
+        <label>Wrap allowance</label>
+        <span>
+          {formatLengthMm(wrapPrediction.value)} <em>({wrapPrediction.confidence})</em>
+        </span>
+      </div>
       <div className="num-grid">
         {fields.map((f) => (
           <NumberField key={f.key} label={f.label} value={f.value} onCommit={(v) => commit(f.apply(curve.segment, v))} unit="mm" />
         ))}
       </div>
       <div className="row">
-        <label htmlFor="wire-override">Wire Ø</label>
+        <label htmlFor="wire-override">Wire Ø override</label>
         <select
           id="wire-override"
           value={wireValue === undefined ? 'inherit' : String(wireValue)}

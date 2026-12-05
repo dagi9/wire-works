@@ -16,6 +16,7 @@ A native project is a JSON package with this root shape:
     "printScaleMmPer100Mm": 0.2
   },
   "parameters": {},
+  "relations": {},
   "objectIds": [],
   "featureIds": [],
   "exportIds": [],
@@ -36,3 +37,4 @@ Rules:
 4. Derived meshes are not stored as authoritative geometry.
 5. Commands, not final state, define regeneration.
 6. `exports` records the manifest for every generated file.
+7. `relations` was added in E23 and `objects` gained the `group` variant in E24; both are **additive** — a document written before them still loads and is normalised (an empty `relations` record, no group objects). The schema string stays `wireworks.project/0.1`.

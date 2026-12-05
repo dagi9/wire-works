@@ -116,32 +116,31 @@ describe('weave canvas', () => {
   });
 });
 
+/** The panel context the shell hands to a panel. */
+function panelContext(state: ReturnType<typeof resetStoreWithWeave>, dispatchCommand: (command: any) => boolean = () => true) {
+  return {
+    project: state.project,
+    curves: [],
+    components: [],
+    selectedIds: [],
+    dispatchCommand,
+    findings: [],
+    selectEntity: () => {},
+    setSelection: () => {}
+  };
+}
+
 describe('weave panel', () => {
   it('is hidden when the feature flag is off', () => {
     initFeatures();
     const state = resetStoreWithWeave();
-    const ctx = {
-      project: state.project,
-      curves: [],
-      components: [],
-      selectedIds: [],
-      dispatchCommand: () => true
-    };
-    expect(weavePanel.isVisible?.(ctx)).toBe(true);
+    expect(weavePanel.isVisible?.(panelContext(state))).toBe(true);
   });
 
   it('shows the cut list and the assembly steps', () => {
     initFeatures();
     const state = resetStoreWithWeave();
-    render(
-      weavePanel.render({
-        project: state.project,
-        curves: [],
-        components: [],
-        selectedIds: [],
-        dispatchCommand: () => true
-      }) as React.ReactElement
-    );
+    render(weavePanel.render(panelContext(state)) as React.ReactElement);
     expect(screen.getByTestId('weave-panel')).toBeTruthy();
     expect(screen.getByText('Cut list')).toBeTruthy();
     expect(screen.getByText('Assembly')).toBeTruthy();
@@ -154,16 +153,12 @@ describe('weave panel', () => {
     const state = resetStoreWithWeave();
     const commands: any[] = [];
     render(
-      weavePanel.render({
-        project: state.project,
-        curves: [],
-        components: [],
-        selectedIds: [],
-        dispatchCommand: (command: any) => {
+      weavePanel.render(
+        panelContext(state, (command: any) => {
           commands.push(command);
           return true;
-        }
-      }) as React.ReactElement
+        })
+      ) as React.ReactElement
     );
     fireEvent.click(screen.getByTitle('Add one more pick at the end'));
     expect(commands.at(-1).patch).toMatchObject({ kind: 'addPick' });
@@ -187,16 +182,12 @@ describe('weave panel', () => {
     });
     const commands: any[] = [];
     render(
-      weavePanel.render({
-        project: state.project,
-        curves: [],
-        components: [],
-        selectedIds: [],
-        dispatchCommand: (command: any) => {
+      weavePanel.render(
+        panelContext(state, (command: any) => {
           commands.push(command);
           return true;
-        }
-      }) as React.ReactElement
+        })
+      ) as React.ReactElement
     );
     const reset = screen.getByText('Reset hand edits');
     fireEvent.click(reset);

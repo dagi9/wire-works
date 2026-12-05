@@ -11,7 +11,8 @@ import { DEFAULT_VIEW, clampView, fitView, panByPx, zoomCenter, type CanvasSize,
 import type { Bounds } from './sketchGeometry';
 import type { Guide } from './canvas/snap';
 import type { ShapeKind } from '../geometry/shapes';
-import { collectClipboardCurves, findCurveOwner, type ClipboardCurve } from './clipboard';
+import { collectClipboardCurves, collectClipboardGroup, findCurveOwner, type ClipboardCurve, type ClipboardGroup } from './clipboard';
+import { isEntityLocked, isGroupObject, groupMemberRemovals, topLevelGroupOf } from '../domain/groups';
 import { createId } from '../domain/ids';
 
 const storage = window.localStorage;
@@ -37,6 +38,8 @@ export interface AppState {
   guidePlacement: 'v' | 'h' | null;
   snapEnabled: boolean;
   clipboard: ClipboardCurve[] | null;
+  /** E24: a copied group travels as one piece. */
+  clipboardGroup: ClipboardGroup | null;
   clipboardPasteCount: number;
   dispatchCommand: (command: Command) => boolean;
   runCommandLine: (input: string) => boolean;
@@ -54,6 +57,8 @@ export interface AppState {
   setCanvasSize: (size: CanvasSize) => void;
   setSelection: (ids: ObjectId[]) => void;
   toggleCurveSelected: (id: ObjectId, additive: boolean) => void;
+  /** E24: selects the entity or the group it belongs to. */
+  toggleEntitySelected: (id: ObjectId, additive: boolean) => void;
   clearSelection: () => void;
   setGuidePlacement: (axis: 'v' | 'h' | null) => void;
   placeGuide: (axis: 'v' | 'h', pos: number) => void;
@@ -95,6 +100,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   guidePlacement: null,
   snapEnabled: true,
   clipboard: null,
+  clipboardGroup: null,
   clipboardPasteCount: 0,
   dispatchCommand: (command) => {
     try {
@@ -140,7 +146,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   newDocument: (name = 'Untitled project') => {
     const doc = createDocument(name);
     autosave.clear();
-    set({ base: doc.project, doc, future: [], activeSketchId: undefined, selectedCurveIds: [], guides: [], guidePlacement: null, clipboard: null, clipboardPasteCount: 0, status: `New document: ${name}` });
+    set({ base: doc.project, doc, future: [], activeSketchId: undefined, selectedCurveIds: [], guides: [], guidePlacement: null, clipboard: null, clipboardGroup: null, clipboardPasteCount: 0, status: `New document: ${name}` });
     logger.info('new document', { id: doc.project.id });
   },
   saveNow: () => {
@@ -163,6 +169,20 @@ export const useAppStore = create<AppState>((set, get) => ({
           : [...s.selectedCurveIds, id]
         : [id]
     })),
+  // E24: a click inside a group selects the top-level group; a locked group
+  // cannot be selected at all.
+  toggleEntitySelected: (id, additive) => {
+    const project = get().doc.project;
+    if (isEntityLocked(project, id)) return;
+    const target = topLevelGroupOf(project, id)?.id ?? id;
+    set((s) => ({
+      selectedCurveIds: additive
+        ? s.selectedCurveIds.includes(target)
+          ? s.selectedCurveIds.filter((x) => x !== target)
+          : [...s.selectedCurveIds, target]
+        : [target]
+    }));
+  },
   clearSelection: () => set({ selectedCurveIds: [] }),
   setGuidePlacement: (guidePlacement) => set({ guidePlacement }),
   placeGuide: (axis, pos) =>
@@ -179,14 +199,53 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({ status: 'Nothing selected to copy' });
       return false;
     }
+    // E24: a group is copied as one piece.
+    const groupId = selectedCurveIds.find((id) => {
+      const object = doc.project.objects[id];
+      return !!object && isGroupObject(object);
+    });
+    if (groupId) {
+      const group = collectClipboardGroup(doc.project, groupId);
+      if (!group) {
+        set({ status: 'Nothing selected to copy' });
+        return false;
+      }
+      set({ clipboardGroup: group, clipboard: null, clipboardPasteCount: 0, status: `Copied group "${group.name}"` });
+      return true;
+    }
     const clipboard = collectClipboardCurves(doc.project, selectedCurveIds);
-    set({ clipboard, clipboardPasteCount: 0, status: `Copied ${clipboard.length} curve(s)` });
+    set({ clipboard, clipboardGroup: null, clipboardPasteCount: 0, status: `Copied ${clipboard.length} curve(s)` });
     return true;
   },
   cutSelection: () => {
     const { doc, selectedCurveIds } = get();
     if (selectedCurveIds.length === 0) {
       set({ status: 'Nothing selected to cut' });
+      return;
+    }
+    // E24: cutting a group cuts the whole section.
+    const groupId = selectedCurveIds.find((id) => {
+      const object = doc.project.objects[id];
+      return !!object && isGroupObject(object);
+    });
+    if (groupId) {
+      const group = collectClipboardGroup(doc.project, groupId);
+      if (!group) return;
+      const object = doc.project.objects[groupId];
+      set({ clipboardGroup: group, clipboard: null, clipboardPasteCount: 0 });
+      // E24: a cut removes the whole section — the members leave the document
+      // with the grouping, so a paste rebuilds the section.
+      if (object && isGroupObject(object)) {
+        const removals = groupMemberRemovals(doc.project, object);
+        for (const removal of removals.curveRemovals) {
+          get().dispatchCommand({ type: 'curve.remove', projectId: doc.project.id, sketchId: removal.sketchId, curveId: removal.curveId, at: new Date().toISOString() } as never);
+        }
+        for (const componentId of removals.componentIds) {
+          get().dispatchCommand({ type: 'component.remove', projectId: doc.project.id, componentId, at: new Date().toISOString() } as never);
+        }
+      }
+      get().dispatchCommand({ type: 'group.delete', projectId: doc.project.id, groupId, at: new Date().toISOString() } as never);
+      set({ selectedCurveIds: [], status: `Cut group "${group.name}"` });
       return;
     }
     const clipboard = collectClipboardCurves(doc.project, selectedCurveIds);
@@ -210,7 +269,39 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ selectedCurveIds: [], status: `Cut ${clipboard.length} curve(s)` });
   },
   pasteClipboard: () => {
-    const { clipboard, clipboardPasteCount, activeSketchId, doc } = get();
+    const { clipboard, clipboardGroup, clipboardPasteCount, activeSketchId, doc } = get();
+    if (clipboardGroup) {
+      // E24: paste the whole group — one command, one undo step.
+      let sketchId = clipboardGroup.sketchId ?? activeSketchId;
+      if (!sketchId) {
+        get().dispatchCommand({ type: 'sketch.add', projectId: doc.project.id, name: 'Pasted sketch', at: new Date().toISOString() } as never);
+        sketchId = get().activeSketchId;
+        if (!sketchId) return;
+      }
+      const offset = 2 * (clipboardPasteCount + 1);
+      const idSeed = createId('grp_paste');
+      const groupId = createId('grp');
+      const ok = get().dispatchCommand({
+        type: 'group.paste',
+        projectId: doc.project.id,
+        sketchId,
+        groupId,
+        name: clipboardGroup.name,
+        members: clipboardGroup.members,
+        offsetX: offset,
+        offsetY: offset,
+        idSeed,
+        at: new Date().toISOString()
+      } as never);
+      if (ok) {
+        set({
+          clipboardPasteCount: clipboardPasteCount + 1,
+          selectedCurveIds: [groupId],
+          status: `Pasted group "${clipboardGroup.name}" (+${offset} mm)`
+        });
+      }
+      return;
+    }
     if (!clipboard || clipboard.length === 0) {
       set({ status: 'Clipboard is empty' });
       return;
@@ -242,6 +333,37 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { doc, selectedCurveIds, activeSketchId } = get();
     if (selectedCurveIds.length === 0) {
       set({ status: 'Nothing selected to duplicate' });
+      return;
+    }
+    // E24: duplicating a group duplicates the whole section.
+    const groupId = selectedCurveIds.find((id) => {
+      const object = doc.project.objects[id];
+      return !!object && isGroupObject(object);
+    });
+    if (groupId) {
+      const group = collectClipboardGroup(doc.project, groupId);
+      if (!group) return;
+      let sketchId = group.sketchId ?? activeSketchId;
+      if (!sketchId) {
+        get().dispatchCommand({ type: 'sketch.add', projectId: doc.project.id, name: 'Duplicated curves', at: new Date().toISOString() } as never);
+        sketchId = get().activeSketchId;
+        if (!sketchId) return;
+      }
+      const idSeed = createId('grp_dup');
+      const newGroupId = createId('grp');
+      const ok = get().dispatchCommand({
+        type: 'group.paste',
+        projectId: doc.project.id,
+        sketchId,
+        groupId: newGroupId,
+        name: group.name,
+        members: group.members,
+        offsetX: 2,
+        offsetY: 2,
+        idSeed,
+        at: new Date().toISOString()
+      } as never);
+      if (ok) set({ selectedCurveIds: [newGroupId], status: `Duplicated group "${group.name}"` });
       return;
     }
     const payload = collectClipboardCurves(doc.project, selectedCurveIds);

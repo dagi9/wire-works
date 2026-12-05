@@ -16,6 +16,8 @@ export interface WireBatch {
   measuredDiameterMm?: number;
   ovalityMm?: number;
   measuredMassPerMeterG?: number;
+  /** Length of wire in the purchased stock (mm). Used by the wire-length check. */
+  stockLengthMm?: number;
   purchasedAt?: string;
   notes?: string;
 }

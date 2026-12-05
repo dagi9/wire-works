@@ -3,10 +3,10 @@ import { mirrorSegmentX, type CurveSegment } from '../geometry/curves';
 import { arcToCubics, splitAtMany, splitSegment } from '../geometry/curveEdit';
 import { shapePieces, type ShapeKind, type ShapeParams } from '../geometry/shapes';
 import type { ImportedCurve } from '../app/svgImport';
-import { det as affineDet, isSimilarity, rotateAbout, transformSegment, translate, type Affine } from '../geometry/affine';
+import { det as affineDet, isSimilarity, rotateAbout, transformSegment, translate, translateSegment, type Affine } from '../geometry/affine';
 import { curveIntersections } from '../geometry/intersect';
 import { filletLines } from '../geometry/fillet';
-import { DEFAULT_JIG_OPTIONS, generateJigFromSketch } from '../jig/jigGenerator';
+import { DEFAULT_JIG_OPTIONS, generateJigFromSketch, DEFAULT_JIG_V2_OPTIONS, generateJigV2, type JigV2Options } from '../jig/jigGenerator';
 import { generateProductSpec, type ProductKind } from '../products/generators';
 import { generateWeave } from '../weave/weaveGenerator';
 import {
@@ -30,7 +30,7 @@ import { hasAcceptedResultForBatch, type CalibrationFixture, type CalibrationMea
 import type { FeatureReleaseLabel } from '../domain/confidence';
 import type { CalibrationSet, WireBatch } from '../domain/material';
 import { validateWireBatch } from '../domain/material';
-import type { ExportManifest, Feature, JigBoard, SketchObject, StrandObject, WeaveObject } from '../domain/objects';
+import type { ExportManifest, Feature, GroupObject, JigBoard, SketchObject, StrandObject, WeaveObject } from '../domain/objects';
 import {
   isComponentObject,
   validateComponent,
@@ -43,8 +43,26 @@ import {
   type ResinObject,
   type StoneObject
 } from '../domain/components';
-import type { Project } from '../domain/project';
+import type { Parameter, Project } from '../domain/project';
 import { validateTolerances, type Tolerances } from '../domain/tolerance';
+import {
+  groupMemberRefs,
+  groupsWithoutMember,
+  isGroupObject,
+  validateGroup,
+  type GroupPasteMember
+} from '../domain/groups';
+import {
+  normalizeRelation,
+  recomputeRelations,
+  relationEntityKey,
+  relationFromSpec,
+  relationsWithoutEntity,
+  validateRelation,
+  wouldCreateCycle,
+  type RelationSpec
+} from '../domain/relations';
+import { evaluateParameters } from '../math/expressions';
 
 export type ToleranceKey = keyof Tolerances;
 
@@ -58,6 +76,38 @@ export type Command =
       parameterId?: ObjectId;
       name: string;
       expression: string;
+      at: string;
+    }
+  | {
+      /** E23: change the expression of an existing parameter; the geometry follows. */
+      type: 'parameter.set';
+      projectId: ObjectId;
+      parameterId?: ObjectId;
+      /** Parameter name, when the id is not known. */
+      name?: string;
+      expression: string;
+      at: string;
+    }
+  | {
+      /** E23: remove a parameter; bound fields keep their last value. */
+      type: 'parameter.remove';
+      projectId: ObjectId;
+      parameterId?: ObjectId;
+      name?: string;
+      at: string;
+    }
+  | {
+      /** E23: derive one entity from another (wrap, tangent, concentric, mirror, offset, length). */
+      type: 'relation.add';
+      projectId: ObjectId;
+      relationId?: ObjectId;
+      relation: RelationSpec;
+      at: string;
+    }
+  | {
+      type: 'relation.remove';
+      projectId: ObjectId;
+      relationId: ObjectId;
       at: string;
     }
   | {
@@ -256,6 +306,14 @@ export type Command =
       name?: string;
       marginMm?: number;
       pegSpacingMm?: number;
+      /** E25: 'v1' (the sampled generator) or 'v2' (the smart jig). */
+      mode?: 'v1' | 'v2';
+      /** E25: the wire diameter of the v2 jig (mm). */
+      wireDiameterMm?: number;
+      /** E25: the minimum bend radius of the wire in its temper (mm). */
+      minBendRadiusMm?: number;
+      /** E25: the material of the board. */
+      boardMaterial?: 'MDF' | 'steel' | 'printed';
       at: string;
     }
   | {
@@ -414,6 +472,87 @@ export type Command =
       outlineId?: ObjectId;
       curves: ComponentOutlineCurve[];
       at: string;
+    }
+  | {
+      /** E24: creates a group — a named wire section. */
+      type: 'group.add';
+      projectId: ObjectId;
+      groupId?: ObjectId;
+      featureId?: ObjectId;
+      name: string;
+      /** The members can be added in the same command — one undo step. */
+      memberIds?: ObjectId[];
+      at: string;
+    }
+  | {
+      /** E24: adds members to a group (atomic — one undo step). */
+      type: 'group.addMembers';
+      projectId: ObjectId;
+      groupId: ObjectId;
+      memberIds: ObjectId[];
+      at: string;
+    }
+  | {
+      /** E24: removes members from a group (atomic — one undo step). */
+      type: 'group.removeMembers';
+      projectId: ObjectId;
+      groupId: ObjectId;
+      memberIds: ObjectId[];
+      at: string;
+    }
+  | {
+      type: 'group.rename';
+      projectId: ObjectId;
+      groupId: ObjectId;
+      name: string;
+      at: string;
+    }
+  | {
+      /** A hidden group stays in the document but is not rendered or picked. */
+      type: 'group.setVisible';
+      projectId: ObjectId;
+      groupId: ObjectId;
+      visible: boolean;
+      at: string;
+    }
+  | {
+      /** A locked group cannot be selected or edited, but stays visible. */
+      type: 'group.setLocked';
+      projectId: ObjectId;
+      groupId: ObjectId;
+      locked: boolean;
+      at: string;
+    }
+  | {
+      /** E24: removes the group; its members stay in the document. */
+      type: 'group.delete';
+      projectId: ObjectId;
+      groupId: ObjectId;
+      at: string;
+    }
+  | {
+      /** E24: moves every member of a group as one unit — one command, one undo step. */
+      type: 'group.transform';
+      projectId: ObjectId;
+      groupId: ObjectId;
+      /** Column-major 2x3 affine matrix [a, b, c, d, tx, ty]. */
+      matrix: [number, number, number, number, number, number];
+      idSeed?: string;
+      at: string;
+    }
+  | {
+      /** E24: pastes a whole group (its curves, its components and its name) in one command. */
+      type: 'group.paste';
+      projectId: ObjectId;
+      groupId?: ObjectId;
+      featureId?: ObjectId;
+      sketchId: ObjectId;
+      name: string;
+      members: GroupPasteMember[];
+      offsetX: number;
+      offsetY: number;
+      idSeed?: string;
+      at: string;
     };
 
 export interface CommandEnvelope {
@@ -430,6 +569,8 @@ export function normalizeCommand(project: Project, seq: number, command: Command
   switch (command.type) {
     case 'parameter.add':
       return { ...command, parameterId: command.parameterId ?? `par_${suffix}` };
+    case 'relation.add':
+      return { ...command, relationId: command.relationId ?? `rel_${suffix}` };
     case 'sketch.add':
       return {
         ...command,
@@ -514,6 +655,21 @@ export function normalizeCommand(project: Project, seq: number, command: Command
       };
     case 'component.setOutline':
       return { ...command, outlineId: command.outlineId ?? `cmp_outline_${suffix}` };
+    case 'group.add':
+      return {
+        ...command,
+        groupId: command.groupId ?? `grp_${suffix}`,
+        featureId: command.featureId ?? `feat_${suffix}`
+      };
+    case 'group.transform':
+      return { ...command, idSeed: command.idSeed ?? `grp_${suffix}` };
+    case 'group.paste':
+      return {
+        ...command,
+        groupId: command.groupId ?? `grp_${suffix}`,
+        featureId: command.featureId ?? `feat_${suffix}`,
+        idSeed: command.idSeed ?? `grp_paste_${suffix}`
+      };
     default:
       return command;
   }
@@ -523,6 +679,16 @@ function finitePoint(point: { x: number; y: number }, label: string): void {
   if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) {
     throw new Error(`${label} must have finite x/y coordinates`);
   }
+}
+
+/** Find a parameter by id or by name. */
+function findParameter(project: Project, command: { parameterId?: ObjectId; name?: string }): Parameter | undefined {
+  if (command.parameterId && project.parameters[command.parameterId]) return project.parameters[command.parameterId];
+  if (command.name) {
+    const found = Object.values(project.parameters).find((parameter) => parameter.name === command.name);
+    if (found) return found;
+  }
+  return undefined;
 }
 
 function validateSegment(kind: 'line' | 'arc' | 'cubic', segment: CurveSegment): void {
@@ -649,6 +815,7 @@ function applyComponentUpdate(component: ComponentObject, changes: ComponentUpda
         facetCount: changes.facetCount ?? stone.facetCount,
         settingType: changes.settingType ?? stone.settingType,
         outline: stone.outline,
+        parameterRefs: 'parameterRefs' in changes ? changes.parameterRefs : stone.parameterRefs,
         confidence: stone.confidence
       };
       const visible = changes.visible === undefined ? stone.visible : changes.visible ? undefined : false;
@@ -667,6 +834,7 @@ function applyComponentUpdate(component: ComponentObject, changes: ComponentUpda
         material: changes.material ?? bead.material,
         opacity: changes.opacity ?? bead.opacity,
         outline: bead.outline,
+        parameterRefs: 'parameterRefs' in changes ? changes.parameterRefs : bead.parameterRefs,
         confidence: bead.confidence
       };
       const visible = changes.visible === undefined ? bead.visible : changes.visible ? undefined : false;
@@ -686,6 +854,7 @@ function applyComponentUpdate(component: ComponentObject, changes: ComponentUpda
         layerCount: changes.layerCount ?? resin.layerCount,
         cureSchedule: changes.cureSchedule ?? resin.cureSchedule,
         outline: resin.outline,
+        parameterRefs: 'parameterRefs' in changes ? changes.parameterRefs : resin.parameterRefs,
         confidence: resin.confidence
       };
       const visible = changes.visible === undefined ? resin.visible : changes.visible ? undefined : false;
@@ -704,6 +873,7 @@ function applyComponentUpdate(component: ComponentObject, changes: ComponentUpda
         lengthMm: changes.lengthMm ?? finding.lengthMm,
         holeDiameterMm: changes.holeDiameterMm ?? finding.holeDiameterMm,
         outline: finding.outline,
+        parameterRefs: 'parameterRefs' in changes ? changes.parameterRefs : finding.parameterRefs,
         confidence: finding.confidence
       };
       const visible = changes.visible === undefined ? finding.visible : changes.visible ? undefined : false;
@@ -799,7 +969,81 @@ function weaveSourceFromCommand(command: Extract<Command, { type: 'weave.generat
   return { kind: 'library', patternId: pattern.id };
 }
 
+/**
+ * Apply an affine matrix to a set of curves of a sketch.
+ *
+ * An arc that cannot survive a non-uniform scale is split into cubics: the
+ * first piece keeps the id of the arc, the extra pieces become new curves.
+ * The ids of the extra curves are returned, so a group can take them into its
+ * membership.
+ */
+function transformSketchCurves(
+  sketch: SketchObject,
+  curveIds: ObjectId[],
+  m: Affine,
+  idSeed: string
+): { sketch: SketchObject; addedCurveIds: ObjectId[] } {
+  const similarity = isSimilarity(m);
+  let expandCounter = 0;
+  const nextExpandedId = () => `${idSeed}_x${(expandCounter += 1)}`;
+  for (const id of curveIds) {
+    if (!sketch.curves[id]) throw new Error(`Unknown curve in sketch: ${id}`);
+  }
+  const curvesOut: SketchObject['curves'] = {};
+  const outCurveIds: ObjectId[] = [];
+  const addedCurveIds: ObjectId[] = [];
+  for (const curveId of sketch.curveIds) {
+    const record = sketch.curves[curveId];
+    if (!record) throw new Error(`Sketch ${sketch.id} references missing curve ${curveId}`);
+    if (!curveIds.includes(curveId)) {
+      curvesOut[curveId] = record;
+      outCurveIds.push(curveId);
+      continue;
+    }
+    if (record.segment.type === 'arc' && !similarity) {
+      const pieces = arcToCubics(record.segment).map((piece) => transformSegment(piece, m));
+      curvesOut[curveId] = { ...record, kind: 'cubic', closed: false, segment: pieces[0] };
+      outCurveIds.push(curveId);
+      for (const piece of pieces.slice(1)) {
+        const newId = nextExpandedId();
+        curvesOut[newId] = { ...record, id: newId, kind: 'cubic', closed: false, segment: piece };
+        outCurveIds.push(newId);
+        addedCurveIds.push(newId);
+      }
+    } else {
+      const segment = transformSegment(record.segment, m);
+      curvesOut[curveId] = { ...record, kind: segment.type, segment };
+      outCurveIds.push(curveId);
+    }
+  }
+  return { sketch: { ...sketch, curves: curvesOut, curveIds: outCurveIds }, addedCurveIds };
+}
+
+/**
+ * Commands that can change a driver of a relation. After such a command the
+ * derived geometry is recomputed, so one command is enough to move a whole
+ * parametric family (E23-T5).
+ */
+const RECOMPUTE_COMMANDS: ReadonlySet<Command['type']> = new Set<Command['type']>([
+  'parameter.add',
+  'parameter.set',
+  'parameter.remove',
+  'component.add',
+  'component.update',
+  'component.remove',
+  'component.setOutline',
+  'curve.remove',
+  'relation.add',
+  'relation.remove'
+]);
+
 export function applyCommand(project: Project, command: Command): Project {
+  const next = applyCommandInner(project, command);
+  if (!RECOMPUTE_COMMANDS.has(command.type)) return next;
+  return recomputeRelations(next);
+}
+
+function applyCommandInner(project: Project, command: Command): Project {
   if (command.projectId !== project.id) {
     throw new Error(`Command project ${command.projectId} does not match document ${project.id}`);
   }
@@ -827,6 +1071,51 @@ export function applyCommand(project: Project, command: Command): Project {
           [id]: { id, name: command.name, expression: command.expression }
         }
       };
+    }
+    case 'parameter.set': {
+      const parameter = findParameter(project, command);
+      if (!parameter) throw new Error(`Unknown parameter: ${command.parameterId ?? command.name}`);
+      const candidate: Parameter = { ...parameter, expression: command.expression };
+      const evaluated = evaluateParameters({ ...project.parameters, [parameter.id]: candidate });
+      const result = evaluated[parameter.name];
+      if (result.value === undefined) {
+        throw new Error(`Parameter expression failed: ${result.error ?? 'the expression is not a finite number'}`);
+      }
+      return {
+        ...project,
+        modifiedAt: command.at,
+        parameters: { ...project.parameters, [parameter.id]: candidate }
+      };
+    }
+    case 'parameter.remove': {
+      const parameter = findParameter(project, command);
+      if (!parameter) throw new Error(`Unknown parameter: ${command.parameterId ?? command.name}`);
+      const parameters = { ...project.parameters };
+      delete parameters[parameter.id];
+      return { ...project, modifiedAt: command.at, parameters };
+    }
+    case 'relation.add': {
+      const relationId = command.relationId!;
+      if (project.relations[relationId]) throw new Error(`Relation id already exists: ${relationId}`);
+      const relation = normalizeRelation(project, relationFromSpec(relationId, command.relation));
+      validateRelation(relation, project);
+      const existing = Object.values(project.relations);
+      const cycle = wouldCreateCycle(existing, relation);
+      if (cycle) throw new Error(`Relation cycle rejected: ${cycle.join(' -> ')}`);
+      const targetKey = relationEntityKey(relation.target);
+      const clash = existing.find((other) => relationEntityKey(other.target) === targetKey);
+      if (clash) throw new Error(`Another relation already drives this target: ${clash.id}`);
+      return {
+        ...project,
+        modifiedAt: command.at,
+        relations: { ...project.relations, [relationId]: relation }
+      };
+    }
+    case 'relation.remove': {
+      if (!project.relations[command.relationId]) throw new Error(`Unknown relation: ${command.relationId}`);
+      const relations = { ...project.relations };
+      delete relations[command.relationId];
+      return { ...project, modifiedAt: command.at, relations };
     }
     case 'sketch.add': {
       const sketchId = command.sketchId!;
@@ -948,7 +1237,14 @@ export function applyCommand(project: Project, command: Command): Project {
       return {
         ...project,
         modifiedAt: command.at,
-        objects: { ...project.objects, [sketch.id]: { ...sketch, curves, curveIds: sketch.curveIds.filter((id) => id !== command.curveId) } }
+        // A relation that drives or is driven by the removed curve goes with it.
+        relations: relationsWithoutEntity(project, command.curveId),
+        // A group that held the removed curve loses the member.
+        objects: {
+          ...project.objects,
+          ...groupsWithoutMember(project, command.curveId),
+          [sketch.id]: { ...sketch, curves, curveIds: sketch.curveIds.filter((id) => id !== command.curveId) }
+        }
       };
     }
     case 'curve.setWireDiameter': {
@@ -976,43 +1272,12 @@ export function applyCommand(project: Project, command: Command): Project {
       if (![a, b, c, d, tx, ty].every(Number.isFinite)) throw new Error('curve.transform matrix must be finite');
       const m: Affine = { a, b, c, d, tx, ty };
       if (Math.abs(affineDet(m)) < 1e-12) throw new Error('curve.transform matrix is singular');
-      const similarity = isSimilarity(m);
       const idSeed = command.idSeed ?? 'ops';
-      let expandCounter = 0;
-      const nextExpandedId = () => `${idSeed}_x${(expandCounter += 1)}`;
-      for (const id of command.curveIds) {
-        if (!sketch.curves[id]) throw new Error(`Unknown curve in sketch: ${id}`);
-      }
-      const curvesOut: SketchObject['curves'] = {};
-      const curveIds: ObjectId[] = [];
-      for (const curveId of sketch.curveIds) {
-        const record = sketch.curves[curveId];
-        if (!record) throw new Error(`Sketch ${sketch.id} references missing curve ${curveId}`);
-        if (!command.curveIds.includes(curveId)) {
-          curvesOut[curveId] = record;
-          curveIds.push(curveId);
-          continue;
-        }
-        if (record.segment.type === 'arc' && !similarity) {
-          const pieces = arcToCubics(record.segment).map((piece) => transformSegment(piece, m));
-          // First piece keeps the original id/kind; the rest become new curves inserted right after it.
-          curvesOut[curveId] = { ...record, kind: 'cubic', closed: false, segment: pieces[0] };
-          curveIds.push(curveId);
-          for (const piece of pieces.slice(1)) {
-            const newId = nextExpandedId();
-            curvesOut[newId] = { ...record, id: newId, kind: 'cubic', closed: false, segment: piece };
-            curveIds.push(newId);
-          }
-        } else {
-          const segment = transformSegment(record.segment, m);
-          curvesOut[curveId] = { ...record, kind: segment.type, segment };
-          curveIds.push(curveId);
-        }
-      }
+      const { sketch: next } = transformSketchCurves(sketch, command.curveIds, m, idSeed);
       return {
         ...project,
         modifiedAt: command.at,
-        objects: { ...project.objects, [sketch.id]: { ...sketch, curves: curvesOut, curveIds } }
+        objects: { ...project.objects, [sketch.id]: next }
       };
     }
     case 'curve.array': {
@@ -1345,7 +1610,8 @@ export function applyCommand(project: Project, command: Command): Project {
         name,
         curveIds,
         curves,
-        confidence: 'Preview'
+        confidence: 'Preview',
+        mirroredFrom: source.id
       };
       const feature: Feature = { id: featureId, kind: 'sketch', name, objectId: targetId, confidence: 'Preview', calculationConfidence: 'Exact' };
       return {
@@ -1370,6 +1636,45 @@ export function applyCommand(project: Project, command: Command): Project {
       };
       if (options.marginMm <= 0 || options.pegSpacingMm <= options.pegDiameterMm) {
         throw new Error('Jig margin must be positive and peg spacing must exceed peg diameter');
+      }
+      // E25: the v2 generator reads the design — the named sections, the
+      // bends, the wraps and the parts — instead of sampling the curves.
+      if (command.mode === 'v2') {
+        const v2Options: JigV2Options = {
+          ...DEFAULT_JIG_V2_OPTIONS,
+          wireDiameterMm: command.wireDiameterMm ?? DEFAULT_JIG_V2_OPTIONS.wireDiameterMm,
+          minBendRadiusMm: command.minBendRadiusMm ?? DEFAULT_JIG_V2_OPTIONS.minBendRadiusMm,
+          boardMaterial: command.boardMaterial ?? DEFAULT_JIG_V2_OPTIONS.boardMaterial
+        };
+        if (v2Options.wireDiameterMm <= 0 || v2Options.minBendRadiusMm <= 0) {
+          throw new Error('Jig wire diameter and minimum bend radius must be positive');
+        }
+        const generated = generateJigV2(project, jigId, v2Options, command.sketchId);
+        const jig: JigBoard = {
+          type: 'jigBoard',
+          id: jigId,
+          name: (command.name ?? `${sketch.name} jig`).trim(),
+          boardThicknessMm: v2Options.boardThicknessMm,
+          pegDiameterMm: v2Options.defaultPegDiameterMm,
+          widthMm: generated.widthMm,
+          heightMm: generated.heightMm,
+          pegIds: generated.pegs.map((peg) => peg.id),
+          pegs: Object.fromEntries(generated.pegs.map((peg) => [peg.id, peg])),
+          operations: generated.operations,
+          benchSteps: generated.benchSteps,
+          boardMaterial: generated.layout.material,
+          generator: 'v2',
+          warnings: generated.warnings,
+          confidence: 'Preview'
+        };
+        const feature: Feature = { id: featureId, kind: 'jig', name: jig.name, objectId: jigId, confidence: 'Preview' };
+        return {
+          ...project,
+          modifiedAt: command.at,
+          jigs: { ...project.jigs, [jigId]: jig },
+          featureIds: [...project.featureIds, featureId],
+          features: { ...project.features, [featureId]: feature }
+        };
       }
       const generated = generateJigFromSketch(sketch, jigId, options);
       const jig: JigBoard = {
@@ -1688,6 +1993,8 @@ export function applyCommand(project: Project, command: Command): Project {
       }
       const objects = { ...project.objects };
       delete objects[command.componentId];
+      // A group that held the removed component loses the member.
+      Object.assign(objects, groupsWithoutMember(project, command.componentId));
       const features = { ...project.features };
       const featureIds = project.featureIds.filter((id) => {
         const feature = features[id];
@@ -1700,6 +2007,8 @@ export function applyCommand(project: Project, command: Command): Project {
       return {
         ...project,
         modifiedAt: command.at,
+        // A relation that drives or is driven by the removed component goes with it.
+        relations: relationsWithoutEntity(project, command.componentId),
         objectIds: project.objectIds.filter((id) => id !== command.componentId),
         objects,
         featureIds,
@@ -1724,5 +2033,268 @@ export function applyCommand(project: Project, command: Command): Project {
         objects: { ...project.objects, [command.componentId]: updated }
       };
     }
+    case 'group.add': {
+      const groupId = command.groupId!;
+      const featureId = command.featureId!;
+      if (project.objects[groupId]) throw new Error(`Object id already exists: ${groupId}`);
+      if (project.features[featureId]) throw new Error(`Feature id already exists: ${featureId}`);
+      const memberIds = [...new Set(command.memberIds ?? [])];
+      assertGroupMembersExist(project, memberIds);
+      const group: GroupObject = {
+        type: 'group',
+        id: groupId,
+        name: command.name.trim(),
+        memberIds,
+        childGroupIds: [],
+        confidence: 'Preview'
+      };
+      validateGroup(group, project);
+      const feature: Feature = {
+        id: featureId,
+        kind: 'group',
+        name: group.name,
+        objectId: groupId,
+        confidence: 'Preview'
+      };
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objectIds: [...project.objectIds, groupId],
+        objects: { ...project.objects, [groupId]: group },
+        featureIds: [...project.featureIds, featureId],
+        features: { ...project.features, [featureId]: feature }
+      };
+    }
+    case 'group.addMembers': {
+      const group = findGroup(project, command.groupId);
+      if (command.memberIds.length === 0) throw new Error('group.addMembers needs at least one member');
+      assertGroupMembersExist(project, command.memberIds);
+      const duplicates = command.memberIds.filter((id) => group.memberIds.includes(id));
+      if (duplicates.length > 0) {
+        throw new Error(`Already a member of ${group.name}: ${duplicates.join(', ')}`);
+      }
+      const updated: GroupObject = { ...group, memberIds: [...group.memberIds, ...command.memberIds] };
+      validateGroup(updated, project);
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: { ...project.objects, [group.id]: updated }
+      };
+    }
+    case 'group.removeMembers': {
+      const group = findGroup(project, command.groupId);
+      const removed = new Set(command.memberIds);
+      const updated: GroupObject = {
+        ...group,
+        memberIds: group.memberIds.filter((id) => !removed.has(id))
+      };
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: { ...project.objects, [group.id]: updated }
+      };
+    }
+    case 'group.rename': {
+      const group = findGroup(project, command.groupId);
+      const name = command.name.trim();
+      if (!name) throw new Error('A group needs a name');
+      const updated: GroupObject = { ...group, name };
+      const features = { ...project.features };
+      for (const feature of Object.values(features)) {
+        if (feature.objectId === group.id) features[feature.id] = { ...feature, name };
+      }
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: { ...project.objects, [group.id]: updated },
+        features
+      };
+    }
+    case 'group.setVisible': {
+      const group = findGroup(project, command.groupId);
+      const updated: GroupObject = { ...group, visible: command.visible ? undefined : false };
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: { ...project.objects, [group.id]: updated }
+      };
+    }
+    case 'group.setLocked': {
+      const group = findGroup(project, command.groupId);
+      const updated: GroupObject = { ...group, locked: command.locked ? true : undefined };
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: { ...project.objects, [group.id]: updated }
+      };
+    }
+    case 'group.delete': {
+      const group = findGroup(project, command.groupId);
+      const objects = { ...project.objects };
+      delete objects[group.id];
+      // The members stay in the document — only the grouping goes.
+      for (const object of Object.values(objects)) {
+        if (isGroupObject(object) && object.childGroupIds.includes(group.id)) {
+          objects[object.id] = { ...object, childGroupIds: object.childGroupIds.filter((id) => id !== group.id) };
+        }
+      }
+      const features = { ...project.features };
+      const featureIds = project.featureIds.filter((id) => {
+        const feature = features[id];
+        if (feature && feature.objectId === group.id) {
+          delete features[id];
+          return false;
+        }
+        return true;
+      });
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects,
+        objectIds: project.objectIds.filter((id) => id !== group.id),
+        featureIds,
+        features
+      };
+    }
+    case 'group.transform': {
+      const group = findGroup(project, command.groupId);
+      const [a, b, c, d, tx, ty] = command.matrix;
+      if (![a, b, c, d, tx, ty].every(Number.isFinite)) throw new Error('group.transform matrix must be finite');
+      const m: Affine = { a, b, c, d, tx, ty };
+      if (Math.abs(affineDet(m)) < 1e-12) throw new Error('group.transform matrix is singular');
+      const idSeed = command.idSeed ?? 'grp';
+      const members = groupMemberRefs(project, group);
+      const curveIds = members
+        .filter((member): member is Extract<typeof member, { kind: 'curve' }> => member.kind === 'curve')
+        .map((member) => member.id);
+      const componentIds = members
+        .filter((member): member is Extract<typeof member, { kind: 'object' }> => member.kind === 'object')
+        .filter((member) => isComponentObject(member.object))
+        .map((member) => member.id);
+
+      let objects = { ...project.objects };
+      const addedCurveIds: ObjectId[] = [];
+      const bySketch = new Map<ObjectId, ObjectId[]>();
+      for (const curveId of curveIds) {
+        const sketchId = findSketchIdOfCurve(project, curveId);
+        if (!sketchId) continue;
+        bySketch.set(sketchId, [...(bySketch.get(sketchId) ?? []), curveId]);
+      }
+      for (const [sketchId, ids] of bySketch) {
+        const sketch = objects[sketchId];
+        if (!sketch || sketch.type !== 'sketch') continue;
+        const result = transformSketchCurves(sketch, ids, m, `${idSeed}_${sketchId}`);
+        objects = { ...objects, [sketchId]: result.sketch };
+        addedCurveIds.push(...result.addedCurveIds);
+      }
+      for (const componentId of componentIds) {
+        const component = objects[componentId];
+        if (!component || !isComponentObject(component)) continue;
+        const position = { x: m.a * component.position.x + m.c * component.position.y + m.tx, y: m.b * component.position.x + m.d * component.position.y + m.ty };
+        objects = { ...objects, [componentId]: { ...component, position } };
+      }
+      const updated: GroupObject = { ...group, memberIds: [...group.memberIds, ...addedCurveIds] };
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: { ...objects, [group.id]: updated }
+      };
+    }
+    case 'group.paste': {
+      const sketch = project.objects[command.sketchId];
+      if (!sketch || sketch.type !== 'sketch') throw new Error(`Unknown sketch: ${command.sketchId}`);
+      const groupId = command.groupId!;
+      const featureId = command.featureId!;
+      if (project.objects[groupId]) throw new Error(`Object id already exists: ${groupId}`);
+      if (project.features[featureId]) throw new Error(`Feature id already exists: ${featureId}`);
+      const idSeed = command.idSeed ?? 'grp_paste';
+      const memberIds: ObjectId[] = [];
+      const curves = { ...sketch.curves };
+      const curveIds = [...sketch.curveIds];
+      const objects = { ...project.objects };
+      let curveIndex = 0;
+      let componentIndex = 0;
+      for (const member of command.members) {
+        if (member.kind === 'curve' && member.curve) {
+          const curveId = `${idSeed}_c${(curveIndex += 1)}`;
+          const segment = translateSegment(member.curve.segment, command.offsetX, command.offsetY);
+          curves[curveId] = {
+            id: curveId,
+            kind: segment.type,
+            closed: member.curve.closed,
+            segment,
+            wireDiameterMm: member.curve.wireDiameterMm
+          };
+          curveIds.push(curveId);
+          memberIds.push(curveId);
+          continue;
+        }
+        if (member.kind === 'component' && member.component) {
+          const componentId = `${idSeed}_p${(componentIndex += 1)}`;
+          const spec = member.component;
+          const position = spec.position
+            ? { x: spec.position.x + command.offsetX, y: spec.position.y + command.offsetY }
+            : { x: command.offsetX, y: command.offsetY };
+          const component = buildComponent(componentId, { ...spec, position } as ComponentSpec);
+          validateComponent(component);
+          objects[componentId] = component;
+          memberIds.push(componentId);
+        }
+      }
+      const group: GroupObject = {
+        type: 'group',
+        id: groupId,
+        name: command.name.trim(),
+        memberIds,
+        childGroupIds: [],
+        confidence: 'Preview'
+      };
+      validateGroup(group, project);
+      const feature: Feature = {
+        id: featureId,
+        kind: 'group',
+        name: group.name,
+        objectId: groupId,
+        confidence: 'Preview'
+      };
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: {
+          ...objects,
+          [sketch.id]: { ...sketch, curves, curveIds },
+          [groupId]: group
+        },
+        objectIds: [...project.objectIds, groupId, ...memberIds.filter((id) => objects[id])],
+        featureIds: [...project.featureIds, featureId],
+        features: { ...project.features, [featureId]: feature }
+      };
+    }
+  }
+}
+
+/** Find a group or fail with a clear message. */
+function findGroup(project: Project, groupId: ObjectId): GroupObject {
+  const group = project.objects[groupId];
+  if (!group || !isGroupObject(group)) throw new Error(`Unknown group: ${groupId}`);
+  return group;
+}
+
+/** The sketch that owns a curve. */
+function findSketchIdOfCurve(project: Project, curveId: ObjectId): ObjectId | undefined {
+  for (const objectId of project.objectIds) {
+    const object = project.objects[objectId];
+    if (!object || object.type !== 'sketch') continue;
+    if (object.curves[curveId]) return object.id;
+  }
+  return undefined;
+}
+
+/** Every member of a group has to exist: an object or a curve of a sketch. */
+function assertGroupMembersExist(project: Project, memberIds: ObjectId[]): void {
+  for (const memberId of memberIds) {
+    if (project.objects[memberId]) continue;
+    if (findSketchIdOfCurve(project, memberId)) continue;
+    throw new Error(`Unknown group member: ${memberId}`);
   }
 }

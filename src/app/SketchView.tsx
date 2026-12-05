@@ -9,7 +9,7 @@ import {
   type CanvasSize
 } from './canvas/viewTransform';
 import { pickCurve, pickComponent, rectFromDrag } from './canvas/hitTest';
-import { applyMarqueeWithComponents, selectAll } from './canvas/selection';
+import { applyMarqueeWithGroups, selectAllWithGroups } from './canvas/selection';
 import type { RenderedComponent } from './componentRendering';
 import type { RenderedWeave } from './weaveRendering';
 import { findSnap, nearestOnCurve } from './canvas/snap';
@@ -26,6 +26,9 @@ import {
 } from '../geometry/curveEdit';
 import { arcLengthMm, sampleCurve, type CurveSegment } from '../geometry/curves';
 import { createId } from '../domain/ids';
+import { groupMemberRemovals } from '../domain/groups';
+import type { CheckFinding } from '../domain/makeability';
+import { healthMarkers } from './healthMarkers';
 import { sub2, type Vec2 } from '../math/vector';
 
 export interface SketchViewProps {
@@ -34,6 +37,8 @@ export interface SketchViewProps {
   components?: RenderedComponent[];
   /** Woven panels shown as a weaving draft; crossings can be flipped by hand. */
   weaves?: RenderedWeave[];
+  /** E22 design-health findings; the offending entity is marked on the canvas. */
+  findings?: CheckFinding[];
   /** Fixed canvas size in px (testing). When omitted, the wrapper is measured. */
   canvasSize?: CanvasSize;
   /** Opens the embedded quick-start guide from the empty state. */
@@ -154,7 +159,14 @@ function shapeParamsForDrag(kind: ShapeKind, a: Vec2, b: Vec2): ShapeParams {
   }
 }
 
-export function SketchView({ curves, components = [], weaves = [], canvasSize: fixedSize, onOpenGuide }: SketchViewProps) {
+export function SketchView({
+  curves,
+  components = [],
+  weaves = [],
+  findings = [],
+  canvasSize: fixedSize,
+  onOpenGuide
+}: SketchViewProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const [drag, setDrag] = useState<DragState>(null);
@@ -177,7 +189,7 @@ export function SketchView({ curves, components = [], weaves = [], canvasSize: f
   const setView = useAppStore((s) => s.setView);
   const setTool = useAppStore((s) => s.setTool);
   const setCanvasSize = useAppStore((s) => s.setCanvasSize);
-  const toggleCurveSelected = useAppStore((s) => s.toggleCurveSelected);
+  const toggleCurveSelected = useAppStore((s) => s.toggleEntitySelected);
   const setSelection = useAppStore((s) => s.setSelection);
   const clearSelection = useAppStore((s) => s.clearSelection);
   const fitViewTo = useAppStore((s) => s.fitViewTo);
@@ -221,6 +233,9 @@ export function SketchView({ curves, components = [], weaves = [], canvasSize: f
     if (tool !== 'select' || selection.length !== 1) return undefined;
     return curves.find((c) => c.id === selection[0]);
   }, [tool, selection, curves]);
+
+  // E22: one marker per offending entity, drawn on the entity itself.
+  const markers = useMemo(() => healthMarkers(findings), [findings]);
 
   const editSegment: CurveSegment | undefined = editTarget
     ? dragPreview?.[editTarget.id] ?? editTarget.segment
@@ -327,6 +342,21 @@ export function SketchView({ curves, components = [], weaves = [], canvasSize: f
     const state = useAppStore.getState();
     const ids = state.selectedCurveIds;
     if (ids.length === 0) return;
+    // E24: deleting a selected section removes the whole section — the members
+    // leave the document with the grouping.
+    for (const id of ids) {
+      const object = state.doc.project.objects[id];
+      if (object && object.type === 'group') {
+        const removals = groupMemberRemovals(state.doc.project, object);
+        for (const removal of removals.curveRemovals) {
+          state.dispatchCommand({ type: 'curve.remove', projectId: state.doc.project.id, sketchId: removal.sketchId, curveId: removal.curveId, at: new Date().toISOString() } as never);
+        }
+        for (const componentId of removals.componentIds) {
+          state.dispatchCommand({ type: 'component.remove', projectId: state.doc.project.id, componentId, at: new Date().toISOString() } as never);
+        }
+        state.dispatchCommand({ type: 'group.delete', projectId: state.doc.project.id, groupId: id, at: new Date().toISOString() } as never);
+      }
+    }
     const bySketch = new Map<string, string[]>();
     for (const c of curvesRef.current) {
       if (!ids.includes(c.id)) continue;
@@ -366,7 +396,7 @@ export function SketchView({ curves, components = [], weaves = [], canvasSize: f
       const lkey = e.key.toLowerCase();
       if (mod && lkey === 'a') {
         e.preventDefault();
-        setSelection(selectAll(curvesRef.current));
+        setSelection(selectAllWithGroups(curvesRef.current, components, useAppStore.getState().doc.project));
         return;
       }
       if (mod && lkey === 'z' && !e.shiftKey) {
@@ -789,7 +819,7 @@ export function SketchView({ curves, components = [], weaves = [], canvasSize: f
       if (tiny) {
         if (!drag.additive) clearSelection();
       } else {
-        setSelection(applyMarqueeWithComponents(selection, curves, components, rect, drag.additive));
+        setSelection(applyMarqueeWithGroups(selection, curves, components, rect, drag.additive, useAppStore.getState().doc.project));
       }
     }
     setDrag(null);
@@ -1020,6 +1050,52 @@ export function SketchView({ curves, components = [], weaves = [], canvasSize: f
           };
           return curve.closed ? <polygon key={curve.id} {...common} /> : <polyline key={curve.id} {...common} />;
         })}
+
+        {/* E22 design-health markers: the severity colour sits on the offending entity */}
+        {markers.length > 0 && (
+          <g className="health-layer" data-testid="health-layer" pointerEvents="none">
+            {markers.map((marker) => {
+              if (marker.entityKind === 'curve') {
+                const curve = displayCurves.find((c) => c.id === marker.entityId);
+                if (!curve) return null;
+                const points = curve.points.map((p) => `${p.x},${-p.y}`).join(' ');
+                const common = {
+                  points,
+                  fill: 'none',
+                  stroke: marker.colour,
+                  strokeWidth: 3,
+                  vectorEffect: 'non-scaling-stroke' as const,
+                  className: 'health-marker',
+                  'data-finding-id': marker.finding.checkId,
+                  'data-severity': marker.severity,
+                  'data-entity-id': marker.entityId
+                };
+                return curve.closed ? (
+                  <polygon key={`health-${marker.entityId}`} {...common} />
+                ) : (
+                  <polyline key={`health-${marker.entityId}`} {...common} />
+                );
+              }
+              const component = components.find((c) => c.id === marker.entityId);
+              if (!component) return null;
+              const points = component.points.map((p) => `${p.x},${-p.y}`).join(' ');
+              return (
+                <polygon
+                  key={`health-${marker.entityId}`}
+                  points={points}
+                  fill="none"
+                  stroke={marker.colour}
+                  strokeWidth={2.6}
+                  vectorEffect="non-scaling-stroke"
+                  className="health-marker"
+                  data-finding-id={marker.finding.checkId}
+                  data-severity={marker.severity}
+                  data-entity-id={marker.entityId}
+                />
+              );
+            })}
+          </g>
+        )}
 
         {/* Direct-manipulation handles for the selected curve */}
         {editTarget && editSegment && (
