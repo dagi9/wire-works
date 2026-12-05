@@ -33,8 +33,16 @@ const round = (value: number, decimals = 2): number => {
   return Math.round(value * factor) / factor;
 };
 
+/** The names the cut list gives the two roles, per technique. */
+function roleLabels(technique: string): { base: string; weft: string } {
+  if (technique === 'cord') return { base: 'Core wire', weft: 'Cord strand' };
+  if (technique === 'whip') return { base: 'Core wire', weft: 'Whipping wire' };
+  return { base: 'Base (foundation) wire', weft: 'Weaving wire' };
+}
+
 /** Group the strands into cut instructions. */
 export function weaveCutList(weave: SolvedWeave): WeaveCutListEntry[] {
+  const labels = roleLabels(weave.technique ?? 'weave');
   const groups = new Map<string, WeaveCutListEntry & { min: number }>();
   for (const strand of weave.strands) {
     const length = round(strand.lengthMm);
@@ -49,7 +57,7 @@ export function weaveCutList(weave: SolvedWeave): WeaveCutListEntry[] {
     groups.set(key, {
       id: key,
       role: strand.role,
-      label: strand.role === 'base' ? 'Base (foundation) wire' : 'Weaving wire',
+      label: strand.role === 'base' ? labels.base : labels.weft,
       wireDiameterMm: strand.wireDiameterMm,
       lengthMm: length,
       minLengthMm: length,
@@ -62,8 +70,98 @@ export function weaveCutList(weave: SolvedWeave): WeaveCutListEntry[] {
     .sort((a, b) => (a.role === b.role ? a.lengthMm - b.lengthMm : a.role === 'base' ? -1 : 1));
 }
 
+/** The bench steps for a twisted cord. */
+function cordAssemblySteps(weave: SolvedWeave): WeaveAssemblyStep[] {
+  const cutList = weaveCutList(weave);
+  const core = cutList.find((entry) => entry.role === 'base');
+  const strand = cutList.find((entry) => entry.role === 'weft');
+  const steps: WeaveAssemblyStep[] = [];
+  let step = 1;
+  if (core) {
+    steps.push({
+      step: step++,
+      title: 'Cut the core',
+      detail: `Cut ${core.count} core wire${core.count === 1 ? '' : 's'} of Ø${core.wireDiameterMm} mm, each ${core.lengthMm.toFixed(1)} mm long.`
+    });
+  }
+  if (strand) {
+    steps.push({
+      step: step++,
+      title: 'Cut the strands',
+      detail: `Cut ${strand.count} strand${strand.count === 1 ? '' : 's'} of Ø${strand.wireDiameterMm} mm, each ${strand.lengthMm.toFixed(1)} mm long. The tails are already included.`
+    });
+  }
+  steps.push({
+    step: step++,
+    title: 'Build the lay',
+    detail: `Hold the strands together and twist them ${(weave.layAngleDeg ?? 0).toFixed(0)}° against the axis — one turn in ${(weave.layLengthMm ?? 0).toFixed(1)} mm. The finished cord is ${(weave.cordDiameterMm ?? 0).toFixed(2)} mm across.`
+  });
+  steps.push({
+    step: step++,
+    title: 'Watch the bend',
+    detail: `Every strand bends to ${(weave.transitionRadiusMm ?? 0).toFixed(2)} mm (${(weave.transitionBendFactor ?? 0).toFixed(2)}× the wire diameter) around the bundle. Keep the pull even so the strands sit on each other and not on each other's edges.`,
+    warning:
+      (weave.transitionBendFactor ?? 0) < 1.5
+        ? 'This bend is tight. Use a longer lay or a thicker strand.'
+        : undefined
+  });
+  steps.push({
+    step: step++,
+    title: 'Finish the ends',
+    detail: 'Bind the tails of the strands around the core, trim them flush and burnish the end so it does not catch.'
+  });
+  return steps;
+}
+
+/** The bench steps for a whip-stitch. */
+function whipAssemblySteps(weave: SolvedWeave): WeaveAssemblyStep[] {
+  const cutList = weaveCutList(weave);
+  const core = cutList.find((entry) => entry.role === 'base');
+  const whip = cutList.find((entry) => entry.role === 'weft');
+  const steps: WeaveAssemblyStep[] = [];
+  let step = 1;
+  if (core) {
+    steps.push({
+      step: step++,
+      title: 'Cut the core',
+      detail: `Cut the core wire of Ø${core.wireDiameterMm} mm, ${core.lengthMm.toFixed(1)} mm long.`
+    });
+  }
+  if (whip) {
+    steps.push({
+      step: step++,
+      title: 'Cut the whipping wire',
+      detail: `Cut ${whip.lengthMm.toFixed(1)} mm of Ø${whip.wireDiameterMm} mm whipping wire. The tails are already included.`
+    });
+  }
+  steps.push({
+    step: step++,
+    title: 'Wind the coil',
+    detail: `Hold the core straight and wind the whipping wire on with a pitch of ${(weave.coilPitchMm ?? 0).toFixed(2)} mm — ${(weave.turns ?? 0)} coils over ${(weave.whippedLengthMm ?? 0).toFixed(1)} mm. The coil is ${(weave.coilDiameterMm ?? 0).toFixed(2)} mm across.`,
+    warning: 'Keep the coils side by side. A coil that rides over its neighbour will not lie flat.'
+  });
+  steps.push({
+    step: step++,
+    title: 'Watch the bend',
+    detail: `The whipping wire bends to ${(weave.transitionRadiusMm ?? 0).toFixed(2)} mm (${(weave.transitionBendFactor ?? 0).toFixed(2)}× the wire diameter) around the core.`,
+    warning:
+      (weave.transitionBendFactor ?? 0) < 1.5
+        ? 'This bend is tight. Use a thicker core or a thinner whipping wire.'
+        : undefined
+  });
+  steps.push({
+    step: step++,
+    title: 'Tuck the ends',
+    detail: 'Bend the last coil over the tail and press it flat with pliers, then push the wire end back under the coil.'
+  });
+  return steps;
+}
+
 /** The bench steps for weaving the panel. */
 export function weaveAssemblySteps(weave: SolvedWeave): WeaveAssemblyStep[] {
+  if (weave.technique === 'cord') return cordAssemblySteps(weave);
+  if (weave.technique === 'whip') return whipAssemblySteps(weave);
+
   const cutList = weaveCutList(weave);
   const base = cutList.find((entry) => entry.role === 'base');
   const weft = cutList.find((entry) => entry.role === 'weft');

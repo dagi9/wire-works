@@ -1072,8 +1072,20 @@ const WEAVE_PARAM_KEYS: Record<string, string> = {
   bend: 'bendFactor',
   clearance: 'clearanceMm',
   tail: 'tailMm',
-  cylinder: 'cylinderRadiusMm'
+  cylinder: 'cylinderRadiusMm',
+  strands: 'strandCount',
+  strandwire: 'strandWireMm',
+  core: 'coreWireMm',
+  lay: 'layLengthMm',
+  length: 'lengthMm',
+  whipwire: 'whipWireMm',
+  pitch: 'pitchMm',
+  turns: 'turns',
+  coretail: 'coreTailMm'
 };
+
+/** The techniques the command line can build. */
+const WEAVE_TECHNIQUE_IDS = new Set(['weave', 'cord', 'whip']);
 
 type WeaveCliResult = { ok: true; command: any } | { ok: false; error: string };
 
@@ -1081,12 +1093,41 @@ type WeaveCliResult = { ok: true; command: any } | { ok: false; error: string };
 function parseWeaveGenerate(rest: string): WeaveCliResult {
   const kv = parseKeyValues(rest);
   if (!kv.ok) return { ok: false, error: kv.error };
-  const required = ['width', 'height', 'warp', 'weft', 'wire'] as const;
+  const technique = (kv.values.technique ?? 'weave').toLowerCase();
+  if (!WEAVE_TECHNIQUE_IDS.has(technique)) {
+    return { ok: false, error: `Unknown technique: ${kv.values.technique}. Known: ${[...WEAVE_TECHNIQUE_IDS].join(', ')}` };
+  }
+  const required = technique === 'weave'
+    ? (['width', 'height', 'warp', 'weft', 'wire'] as const)
+    : technique === 'cord'
+      ? (['length', 'wire'] as const)
+      : (['wire', 'pitch', 'turns'] as const);
   for (const key of required) {
     if (kv.values[key] === undefined) return { ok: false, error: `weave requires ${key}=...` };
   }
   const pattern = (kv.values.pattern ?? 'plain').toLowerCase();
-  const v2Keys = ['base', 'weavewire', 'bend', 'clearance', 'tail', 'cylinder', 'seed', 'draft', 'bow', 'v2'];
+  const v2Keys = [
+    'base',
+    'weavewire',
+    'bend',
+    'clearance',
+    'tail',
+    'cylinder',
+    'seed',
+    'draft',
+    'bow',
+    'v2',
+    'strands',
+    'strandwire',
+    'core',
+    'lay',
+    'length',
+    'whipwire',
+    'pitch',
+    'turns',
+    'coretail',
+    'technique'
+  ];
   const wantsV2 = v2Keys.some((key) => kv.values[key] !== undefined) || !['plain', 'twill2'].includes(pattern);
   if (wantsV2) {
     if (!findPattern(pattern)) {
@@ -1101,23 +1142,41 @@ function parseWeaveGenerate(rest: string): WeaveCliResult {
       }
     }
     const numbers: Record<string, number> = {};
-    for (const key of ['base', 'weavewire', 'bend', 'clearance', 'tail', 'cylinder', 'seed']) {
+    for (const key of [
+      'base',
+      'weavewire',
+      'bend',
+      'clearance',
+      'tail',
+      'cylinder',
+      'seed',
+      'strands',
+      'strandwire',
+      'core',
+      'lay',
+      'length',
+      'whipwire',
+      'pitch',
+      'turns',
+      'coretail'
+    ]) {
       if (kv.values[key] === undefined) continue;
       const value = Number(kv.values[key]);
       if (!Number.isFinite(value)) return { ok: false, error: `weave parameter ${key} must be numeric` };
       numbers[key] = value;
     }
     const bow = kv.values.bow === undefined ? undefined : kv.values.bow.toLowerCase() === 'true';
+    const layDirection = kv.values.laydirection === undefined ? undefined : kv.values.laydirection.toLowerCase() === 'left' ? -1 : 1;
     return {
       ok: true,
       command: {
         type: 'weave.generate',
         version: 2,
         name: kv.values.name,
-        widthMm: Number(kv.values.width),
-        heightMm: Number(kv.values.height),
-        warpCount: Number(kv.values.warp),
-        weftCount: Number(kv.values.weft),
+        widthMm: Number(kv.values.width ?? 0) || (numbers.length ?? 0),
+        heightMm: Number(kv.values.height ?? 0) || (numbers.length ?? 0),
+        warpCount: Number(kv.values.warp ?? 0) || (numbers.strands ?? 1),
+        weftCount: Number(kv.values.weft ?? 0) || (numbers.turns ?? 1),
         wireDiameterMm: Number(kv.values.wire),
         pattern: pattern as PatternId,
         baseWireMm: numbers.base,
@@ -1128,7 +1187,18 @@ function parseWeaveGenerate(rest: string): WeaveCliResult {
         cylinderRadiusMm: numbers.cylinder,
         seed: numbers.seed,
         allowBow: bow,
-        draft
+        draft,
+        technique: technique as 'weave' | 'cord' | 'whip',
+        strandCount: numbers.strands,
+        strandWireMm: numbers.strandwire ?? (technique === 'cord' ? Number(kv.values.wire) : undefined),
+        coreWireMm: numbers.core,
+        layLengthMm: numbers.lay,
+        lengthMm: numbers.length,
+        layDirection,
+        whipWireMm: numbers.whipwire ?? (technique === 'whip' ? Number(kv.values.wire) : undefined),
+        pitchMm: numbers.pitch,
+        turns: numbers.turns,
+        coreTailMm: numbers.coretail
       }
     };
   }
@@ -1193,6 +1263,18 @@ function parseWeaveParam(args: string): WeaveCliResult {
       } catch (error) {
         return { ok: false, error: `Bad weaving draft: ${error instanceof Error ? error.message : String(error)}` };
       }
+      continue;
+    }
+    if (key === 'technique') {
+      const technique = raw.toLowerCase();
+      if (!WEAVE_TECHNIQUE_IDS.has(technique)) {
+        return { ok: false, error: `Unknown technique: ${raw}. Known: ${[...WEAVE_TECHNIQUE_IDS].join(', ')}` };
+      }
+      changes.technique = technique;
+      continue;
+    }
+    if (key === 'laydirection') {
+      changes.layDirection = raw.toLowerCase() === 'left' ? -1 : 1;
       continue;
     }
     return { ok: false, error: `Unknown weave parameter: ${key}` };

@@ -3,7 +3,7 @@ import { parseCommandLine } from '../src/app/commandLine';
 import { createDocument, dispatch } from '../src/document/store';
 import { runMakeability } from '../src/domain/makeability';
 import type { WeaveObject } from '../src/domain/objects';
-import { WEAVE_MEASUREMENTS, predictWeaveMeasurement, weaveVerification } from '../src/weave/measurements';
+import { WEAVE_MEASUREMENTS, measurementsForTechnique, predictWeaveMeasurement, weaveVerification } from '../src/weave/measurements';
 
 const AT = '2026-12-05T00:00:00.000Z';
 
@@ -70,9 +70,9 @@ describe('weave — bench measurements', () => {
   it('labels the predictions as heuristic — they need a test piece', () => {
     const state = weaveProject();
     const metrics = weaveOf(state).metrics!;
-    for (const entry of WEAVE_MEASUREMENTS) {
+    for (const entry of measurementsForTechnique('weave')) {
       const prediction = predictWeaveMeasurement(metrics, entry.kind);
-      expect(prediction.value).toBeCloseTo(metrics[entry.kind], 6);
+      expect(prediction.value).toBeCloseTo(metrics[entry.kind] as number, 6);
       expect(prediction.unit).toBe('mm');
       expect(prediction.confidence).toBe('Heuristic');
       expect(prediction.note).toBeTruthy();
