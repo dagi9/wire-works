@@ -25,6 +25,8 @@ import { relationPanel } from './panels/relationPanel';
 import { groupPanel } from './panels/groupPanel';
 import { jigPanel } from './panels/jigPanel';
 import { libraryPanel } from './panels/libraryPanel';
+import { assistantPanel } from './panels/assistantPanel';
+import { useAssistantStore } from './assistantStore';
 import { runMakeability } from '../domain/makeability';
 import { DEFAULT_VIEW } from './canvas/viewTransform';
 import { imagePixelSize, readFileAsDataUrl, underlayRecordFor, underlaySizeMm } from './underlay';
@@ -36,6 +38,7 @@ registerPanel(designHealthPanel);
 registerPanel(relationPanel);
 registerPanel(groupPanel);
 registerPanel(libraryPanel);
+registerPanel(assistantPanel);
 registerPanel(jigPanel);
 
 const Viewport3D = React.lazy(() => import('./Viewport3D').then((m) => ({ default: m.Viewport3D })));
@@ -722,6 +725,7 @@ export function App() {
             <button className={viewMode === '2d' ? 'active' : ''} onClick={() => setViewMode('2d')}>2D</button>
             <button className={viewMode === '3d' ? 'active' : ''} onClick={() => setViewMode('3d')}>3D</button>
             <button title="Open the embedded guide and manufacturing walkthrough" onClick={() => openHelp('quick-start')}>Guide</button>
+            <button title="Ask the bench assistant (MiniMax) — it knows the app and the workshop" onClick={() => useAssistantStore.getState().toggleWide()}>Assistant</button>
             <button title="Keyboard shortcuts (?)" onClick={() => openHelp('shortcuts')}>?</button>
           </div>
           {viewMode === '2d' ? (

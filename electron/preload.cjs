@@ -18,5 +18,15 @@ contextBridge.exposeInMainWorld('wireworks', {
   library: {
     load: () => ipcRenderer.invoke('wireworks:library-load'),
     save: (payload) => ipcRenderer.invoke('wireworks:library-save', payload)
+  },
+  /**
+   * E29: the bench assistant (MiniMax).
+   * The API key stays in the main process: the renderer only ever learns
+   * whether a key is saved, and the model call is proxied through here.
+   */
+  ai: {
+    loadSettings: () => ipcRenderer.invoke('wireworks:ai-settings-load'),
+    saveSettings: (payload) => ipcRenderer.invoke('wireworks:ai-settings-save', payload),
+    chat: (payload) => ipcRenderer.invoke('wireworks:ai-chat', payload)
   }
 });

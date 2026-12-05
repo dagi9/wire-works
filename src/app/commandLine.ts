@@ -309,6 +309,11 @@ export function parseCommandLine(input: string, now = new Date().toISOString()):
     };
   }
 
+  const measureReject = text.match(/^measure\s+reject\s+(msr_\S+)\s+(.+)$/i);
+  if (measureReject) {
+    return { ok: true, at, command: { type: 'calibration.measurement.setValidity', measurementId: measureReject[1], valid: false, rejectionReason: measureReject[2] } as any };
+  }
+
   const measureMatch = text.match(/^measure\s+(.+)$/i);
   if (measureMatch) {
     const kv = parseKeyValues(measureMatch[1]);
@@ -344,10 +349,6 @@ export function parseCommandLine(input: string, now = new Date().toISOString()):
     };
   }
 
-  const measureReject = text.match(/^measure\s+reject\s+(msr_\S+)\s+(.+)$/i);
-  if (measureReject) {
-    return { ok: true, at, command: { type: 'calibration.measurement.setValidity', measurementId: measureReject[1], valid: false, rejectionReason: measureReject[2] } as any };
-  }
 
   const specimenMatch = text.match(/^specimen\s+(.+)$/i);
   if (specimenMatch) {
