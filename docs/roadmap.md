@@ -20,5 +20,6 @@
 - **E21** jewellery components: stones, beads, resin regions and findings as first-class objects, canvas ghost rendering, picking, inspector, command line, catalogue seeds — **PASS (with an external conflict, see the gate)**, `docs/e21-components-gate.md`
 - **E22** makeability engine: check registry with the ten rules of appendix D, advisory block/warn policy, Design Health strip, canvas severity markers, always-on makeability numbers, golden project G04 — **PASS**, `docs/e22-makeability-gate.md`
 - **E23** design intent: relation model (`wrapAround`, `tangentTo`, `concentricWith`, `symmetricTo`, `offsetFrom`, `lengthEquals`), pure deterministic recompute on dispatch, live parameter bindings, Relations panel, relation/parameter command line — **PASS**, `docs/e23-intent-gate.md`
+- **E24** groups and named wire sections: `GroupObject` model, nine group commands, group-aware selection/marquee/clipboard, one-command group transform, cut list grouped by named section, Groups panel, group command line — **PASS**, `docs/e24-groups-gate.md`
 - **E10/E11 (partial)**: curved-support weave mapping (`src/weave/curvedWeave.ts`) and DXF export (`src/export/dxf.ts`) landed with `tests/e10-e11.test.ts`
 - Later: 3MF, PDF packaging, desktop wrapper, ManufacturingValidated physical workflow

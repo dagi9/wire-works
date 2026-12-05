@@ -21,6 +21,8 @@
 | `Wrap` | Wire around another strand, bead, stone or peg |
 | `Crossing` | Ordered over/under event in a weave |
 | `Bead` | Measured external geometry and hole diameter |
+| `Stone` | Cut stone with millimetre dimensions and a girdle outline |
+| `Finding` | Purchased finding: ear hook, jump ring, clasp, bail |
 | `Setting` | Bezel, cage or prong assembly |
 | `Closure` | Cold mechanical closure: jump ring, wrapped loop, clasp interface |
 | `ResinRegion` | Closed boundary for pour-on-frame or mould design |
@@ -41,6 +43,8 @@
 | `Project` | Root document package |
 | `Feature` | Parametric node in the feature graph |
 | `Parameter` | Named expression input |
+| `Relation` | Design intent between two entities; the driver holds the truth |
+| `Group` | Named set of wire paths and parts — a named wire section of the piece |
 | `MaterialBatch` | Measured supplier batch used by predictions |
 | `CalibrationSet` | Versioned measured data for one material family |
 | `ExportManifest` | Units, tolerances, revisions and software/calibration versions |

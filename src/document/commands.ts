@@ -3,7 +3,7 @@ import { mirrorSegmentX, type CurveSegment } from '../geometry/curves';
 import { arcToCubics, splitAtMany, splitSegment } from '../geometry/curveEdit';
 import { shapePieces, type ShapeKind, type ShapeParams } from '../geometry/shapes';
 import type { ImportedCurve } from '../app/svgImport';
-import { det as affineDet, isSimilarity, rotateAbout, transformSegment, translate, type Affine } from '../geometry/affine';
+import { det as affineDet, isSimilarity, rotateAbout, transformSegment, translate, translateSegment, type Affine } from '../geometry/affine';
 import { curveIntersections } from '../geometry/intersect';
 import { filletLines } from '../geometry/fillet';
 import { DEFAULT_JIG_OPTIONS, generateJigFromSketch } from '../jig/jigGenerator';
@@ -13,7 +13,7 @@ import { hasAcceptedResultForBatch, type CalibrationFixture, type CalibrationMea
 import type { FeatureReleaseLabel } from '../domain/confidence';
 import type { CalibrationSet, WireBatch } from '../domain/material';
 import { validateWireBatch } from '../domain/material';
-import type { ExportManifest, Feature, JigBoard, SketchObject, StrandObject, WeaveObject } from '../domain/objects';
+import type { ExportManifest, Feature, GroupObject, JigBoard, SketchObject, StrandObject, WeaveObject } from '../domain/objects';
 import {
   isComponentObject,
   validateComponent,
@@ -28,6 +28,13 @@ import {
 } from '../domain/components';
 import type { Parameter, Project } from '../domain/project';
 import { validateTolerances, type Tolerances } from '../domain/tolerance';
+import {
+  groupMemberRefs,
+  groupsWithoutMember,
+  isGroupObject,
+  validateGroup,
+  type GroupPasteMember
+} from '../domain/groups';
 import {
   normalizeRelation,
   recomputeRelations,
@@ -386,6 +393,87 @@ export type Command =
       outlineId?: ObjectId;
       curves: ComponentOutlineCurve[];
       at: string;
+    }
+  | {
+      /** E24: creates a group — a named wire section. */
+      type: 'group.add';
+      projectId: ObjectId;
+      groupId?: ObjectId;
+      featureId?: ObjectId;
+      name: string;
+      /** The members can be added in the same command — one undo step. */
+      memberIds?: ObjectId[];
+      at: string;
+    }
+  | {
+      /** E24: adds members to a group (atomic — one undo step). */
+      type: 'group.addMembers';
+      projectId: ObjectId;
+      groupId: ObjectId;
+      memberIds: ObjectId[];
+      at: string;
+    }
+  | {
+      /** E24: removes members from a group (atomic — one undo step). */
+      type: 'group.removeMembers';
+      projectId: ObjectId;
+      groupId: ObjectId;
+      memberIds: ObjectId[];
+      at: string;
+    }
+  | {
+      type: 'group.rename';
+      projectId: ObjectId;
+      groupId: ObjectId;
+      name: string;
+      at: string;
+    }
+  | {
+      /** A hidden group stays in the document but is not rendered or picked. */
+      type: 'group.setVisible';
+      projectId: ObjectId;
+      groupId: ObjectId;
+      visible: boolean;
+      at: string;
+    }
+  | {
+      /** A locked group cannot be selected or edited, but stays visible. */
+      type: 'group.setLocked';
+      projectId: ObjectId;
+      groupId: ObjectId;
+      locked: boolean;
+      at: string;
+    }
+  | {
+      /** E24: removes the group; its members stay in the document. */
+      type: 'group.delete';
+      projectId: ObjectId;
+      groupId: ObjectId;
+      at: string;
+    }
+  | {
+      /** E24: moves every member of a group as one unit — one command, one undo step. */
+      type: 'group.transform';
+      projectId: ObjectId;
+      groupId: ObjectId;
+      /** Column-major 2x3 affine matrix [a, b, c, d, tx, ty]. */
+      matrix: [number, number, number, number, number, number];
+      idSeed?: string;
+      at: string;
+    }
+  | {
+      /** E24: pastes a whole group (its curves, its components and its name) in one command. */
+      type: 'group.paste';
+      projectId: ObjectId;
+      groupId?: ObjectId;
+      featureId?: ObjectId;
+      sketchId: ObjectId;
+      name: string;
+      members: GroupPasteMember[];
+      offsetX: number;
+      offsetY: number;
+      idSeed?: string;
+      at: string;
     };
 
 export interface CommandEnvelope {
@@ -488,6 +576,21 @@ export function normalizeCommand(project: Project, seq: number, command: Command
       };
     case 'component.setOutline':
       return { ...command, outlineId: command.outlineId ?? `cmp_outline_${suffix}` };
+    case 'group.add':
+      return {
+        ...command,
+        groupId: command.groupId ?? `grp_${suffix}`,
+        featureId: command.featureId ?? `feat_${suffix}`
+      };
+    case 'group.transform':
+      return { ...command, idSeed: command.idSeed ?? `grp_${suffix}` };
+    case 'group.paste':
+      return {
+        ...command,
+        groupId: command.groupId ?? `grp_${suffix}`,
+        featureId: command.featureId ?? `feat_${suffix}`,
+        idSeed: command.idSeed ?? `grp_paste_${suffix}`
+      };
     default:
       return command;
   }
@@ -699,6 +802,56 @@ function applyComponentUpdate(component: ComponentObject, changes: ComponentUpda
       return updated;
     }
   }
+}
+
+/**
+ * Apply an affine matrix to a set of curves of a sketch.
+ *
+ * An arc that cannot survive a non-uniform scale is split into cubics: the
+ * first piece keeps the id of the arc, the extra pieces become new curves.
+ * The ids of the extra curves are returned, so a group can take them into its
+ * membership.
+ */
+function transformSketchCurves(
+  sketch: SketchObject,
+  curveIds: ObjectId[],
+  m: Affine,
+  idSeed: string
+): { sketch: SketchObject; addedCurveIds: ObjectId[] } {
+  const similarity = isSimilarity(m);
+  let expandCounter = 0;
+  const nextExpandedId = () => `${idSeed}_x${(expandCounter += 1)}`;
+  for (const id of curveIds) {
+    if (!sketch.curves[id]) throw new Error(`Unknown curve in sketch: ${id}`);
+  }
+  const curvesOut: SketchObject['curves'] = {};
+  const outCurveIds: ObjectId[] = [];
+  const addedCurveIds: ObjectId[] = [];
+  for (const curveId of sketch.curveIds) {
+    const record = sketch.curves[curveId];
+    if (!record) throw new Error(`Sketch ${sketch.id} references missing curve ${curveId}`);
+    if (!curveIds.includes(curveId)) {
+      curvesOut[curveId] = record;
+      outCurveIds.push(curveId);
+      continue;
+    }
+    if (record.segment.type === 'arc' && !similarity) {
+      const pieces = arcToCubics(record.segment).map((piece) => transformSegment(piece, m));
+      curvesOut[curveId] = { ...record, kind: 'cubic', closed: false, segment: pieces[0] };
+      outCurveIds.push(curveId);
+      for (const piece of pieces.slice(1)) {
+        const newId = nextExpandedId();
+        curvesOut[newId] = { ...record, id: newId, kind: 'cubic', closed: false, segment: piece };
+        outCurveIds.push(newId);
+        addedCurveIds.push(newId);
+      }
+    } else {
+      const segment = transformSegment(record.segment, m);
+      curvesOut[curveId] = { ...record, kind: segment.type, segment };
+      outCurveIds.push(curveId);
+    }
+  }
+  return { sketch: { ...sketch, curves: curvesOut, curveIds: outCurveIds }, addedCurveIds };
 }
 
 /**
@@ -921,7 +1074,12 @@ function applyCommandInner(project: Project, command: Command): Project {
         modifiedAt: command.at,
         // A relation that drives or is driven by the removed curve goes with it.
         relations: relationsWithoutEntity(project, command.curveId),
-        objects: { ...project.objects, [sketch.id]: { ...sketch, curves, curveIds: sketch.curveIds.filter((id) => id !== command.curveId) } }
+        // A group that held the removed curve loses the member.
+        objects: {
+          ...project.objects,
+          ...groupsWithoutMember(project, command.curveId),
+          [sketch.id]: { ...sketch, curves, curveIds: sketch.curveIds.filter((id) => id !== command.curveId) }
+        }
       };
     }
     case 'curve.setWireDiameter': {
@@ -949,43 +1107,12 @@ function applyCommandInner(project: Project, command: Command): Project {
       if (![a, b, c, d, tx, ty].every(Number.isFinite)) throw new Error('curve.transform matrix must be finite');
       const m: Affine = { a, b, c, d, tx, ty };
       if (Math.abs(affineDet(m)) < 1e-12) throw new Error('curve.transform matrix is singular');
-      const similarity = isSimilarity(m);
       const idSeed = command.idSeed ?? 'ops';
-      let expandCounter = 0;
-      const nextExpandedId = () => `${idSeed}_x${(expandCounter += 1)}`;
-      for (const id of command.curveIds) {
-        if (!sketch.curves[id]) throw new Error(`Unknown curve in sketch: ${id}`);
-      }
-      const curvesOut: SketchObject['curves'] = {};
-      const curveIds: ObjectId[] = [];
-      for (const curveId of sketch.curveIds) {
-        const record = sketch.curves[curveId];
-        if (!record) throw new Error(`Sketch ${sketch.id} references missing curve ${curveId}`);
-        if (!command.curveIds.includes(curveId)) {
-          curvesOut[curveId] = record;
-          curveIds.push(curveId);
-          continue;
-        }
-        if (record.segment.type === 'arc' && !similarity) {
-          const pieces = arcToCubics(record.segment).map((piece) => transformSegment(piece, m));
-          // First piece keeps the original id/kind; the rest become new curves inserted right after it.
-          curvesOut[curveId] = { ...record, kind: 'cubic', closed: false, segment: pieces[0] };
-          curveIds.push(curveId);
-          for (const piece of pieces.slice(1)) {
-            const newId = nextExpandedId();
-            curvesOut[newId] = { ...record, id: newId, kind: 'cubic', closed: false, segment: piece };
-            curveIds.push(newId);
-          }
-        } else {
-          const segment = transformSegment(record.segment, m);
-          curvesOut[curveId] = { ...record, kind: segment.type, segment };
-          curveIds.push(curveId);
-        }
-      }
+      const { sketch: next } = transformSketchCurves(sketch, command.curveIds, m, idSeed);
       return {
         ...project,
         modifiedAt: command.at,
-        objects: { ...project.objects, [sketch.id]: { ...sketch, curves: curvesOut, curveIds } }
+        objects: { ...project.objects, [sketch.id]: next }
       };
     }
     case 'curve.array': {
@@ -1576,6 +1703,8 @@ function applyCommandInner(project: Project, command: Command): Project {
       }
       const objects = { ...project.objects };
       delete objects[command.componentId];
+      // A group that held the removed component loses the member.
+      Object.assign(objects, groupsWithoutMember(project, command.componentId));
       const features = { ...project.features };
       const featureIds = project.featureIds.filter((id) => {
         const feature = features[id];
@@ -1614,5 +1743,268 @@ function applyCommandInner(project: Project, command: Command): Project {
         objects: { ...project.objects, [command.componentId]: updated }
       };
     }
+    case 'group.add': {
+      const groupId = command.groupId!;
+      const featureId = command.featureId!;
+      if (project.objects[groupId]) throw new Error(`Object id already exists: ${groupId}`);
+      if (project.features[featureId]) throw new Error(`Feature id already exists: ${featureId}`);
+      const memberIds = [...new Set(command.memberIds ?? [])];
+      assertGroupMembersExist(project, memberIds);
+      const group: GroupObject = {
+        type: 'group',
+        id: groupId,
+        name: command.name.trim(),
+        memberIds,
+        childGroupIds: [],
+        confidence: 'Preview'
+      };
+      validateGroup(group, project);
+      const feature: Feature = {
+        id: featureId,
+        kind: 'group',
+        name: group.name,
+        objectId: groupId,
+        confidence: 'Preview'
+      };
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objectIds: [...project.objectIds, groupId],
+        objects: { ...project.objects, [groupId]: group },
+        featureIds: [...project.featureIds, featureId],
+        features: { ...project.features, [featureId]: feature }
+      };
+    }
+    case 'group.addMembers': {
+      const group = findGroup(project, command.groupId);
+      if (command.memberIds.length === 0) throw new Error('group.addMembers needs at least one member');
+      assertGroupMembersExist(project, command.memberIds);
+      const duplicates = command.memberIds.filter((id) => group.memberIds.includes(id));
+      if (duplicates.length > 0) {
+        throw new Error(`Already a member of ${group.name}: ${duplicates.join(', ')}`);
+      }
+      const updated: GroupObject = { ...group, memberIds: [...group.memberIds, ...command.memberIds] };
+      validateGroup(updated, project);
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: { ...project.objects, [group.id]: updated }
+      };
+    }
+    case 'group.removeMembers': {
+      const group = findGroup(project, command.groupId);
+      const removed = new Set(command.memberIds);
+      const updated: GroupObject = {
+        ...group,
+        memberIds: group.memberIds.filter((id) => !removed.has(id))
+      };
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: { ...project.objects, [group.id]: updated }
+      };
+    }
+    case 'group.rename': {
+      const group = findGroup(project, command.groupId);
+      const name = command.name.trim();
+      if (!name) throw new Error('A group needs a name');
+      const updated: GroupObject = { ...group, name };
+      const features = { ...project.features };
+      for (const feature of Object.values(features)) {
+        if (feature.objectId === group.id) features[feature.id] = { ...feature, name };
+      }
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: { ...project.objects, [group.id]: updated },
+        features
+      };
+    }
+    case 'group.setVisible': {
+      const group = findGroup(project, command.groupId);
+      const updated: GroupObject = { ...group, visible: command.visible ? undefined : false };
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: { ...project.objects, [group.id]: updated }
+      };
+    }
+    case 'group.setLocked': {
+      const group = findGroup(project, command.groupId);
+      const updated: GroupObject = { ...group, locked: command.locked ? true : undefined };
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: { ...project.objects, [group.id]: updated }
+      };
+    }
+    case 'group.delete': {
+      const group = findGroup(project, command.groupId);
+      const objects = { ...project.objects };
+      delete objects[group.id];
+      // The members stay in the document — only the grouping goes.
+      for (const object of Object.values(objects)) {
+        if (isGroupObject(object) && object.childGroupIds.includes(group.id)) {
+          objects[object.id] = { ...object, childGroupIds: object.childGroupIds.filter((id) => id !== group.id) };
+        }
+      }
+      const features = { ...project.features };
+      const featureIds = project.featureIds.filter((id) => {
+        const feature = features[id];
+        if (feature && feature.objectId === group.id) {
+          delete features[id];
+          return false;
+        }
+        return true;
+      });
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects,
+        objectIds: project.objectIds.filter((id) => id !== group.id),
+        featureIds,
+        features
+      };
+    }
+    case 'group.transform': {
+      const group = findGroup(project, command.groupId);
+      const [a, b, c, d, tx, ty] = command.matrix;
+      if (![a, b, c, d, tx, ty].every(Number.isFinite)) throw new Error('group.transform matrix must be finite');
+      const m: Affine = { a, b, c, d, tx, ty };
+      if (Math.abs(affineDet(m)) < 1e-12) throw new Error('group.transform matrix is singular');
+      const idSeed = command.idSeed ?? 'grp';
+      const members = groupMemberRefs(project, group);
+      const curveIds = members
+        .filter((member): member is Extract<typeof member, { kind: 'curve' }> => member.kind === 'curve')
+        .map((member) => member.id);
+      const componentIds = members
+        .filter((member): member is Extract<typeof member, { kind: 'object' }> => member.kind === 'object')
+        .filter((member) => isComponentObject(member.object))
+        .map((member) => member.id);
+
+      let objects = { ...project.objects };
+      const addedCurveIds: ObjectId[] = [];
+      const bySketch = new Map<ObjectId, ObjectId[]>();
+      for (const curveId of curveIds) {
+        const sketchId = findSketchIdOfCurve(project, curveId);
+        if (!sketchId) continue;
+        bySketch.set(sketchId, [...(bySketch.get(sketchId) ?? []), curveId]);
+      }
+      for (const [sketchId, ids] of bySketch) {
+        const sketch = objects[sketchId];
+        if (!sketch || sketch.type !== 'sketch') continue;
+        const result = transformSketchCurves(sketch, ids, m, `${idSeed}_${sketchId}`);
+        objects = { ...objects, [sketchId]: result.sketch };
+        addedCurveIds.push(...result.addedCurveIds);
+      }
+      for (const componentId of componentIds) {
+        const component = objects[componentId];
+        if (!component || !isComponentObject(component)) continue;
+        const position = { x: m.a * component.position.x + m.c * component.position.y + m.tx, y: m.b * component.position.x + m.d * component.position.y + m.ty };
+        objects = { ...objects, [componentId]: { ...component, position } };
+      }
+      const updated: GroupObject = { ...group, memberIds: [...group.memberIds, ...addedCurveIds] };
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: { ...objects, [group.id]: updated }
+      };
+    }
+    case 'group.paste': {
+      const sketch = project.objects[command.sketchId];
+      if (!sketch || sketch.type !== 'sketch') throw new Error(`Unknown sketch: ${command.sketchId}`);
+      const groupId = command.groupId!;
+      const featureId = command.featureId!;
+      if (project.objects[groupId]) throw new Error(`Object id already exists: ${groupId}`);
+      if (project.features[featureId]) throw new Error(`Feature id already exists: ${featureId}`);
+      const idSeed = command.idSeed ?? 'grp_paste';
+      const memberIds: ObjectId[] = [];
+      const curves = { ...sketch.curves };
+      const curveIds = [...sketch.curveIds];
+      const objects = { ...project.objects };
+      let curveIndex = 0;
+      let componentIndex = 0;
+      for (const member of command.members) {
+        if (member.kind === 'curve' && member.curve) {
+          const curveId = `${idSeed}_c${(curveIndex += 1)}`;
+          const segment = translateSegment(member.curve.segment, command.offsetX, command.offsetY);
+          curves[curveId] = {
+            id: curveId,
+            kind: segment.type,
+            closed: member.curve.closed,
+            segment,
+            wireDiameterMm: member.curve.wireDiameterMm
+          };
+          curveIds.push(curveId);
+          memberIds.push(curveId);
+          continue;
+        }
+        if (member.kind === 'component' && member.component) {
+          const componentId = `${idSeed}_p${(componentIndex += 1)}`;
+          const spec = member.component;
+          const position = spec.position
+            ? { x: spec.position.x + command.offsetX, y: spec.position.y + command.offsetY }
+            : { x: command.offsetX, y: command.offsetY };
+          const component = buildComponent(componentId, { ...spec, position } as ComponentSpec);
+          validateComponent(component);
+          objects[componentId] = component;
+          memberIds.push(componentId);
+        }
+      }
+      const group: GroupObject = {
+        type: 'group',
+        id: groupId,
+        name: command.name.trim(),
+        memberIds,
+        childGroupIds: [],
+        confidence: 'Preview'
+      };
+      validateGroup(group, project);
+      const feature: Feature = {
+        id: featureId,
+        kind: 'group',
+        name: group.name,
+        objectId: groupId,
+        confidence: 'Preview'
+      };
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: {
+          ...objects,
+          [sketch.id]: { ...sketch, curves, curveIds },
+          [groupId]: group
+        },
+        objectIds: [...project.objectIds, groupId, ...memberIds.filter((id) => objects[id])],
+        featureIds: [...project.featureIds, featureId],
+        features: { ...project.features, [featureId]: feature }
+      };
+    }
+  }
+}
+
+/** Find a group or fail with a clear message. */
+function findGroup(project: Project, groupId: ObjectId): GroupObject {
+  const group = project.objects[groupId];
+  if (!group || !isGroupObject(group)) throw new Error(`Unknown group: ${groupId}`);
+  return group;
+}
+
+/** The sketch that owns a curve. */
+function findSketchIdOfCurve(project: Project, curveId: ObjectId): ObjectId | undefined {
+  for (const objectId of project.objectIds) {
+    const object = project.objects[objectId];
+    if (!object || object.type !== 'sketch') continue;
+    if (object.curves[curveId]) return object.id;
+  }
+  return undefined;
+}
+
+/** Every member of a group has to exist: an object or a curve of a sketch. */
+function assertGroupMembersExist(project: Project, memberIds: ObjectId[]): void {
+  for (const memberId of memberIds) {
+    if (project.objects[memberId]) continue;
+    if (findSketchIdOfCurve(project, memberId)) continue;
+    throw new Error(`Unknown group member: ${memberId}`);
   }
 }

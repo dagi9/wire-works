@@ -15,16 +15,19 @@ import { VIEW_PRESETS, type ViewPreset } from './viewPresets';
 import { projectCurves, boundsOfCurves, type RenderedCurve } from './sketchGeometry';
 import { projectComponents } from './componentRendering';
 import { isComponentObject, type ComponentObject } from '../domain/components';
+import { groupObjects, isEntityHidden, isGroupObject } from '../domain/groups';
 import { panelsFor, registerPanel } from './panels/registry';
 import { componentPanel } from './panels/componentPanel';
 import { designHealthPanel } from './panels/designHealthPanel';
 import { relationPanel } from './panels/relationPanel';
+import { groupPanel } from './panels/groupPanel';
 import { runMakeability } from '../domain/makeability';
 import { DEFAULT_VIEW } from './canvas/viewTransform';
 
 registerPanel(componentPanel);
 registerPanel(designHealthPanel);
 registerPanel(relationPanel);
+registerPanel(groupPanel);
 
 const Viewport3D = React.lazy(() => import('./Viewport3D').then((m) => ({ default: m.Viewport3D })));
 import type { SketchObject } from '../domain/objects';
@@ -68,7 +71,7 @@ export function App() {
   const zoomCenterBy = useAppStore((s) => s.zoomCenterBy);
   const fitViewTo = useAppStore((s) => s.fitViewTo);
   const selectedCurveIds = useAppStore((s) => s.selectedCurveIds);
-  const toggleCurveSelected = useAppStore((s) => s.toggleCurveSelected);
+  const toggleCurveSelected = useAppStore((s) => s.toggleEntitySelected);
   const snapEnabled = useAppStore((s) => s.snapEnabled);
   const toggleSnap = useAppStore((s) => s.toggleSnap);
   const guidePlacement = useAppStore((s) => s.guidePlacement);
@@ -84,10 +87,14 @@ export function App() {
     () => project.objectIds.map((id) => project.objects[id]).filter((o): o is SketchObject => !!o && o.type === 'sketch'),
     [project.objects, project.objectIds]
   );
-  const curves = useMemo(() => projectCurves(sketches), [sketches]);
+  // E24: a hidden group hides its members on the canvas (the document keeps them).
+  const curves = useMemo(() => projectCurves(sketches).filter((c) => !isEntityHidden(project, c.id)), [sketches, project]);
   const components = useMemo(
-    () => projectComponents(project.objectIds.map((id) => project.objects[id]).filter(Boolean)),
-    [project.objects, project.objectIds]
+    () =>
+      projectComponents(project.objectIds.map((id) => project.objects[id]).filter(Boolean)).filter(
+        (c) => !isEntityHidden(project, c.id)
+      ),
+    [project.objects, project.objectIds, project]
   );
   const componentObjects = useMemo(
     () =>
@@ -96,6 +103,8 @@ export function App() {
         .filter((object): object is ComponentObject => isComponentObject(object)),
     [project.objects, project.objectIds]
   );
+  // E24: the named sections of the piece (groups).
+  const groups = useMemo(() => groupObjects(project), [project]);
   const primaryCurveId = selectedCurveIds[selectedCurveIds.length - 1];
   const selectedCurve: RenderedCurve | undefined = useMemo(
     () => curves.find((c) => c.id === primaryCurveId),
@@ -332,7 +341,8 @@ export function App() {
               selectedIds: selectedCurveIds,
               dispatchCommand,
               findings,
-              selectEntity
+              selectEntity,
+              setSelection
             };
             if (panel.isVisible && !panel.isVisible(panelContext)) return null;
             const content = panel.render(panelContext);
@@ -413,6 +423,27 @@ export function App() {
                   onClick={(e) => toggleCurveSelected(component.id, e.shiftKey)}
                 >
                   {component.type} · {component.name}
+                </button>
+              </div>
+            ))}
+          </div>
+          <div className="panel-section">
+            <h3>Sections</h3>
+            {groups.length === 0 && (
+              <div style={{ color: 'var(--muted)' }}>
+                No named sections yet. Group the wire paths of one section — the section is the unit of the cut list.
+              </div>
+            )}
+            {groups.map((group) => (
+              <div key={group.id} className="row" style={{ opacity: group.visible === false ? 0.45 : 1 }}>
+                <button
+                  className="mono"
+                  style={{ flex: 1, textAlign: 'left', borderColor: selectedCurveIds.includes(group.id) ? '#ffd166' : undefined }}
+                  title={`${group.name} (${group.id})`}
+                  data-group-id={group.id}
+                  onClick={(e) => toggleCurveSelected(group.id, e.shiftKey)}
+                >
+                  {group.locked ? '🔒 ' : ''}{group.name} · {group.memberIds.length}
                 </button>
               </div>
             ))}
@@ -523,7 +554,8 @@ export function App() {
               selectedIds: selectedCurveIds,
               dispatchCommand,
               findings,
-              selectEntity
+              selectEntity,
+              setSelection
             };
             if (panel.isVisible && !panel.isVisible(panelContext)) return null;
             const content = panel.render(panelContext);
@@ -534,7 +566,7 @@ export function App() {
               </div>
             );
           })}
-          <ArrangePanel curves={curves} />
+          <ArrangePanel curves={curves} components={components} />
           {selectedCurveIds.length > 0 && (
             <div className="panel-section">
               <button

@@ -27,6 +27,8 @@ export interface PanelContext {
   findings: CheckFinding[];
   /** Selects the entity a finding points at (curve, component, sketch or jig). */
   selectEntity: (id: ObjectId) => void;
+  /** E24: sets the selection (a group panel selects a whole group). */
+  setSelection: (ids: ObjectId[]) => void;
 }
 
 export interface PanelDefinition {

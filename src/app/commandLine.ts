@@ -131,6 +131,13 @@ export function parseCommandLine(input: string, now = new Date().toISOString()):
       : { ok: false, error: relationResult.error, at };
   }
 
+  const groupResult = parseGroupCommand(text);
+  if (groupResult) {
+    return groupResult.ok
+      ? { ok: true, command: groupResult.command, at }
+      : { ok: false, error: groupResult.error, at };
+  }
+
   const materialMatch = text.match(/^material\s+(.+)$/i);
   if (materialMatch) {
     const kv = parseKeyValues(materialMatch[1]);
@@ -796,6 +803,71 @@ function parseRelationCommand(text: string): ParseResult | undefined {
   }
 
   return { ok: false, error: `Unknown relation verb: ${match[1]}. Use wrap, tangent, concentric, symmetric, offset, length or remove` };
+}
+
+/**
+ * E24 group verbs: `group add|rename|lock|unlock|hide|show|delete|join|leave`.
+ * The ids are the object ids of the members; the group id is the id of the
+ * group object.
+ */
+function parseGroupCommand(text: string): ParseResult | undefined {
+  const match = text.match(/^group\s+(\S+)(?:\s+(.*))?$/i);
+  if (!match) return undefined;
+  const verb = match[1].toLowerCase();
+  const rest = (match[2] ?? '').trim();
+  const tokens = rest.split(/\s+/).filter(Boolean);
+
+  if (verb === 'add' || verb === 'new') {
+    if (tokens.length === 0) return { ok: false, error: 'group add needs a name' };
+    const name = tokens[0];
+    return {
+      ok: true,
+      command: { type: 'group.add', name, memberIds: tokens.slice(1) } as any
+    };
+  }
+  if (verb === 'rename') {
+    if (tokens.length < 2) return { ok: false, error: 'group rename needs a group id and a name' };
+    return {
+      ok: true,
+      command: { type: 'group.rename', groupId: tokens[0], name: tokens.slice(1).join(' ') } as any
+    };
+  }
+  if (verb === 'lock' || verb === 'unlock') {
+    if (tokens.length < 1) return { ok: false, error: `group ${verb} needs a group id` };
+    return {
+      ok: true,
+      command: { type: 'group.setLocked', groupId: tokens[0], locked: verb === 'lock' } as any
+    };
+  }
+  if (verb === 'hide' || verb === 'show') {
+    if (tokens.length < 1) return { ok: false, error: `group ${verb} needs a group id` };
+    return {
+      ok: true,
+      command: { type: 'group.setVisible', groupId: tokens[0], visible: verb === 'show' } as any
+    };
+  }
+  if (verb === 'delete' || verb === 'remove' || verb === 'rm') {
+    if (tokens.length < 1) return { ok: false, error: 'group delete needs a group id' };
+    return { ok: true, command: { type: 'group.delete', groupId: tokens[0] } as any };
+  }
+  if (verb === 'join' || verb === 'addmembers') {
+    if (tokens.length < 2) return { ok: false, error: `group ${verb} needs a group id and member ids` };
+    return {
+      ok: true,
+      command: { type: 'group.addMembers', groupId: tokens[0], memberIds: tokens.slice(1) } as any
+    };
+  }
+  if (verb === 'leave' || verb === 'removemembers') {
+    if (tokens.length < 2) return { ok: false, error: `group ${verb} needs a group id and member ids` };
+    return {
+      ok: true,
+      command: { type: 'group.removeMembers', groupId: tokens[0], memberIds: tokens.slice(1) } as any
+    };
+  }
+  return {
+    ok: false,
+    error: `Unknown group verb: ${match[1]}. Use add, rename, lock, unlock, hide, show, join, leave or delete`
+  };
 }
 
 function parseKeyValues(input: string): { ok: true; values: Record<string, string> } | { ok: false; error: string } {  const values: Record<string, string> = {};

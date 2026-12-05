@@ -143,6 +143,15 @@ export const HELP_SECTIONS: GuideSection[] = [
         ]
       },
       {
+        id: 'recipe-sections',
+        title: 'Name the sections of the piece',
+        body: 'A group is a named set of wire paths and parts: "earring hook", "stone frame", "bail". Select the paths of one section and group them in the Groups panel; the section then moves, copies and cuts as one unit, and the cut list is grouped by section. A locked section cannot be selected by accident; a hidden section stays in the document but leaves the canvas.',
+        commands: [
+          { label: 'Name a section', command: 'group add "stone frame" crv_wire_1 crv_wire_2' },
+          { label: 'Lock a section', command: 'group lock grp_1' }
+        ]
+      },
+      {
         id: 'recipe-relations',
         title: 'Derive the wire from the part',
         body: 'A relation makes one thing follow another. Select a stone and a wire path, then use the Relations panel in the inspector to wrap the wire around the stone: the path is re-derived as real straights and arcs at wire radius plus clearance. Change the stone and the frame follows. The command line does the same: relation wrap <component> <curve> wire=0.8.',
@@ -194,6 +203,7 @@ export const HELP_SECTIONS: GuideSection[] = [
       { id: 'tool-visibility', title: 'Curve visibility', body: 'Hide construction or failed-layout curves from the canvas and 3D view without deleting them. They remain in the project and its JSON export for audit; Show restores them.' },
       { id: 'tool-components', title: 'Components (stones, beads, resin, findings)', body: 'Components are the physical parts the wire works around. They are drawn as ghost shapes under the wire, can be selected on canvas or in the sidebar, and every edit is a replayable command. Invalid values are rejected in the inspector instead of being clamped. Bead bores, stone seats and resin cavities are checked against the wire in the design-health pass.' },
       { id: 'tool-relations', title: 'Relations (design intent)', body: 'A relation derives one thing from another: wrap a wire around a stone, keep a wire tangent to a part, make two parts concentric, mirror a path, offset a path or match two lengths. The driver holds the truth; the target follows it. Cyclic relations are rejected, and a relation that drives a deleted part goes with it. Bind a dimension to a parameter and the whole family updates in one command.' },
+      { id: 'tool-groups', title: 'Groups and named sections', body: 'A group names a set of wire paths and parts — the sections of a piece ("earring hook", "stone frame", "bail"). A click inside a group selects the whole group, the group moves and copies as one unit, and the cut list is grouped by section. Lock a section while you work on it, hide a section while you work on another one, and delete a group when you only want to drop the grouping — the members stay in the document.' },
       { id: 'tool-3d', title: '3D inspector', body: 'The 3D viewport shows the XY plane at z=0. Use it to inspect proportion and select curves. It is not a solid-body designer; authored geometry remains the 2D sketch.' },
       { id: 'tool-clipboard', title: 'Clipboard', body: 'Ctrl+C/X/V copy, cut and paste. Ctrl+D duplicates with +2 mm offset. Pastes are atomic, deterministic and replayable in the project log.' }
     ]

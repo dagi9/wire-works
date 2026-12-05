@@ -248,6 +248,59 @@ export function componentKind(component: ComponentObject): ComponentKind {
   return component.type;
 }
 
+/**
+ * E24: the spec that recreates a component.
+ *
+ * A copied group has to carry its parts with it, so the clipboard needs the
+ * inverse of `component.add`: a spec that describes the same part.
+ */
+export function componentSpecFrom(component: ComponentObject): ComponentSpec {
+  switch (component.type) {
+    case 'stone':
+      return {
+        kind: 'stone',
+        name: component.name,
+        position: { ...component.position },
+        widthMm: component.widthMm,
+        heightMm: component.heightMm,
+        depthMm: component.depthMm,
+        facetCount: component.facetCount,
+        settingType: component.settingType
+      };
+    case 'bead':
+      return {
+        kind: 'bead',
+        name: component.name,
+        position: { ...component.position },
+        outerDiameterMm: component.outerDiameterMm,
+        holeDiameterMm: component.holeDiameterMm,
+        material: component.material,
+        opacity: component.opacity
+      };
+    case 'resin':
+      return {
+        kind: 'resin',
+        name: component.name,
+        position: { ...component.position },
+        widthMm: component.widthMm,
+        heightMm: component.heightMm,
+        depthMm: component.depthMm,
+        layerCount: component.layerCount,
+        cureSchedule: component.cureSchedule?.map((step) => ({ ...step }))
+      };
+    case 'finding':
+      return {
+        kind: 'finding',
+        name: component.name,
+        position: { ...component.position },
+        findingType: component.findingType,
+        wireDiameterMm: component.wireDiameterMm,
+        lengthMm: component.lengthMm,
+        holeDiameterMm: component.holeDiameterMm
+      };
+  }
+}
+
 function requirePositive(value: number, label: string): void {
   if (!Number.isFinite(value) || value <= 0) {
     throw new Error(`${label} must be a positive finite number`);

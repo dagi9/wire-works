@@ -154,6 +154,20 @@ h3 { margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing
 .relation-type { font-weight: 600; }
 .relation-detail { color: var(--muted); overflow-wrap: anywhere; }
 .relation-actions { display: grid; gap: 4px; margin-top: 4px; }
+.group-panel { display: grid; gap: 6px; }
+.group-panel h3 { margin: 0 0 2px; }
+.group-row {
+  display: flex; gap: 6px; align-items: flex-start; justify-content: space-between;
+  border: 1px solid var(--line, #303642); border-radius: 4px; padding: 5px 7px; font-size: 11px;
+}
+.group-body { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.group-name { font-weight: 600; text-align: left; }
+.group-detail { color: var(--muted); overflow-wrap: anywhere; }
+.group-actions { display: grid; gap: 2px; justify-items: stretch; }
+.group-actions button { padding: 1px 6px; font-size: 10px; }
+.group-edit { display: flex; gap: 4px; align-items: center; }
+.group-edit input { flex: 1; min-width: 0; }
+.group-create { width: 100%; font-size: 11px; }
 .parameter-bindings { display: grid; gap: 2px; margin-top: 4px; border-top: 1px solid var(--line, #303642); padding-top: 4px; }
 .design-health-item[data-severity="warn"] { border-color: #6a5620; }
 .health-marker { pointer-events: none; }

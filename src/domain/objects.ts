@@ -60,9 +60,36 @@ export interface WeaveObject {
   confidence: FeatureReleaseLabel;
 }
 
-export type DomainObject = SketchObject | StrandObject | WeaveObject | ComponentObject;
+/**
+ * E24 — a group of objects.
+ *
+ * A group is organisational, not transform-bearing (roadmap decision): it
+ * carries a name, its membership and the two flags a maker needs while working
+ * (hidden, locked). A group whose members are wire paths is a *named wire
+ * section* (`earring hook`, `stone frame`, `bail`) — the unit of the cut list.
+ */
+export interface GroupObject {
+  type: 'group';
+  id: ObjectId;
+  name: string;
+  /**
+   * The members of the group. A member id points at a document object (a
+   * component, a sketch, a strand) or at a curve inside a sketch — a wire
+   * section holds curves.
+   */
+  memberIds: ObjectId[];
+  /** Nested groups. */
+  childGroupIds: ObjectId[];
+  /** A hidden group stays in the document but is not rendered or picked. */
+  visible?: boolean;
+  /** A locked group cannot be selected or edited, but stays visible. */
+  locked?: boolean;
+  confidence: FeatureReleaseLabel;
+}
 
-export type FeatureKind = 'sketch' | 'strand' | 'jig' | 'weave' | ComponentKind;
+export type DomainObject = SketchObject | StrandObject | WeaveObject | ComponentObject | GroupObject;
+
+export type FeatureKind = 'sketch' | 'strand' | 'jig' | 'weave' | 'group' | ComponentKind;
 
 export interface Feature {
   id: ObjectId;

@@ -9,7 +9,7 @@ import {
   type CanvasSize
 } from './canvas/viewTransform';
 import { pickCurve, pickComponent, rectFromDrag } from './canvas/hitTest';
-import { applyMarqueeWithComponents, selectAll } from './canvas/selection';
+import { applyMarqueeWithGroups, selectAllWithGroups } from './canvas/selection';
 import type { RenderedComponent } from './componentRendering';
 import { findSnap, nearestOnCurve } from './canvas/snap';
 import { shapePieces, type ShapeKind, type ShapeParams } from '../geometry/shapes';
@@ -25,6 +25,7 @@ import {
 } from '../geometry/curveEdit';
 import { arcLengthMm, sampleCurve, type CurveSegment } from '../geometry/curves';
 import { createId } from '../domain/ids';
+import { groupMemberRemovals } from '../domain/groups';
 import type { CheckFinding } from '../domain/makeability';
 import { healthMarkers } from './healthMarkers';
 import { sub2, type Vec2 } from '../math/vector';
@@ -113,7 +114,7 @@ export function SketchView({ curves, components = [], findings = [], canvasSize:
   const setView = useAppStore((s) => s.setView);
   const setTool = useAppStore((s) => s.setTool);
   const setCanvasSize = useAppStore((s) => s.setCanvasSize);
-  const toggleCurveSelected = useAppStore((s) => s.toggleCurveSelected);
+  const toggleCurveSelected = useAppStore((s) => s.toggleEntitySelected);
   const setSelection = useAppStore((s) => s.setSelection);
   const clearSelection = useAppStore((s) => s.clearSelection);
   const fitViewTo = useAppStore((s) => s.fitViewTo);
@@ -266,6 +267,21 @@ export function SketchView({ curves, components = [], findings = [], canvasSize:
     const state = useAppStore.getState();
     const ids = state.selectedCurveIds;
     if (ids.length === 0) return;
+    // E24: deleting a selected section removes the whole section — the members
+    // leave the document with the grouping.
+    for (const id of ids) {
+      const object = state.doc.project.objects[id];
+      if (object && object.type === 'group') {
+        const removals = groupMemberRemovals(state.doc.project, object);
+        for (const removal of removals.curveRemovals) {
+          state.dispatchCommand({ type: 'curve.remove', projectId: state.doc.project.id, sketchId: removal.sketchId, curveId: removal.curveId, at: new Date().toISOString() } as never);
+        }
+        for (const componentId of removals.componentIds) {
+          state.dispatchCommand({ type: 'component.remove', projectId: state.doc.project.id, componentId, at: new Date().toISOString() } as never);
+        }
+        state.dispatchCommand({ type: 'group.delete', projectId: state.doc.project.id, groupId: id, at: new Date().toISOString() } as never);
+      }
+    }
     const bySketch = new Map<string, string[]>();
     for (const c of curvesRef.current) {
       if (!ids.includes(c.id)) continue;
@@ -305,7 +321,7 @@ export function SketchView({ curves, components = [], findings = [], canvasSize:
       const lkey = e.key.toLowerCase();
       if (mod && lkey === 'a') {
         e.preventDefault();
-        setSelection(selectAll(curvesRef.current));
+        setSelection(selectAllWithGroups(curvesRef.current, components, useAppStore.getState().doc.project));
         return;
       }
       if (mod && lkey === 'z' && !e.shiftKey) {
@@ -648,7 +664,7 @@ export function SketchView({ curves, components = [], findings = [], canvasSize:
       if (tiny) {
         if (!drag.additive) clearSelection();
       } else {
-        setSelection(applyMarqueeWithComponents(selection, curves, components, rect, drag.additive));
+        setSelection(applyMarqueeWithGroups(selection, curves, components, rect, drag.additive, useAppStore.getState().doc.project));
       }
     }
     setDrag(null);

@@ -1,9 +1,20 @@
 import React, { useState } from 'react';
 import type { RenderedCurve } from './sketchGeometry';
-import { selectionBBox, alignDeltas, distributeDeltas } from './arrange';
+import type { RenderedComponent } from './componentRendering';
+import {
+  alignDeltas,
+  alignGroupDeltas,
+  distributeDeltas,
+  distributeGroupDeltas,
+  groupBBox,
+  selectionBBox
+} from './arrange';
 import { mirrorHorizontal, mirrorVertical, rotateAbout, scaleAbout, translate, transformSegment } from '../geometry/affine';
 import type { CurveSegment } from '../geometry/curves';
 import { useAppStore } from './store';
+import { collectClipboardGroup } from './clipboard';
+import { isGroupObject } from '../domain/groups';
+import type { GroupObject } from '../domain/objects';
 
 const now = () => new Date().toISOString();
 const num = (v: string, fallback = 0) => {
@@ -11,9 +22,10 @@ const num = (v: string, fallback = 0) => {
   return Number.isFinite(n) ? n : fallback;
 };
 
-export function ArrangePanel({ curves }: { curves: RenderedCurve[] }) {
+export function ArrangePanel({ curves, components = [] }: { curves: RenderedCurve[]; components?: RenderedComponent[] }) {
   const selectedIds = useAppStore((s) => s.selectedCurveIds);
   const dispatchCommand = useAppStore((s) => s.dispatchCommand);
+  const project = useAppStore((s) => s.doc.project);
   const projectId = useAppStore((s) => s.doc.project.id);
   const [dx, setDx] = useState('0');
   const [dy, setDy] = useState('0');
@@ -26,9 +38,29 @@ export function ArrangePanel({ curves }: { curves: RenderedCurve[] }) {
   const [offsetMm, setOffsetMm] = useState('2');
   const [filletMm, setFilletMm] = useState('3');
 
+  // E24: a selected group is manipulated as one unit.
+  const selectedGroups: GroupObject[] = selectedIds
+    .map((id) => project.objects[id])
+    .filter((object): object is GroupObject => !!object && isGroupObject(object));
+  const groupBoxes = selectedGroups.map((group) => ({ groupId: group.id, box: groupBBox(project, group, curves, components) }));
+
   const selectedCurves = curves.filter((c) => selectedIds.includes(c.id));
-  if (selectedCurves.length === 0) return null;
-  const box = selectionBBox(selectedCurves);
+  if (selectedCurves.length === 0 && selectedGroups.length === 0) return null;
+
+  const box =
+    selectedCurves.length > 0
+      ? selectionBBox(selectedCurves)
+      : groupBoxes
+          .map((entry) => entry.box)
+          .reduce(
+            (acc, b) => ({
+              minX: Math.min(acc.minX, b.minX),
+              minY: Math.min(acc.minY, b.minY),
+              maxX: Math.max(acc.maxX, b.maxX),
+              maxY: Math.max(acc.maxY, b.maxY)
+            }),
+            { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity }
+          );
   const cx = (box.minX + box.maxX) / 2;
   const cy = (box.minY + box.maxY) / 2;
 
@@ -40,6 +72,10 @@ export function ArrangePanel({ curves }: { curves: RenderedCurve[] }) {
   }
 
   const dispatchTransform = (matrix: [number, number, number, number, number, number]) => {
+    // E24: the members of a group move together — one command, one undo step.
+    for (const group of selectedGroups) {
+      dispatchCommand({ type: 'group.transform', projectId, groupId: group.id, matrix, at: now() } as never);
+    }
     for (const [sketchId, list] of bySketch) {
       dispatchCommand({ type: 'curve.transform', projectId, sketchId, curveIds: list.map((c) => c.id), matrix, at: now() } as never);
     }
@@ -54,6 +90,54 @@ export function ArrangePanel({ curves }: { curves: RenderedCurve[] }) {
         segments.push({ curveId: c.id, segment: transformSegment(c.segment, translate(d.dx, d.dy)) });
       }
       if (segments.length) dispatchCommand({ type: 'curve.setSegments', projectId, sketchId, segments, at: now() } as never);
+    }
+  };
+  /** E24: align and distribute move whole groups. */
+  const alignGroups = (mode: Parameters<typeof alignGroupDeltas>[1]) => {
+    for (const delta of alignGroupDeltas(groupBoxes, mode)) {
+      dispatchCommand({
+        type: 'group.transform',
+        projectId,
+        groupId: delta.groupId,
+        matrix: [1, 0, 0, 1, delta.dx, delta.dy],
+        at: now()
+      } as never);
+    }
+  };
+  const distributeGroups = (axis: 'h' | 'v') => {
+    for (const delta of distributeGroupDeltas(groupBoxes, axis)) {
+      dispatchCommand({
+        type: 'group.transform',
+        projectId,
+        groupId: delta.groupId,
+        matrix: [1, 0, 0, 1, delta.dx, delta.dy],
+        at: now()
+      } as never);
+    }
+  };
+  /** E24: an array of a group copies the whole section. */
+  const arrayGroups = (mode: 'linear' | 'radial') => {
+    for (const group of selectedGroups) {
+      const payload = collectClipboardGroup(project, group.id);
+      if (!payload) continue;
+      const sketchId = payload.sketchId ?? project.objectIds.find((id) => project.objects[id]?.type === 'sketch');
+      if (!sketchId) continue;
+      const count = Math.max(1, Math.floor(num(arrayCount, 1)));
+      for (let k = 1; k <= count; k += 1) {
+        const offsetX = mode === 'linear' ? num(arrayDx) * k : 0;
+        const offsetY = mode === 'linear' ? num(arrayDy) * k : 0;
+        dispatchCommand({
+          type: 'group.paste',
+          projectId,
+          sketchId,
+          name: group.name,
+          members: payload.members,
+          offsetX,
+          offsetY,
+          idSeed: `grp_array_${group.id}_${k}`,
+          at: now()
+        } as never);
+      }
     }
   };
 
@@ -82,26 +166,26 @@ export function ArrangePanel({ curves }: { curves: RenderedCurve[] }) {
       </div>
 
       <div className="row">
-        <button title="Align left edges" onClick={() => translateShared(alignDeltas(selectedCurves, 'left'))}>⇤ L</button>
-        <button title="Align centres horizontally" onClick={() => translateShared(alignDeltas(selectedCurves, 'hcenter'))}>↔ C</button>
-        <button title="Align right edges" onClick={() => translateShared(alignDeltas(selectedCurves, 'right'))}>R ⇥</button>
-        <button title="Align top edges" onClick={() => translateShared(alignDeltas(selectedCurves, 'top'))}>⊤ T</button>
-        <button title="Align centres vertically" onClick={() => translateShared(alignDeltas(selectedCurves, 'vcenter'))}>⇕ M</button>
-        <button title="Align bottom edges" onClick={() => translateShared(alignDeltas(selectedCurves, 'bottom'))}>B ⊥</button>
-        <button title="Distribute horizontally" onClick={() => translateShared(distributeDeltas(selectedCurves, 'h'))}>Dist H</button>
-        <button title="Distribute vertically" onClick={() => translateShared(distributeDeltas(selectedCurves, 'v'))}>Dist V</button>
+        <button title="Align left edges" onClick={() => { translateShared(alignDeltas(selectedCurves, 'left')); alignGroups('left'); }}>⇤ L</button>
+        <button title="Align centres horizontally" onClick={() => { translateShared(alignDeltas(selectedCurves, 'hcenter')); alignGroups('hcenter'); }}>↔ C</button>
+        <button title="Align right edges" onClick={() => { translateShared(alignDeltas(selectedCurves, 'right')); alignGroups('right'); }}>R ⇥</button>
+        <button title="Align top edges" onClick={() => { translateShared(alignDeltas(selectedCurves, 'top')); alignGroups('top'); }}>⊤ T</button>
+        <button title="Align centres vertically" onClick={() => { translateShared(alignDeltas(selectedCurves, 'vcenter')); alignGroups('vcenter'); }}>⇕ M</button>
+        <button title="Align bottom edges" onClick={() => { translateShared(alignDeltas(selectedCurves, 'bottom')); alignGroups('bottom'); }}>B ⊥</button>
+        <button title="Distribute horizontally" onClick={() => { translateShared(distributeDeltas(selectedCurves, 'h')); distributeGroups('h'); }}>Dist H</button>
+        <button title="Distribute vertically" onClick={() => { translateShared(distributeDeltas(selectedCurves, 'v')); distributeGroups('v'); }}>Dist V</button>
       </div>
 
       <div className="row" title="Linear array">
         <input className="num-inline" type="number" min={1} max={256} value={arrayCount} onChange={(e) => setArrayCount(e.target.value)} aria-label="array count" />
         <input className="num-inline" type="number" step="1" value={arrayDx} onChange={(e) => setArrayDx(e.target.value)} aria-label="array dx mm" />
         <input className="num-inline" type="number" step="1" value={arrayDy} onChange={(e) => setArrayDy(e.target.value)} aria-label="array dy mm" />
-        <button onClick={() => bySketch.forEach((list, sketchId) => dispatchCommand({ type: 'curve.array', projectId, sketchId, curveIds: list.map((c) => c.id), mode: 'linear', count: Math.max(1, Math.floor(num(arrayCount, 1))), dx: num(arrayDx), dy: num(arrayDy), centerX: 0, centerY: 0, angleStepDeg: 0, at: now() } as never))}>Array →</button>
+        <button onClick={() => { bySketch.forEach((list, sketchId) => dispatchCommand({ type: 'curve.array', projectId, sketchId, curveIds: list.map((c) => c.id), mode: 'linear', count: Math.max(1, Math.floor(num(arrayCount, 1))), dx: num(arrayDx), dy: num(arrayDy), centerX: 0, centerY: 0, angleStepDeg: 0, at: now() } as never)); arrayGroups('linear'); }}>Array →</button>
       </div>
       <div className="row" title="Radial array about the selection centre">
         <input className="num-inline" type="number" step="1" value={arrayStep} onChange={(e) => setArrayStep(e.target.value)} aria-label="angle step degrees" style={{ width: 56 }} />
         <span style={{ color: 'var(--muted)' }}>°/copy</span>
-        <button onClick={() => bySketch.forEach((list, sketchId) => dispatchCommand({ type: 'curve.array', projectId, sketchId, curveIds: list.map((c) => c.id), mode: 'radial', count: Math.max(1, Math.floor(num(arrayCount, 1))), dx: 0, dy: 0, centerX: cx, centerY: cy, angleStepDeg: num(arrayStep, 30), at: now() } as never))}>Radial ✳</button>
+        <button onClick={() => { bySketch.forEach((list, sketchId) => dispatchCommand({ type: 'curve.array', projectId, sketchId, curveIds: list.map((c) => c.id), mode: 'radial', count: Math.max(1, Math.floor(num(arrayCount, 1))), dx: 0, dy: 0, centerX: cx, centerY: cy, angleStepDeg: num(arrayStep, 30), at: now() } as never)); arrayGroups('radial'); }}>Radial ✳</button>
       </div>
 
       <div className="row">
