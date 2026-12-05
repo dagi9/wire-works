@@ -11,7 +11,7 @@ export const DEFAULT_CONFIG: AppConfig = {
     expertCommandLine: true,
     autosave: true,
     geometryKernel: false,
-    weaveGenerator: false,
+    weaveGenerator: true,
     jigGenerator: false
   }
 };

@@ -3,6 +3,9 @@ import { arcLengthMm, sampleCurve, type Curve } from '../geometry/curves';
 import { cross3, length3, normalize3, sub3, vec3, type Vec3 } from '../math/vector';
 import type { Project } from '../domain/project';
 import type { JigBoard, SketchObject } from '../domain/objects';
+import { projectWeaves } from '../app/weaveRendering';
+import { buildRecipe, emptyOverrides, solveRecipe } from '../weave/recipe';
+import { weaveCutList } from '../weave/instructions';
 
 export function csvJigSchedule(project: Project): string {
   const lines = ['jigId,jigName,pegId,role,xMm,yMm,diameterMm,exposedLengthMm,cutLengthMm,boardThicknessMm'];
@@ -36,6 +39,9 @@ function sketchCurves(project: Project): { sketch: SketchObject; curve: Curve }[
 /**
  * ASCII STL from the derived round-wire preview. STL has no units, so every
  * STL export must be paired with an ExportManifest that records millimetres.
+ *
+ * Woven panels are exported as their real 3D strands, so the print shows the
+ * weaving wire diving under and over the base wires.
  */
 export function stlAsciiFromProject(project: Project, wireDiameterMm: number, radialSegments = 8): string {
   const radius = Math.max(0.05, wireDiameterMm / 2);
@@ -48,7 +54,50 @@ export function stlAsciiFromProject(project: Project, wireDiameterMm: number, ra
       addCylinder(triangles, points[i], points[i + 1], radius, radialSegments);
     }
   }
+  for (const weave of projectWeaves(project.objectIds.map((id) => project.objects[id]).filter(Boolean))) {
+    for (const strand of weave.strands) {
+      const strandRadius = Math.max(0.05, strand.wireDiameterMm / 2);
+      for (let i = 0; i < strand.points.length - 1; i++) {
+        addCylinder(
+          triangles,
+          vec3(strand.points[i].x, strand.points[i].y, strand.points[i].z),
+          vec3(strand.points[i + 1].x, strand.points[i + 1].y, strand.points[i + 1].z),
+          strandRadius,
+          radialSegments
+        );
+      }
+    }
+  }
   return `solid wireworks\n${triangles.join('\n')}\nendsolid wireworks\n`;
+}
+
+/**
+ * The cut list of every woven panel in the project, as CSV.
+ */
+export function csvWeaveCutList(project: Project): string {
+  const lines = ['weaveId,weaveName,role,label,wireDiameterMm,lengthMm,minLengthMm,count'];
+  for (const id of project.objectIds) {
+    const object = project.objects[id];
+    if (!object || object.type !== 'weave') continue;
+    const recipe = object.recipe;
+    if (!recipe) continue;
+    const solved = solveRecipe(recipe, object.overrides ?? emptyOverrides());
+    for (const entry of weaveCutList(solved.weave)) {
+      lines.push(
+        [
+          object.id,
+          csv(object.name),
+          entry.role,
+          csv(entry.label),
+          entry.wireDiameterMm.toFixed(3),
+          entry.lengthMm.toFixed(3),
+          entry.minLengthMm.toFixed(3),
+          String(entry.count)
+        ].join(',')
+      );
+    }
+  }
+  return lines.join('\n') + '\n';
 }
 
 function addCylinder(triangles: string[], a: Vec3, b: Vec3, radius: number, radialSegments: number): void {

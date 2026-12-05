@@ -3,11 +3,14 @@ import * as THREE from 'three';
 import { Canvas, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import type { RenderedCurve } from './sketchGeometry';
+import type { RenderedWeave } from './weaveRendering';
 import { tubeSpecForCurve } from './tubeSpec';
 import { presetCamera, type ViewPreset } from './viewPresets';
 
 export interface Viewport3DProps {
   curves: RenderedCurve[];
+  /** Woven panels with their real 3D strands. */
+  weaves?: RenderedWeave[];
   wireDiameterMm: number;
   selectedCurveId?: string;
   onSelectCurve?: (curveId: string, additive: boolean) => void;
@@ -19,6 +22,12 @@ interface TubeMesh {
   curveId: string;
   geometry: THREE.TubeGeometry;
   selected: boolean;
+}
+
+interface WeaveTubeMesh {
+  id: string;
+  role: 'base' | 'weft';
+  geometry: THREE.TubeGeometry;
 }
 
 function CameraRig({ preset, distance }: { preset: ViewPreset; distance: number }) {
@@ -37,7 +46,7 @@ function CameraRig({ preset, distance }: { preset: ViewPreset; distance: number 
   return null;
 }
 
-export function Viewport3D({ curves, wireDiameterMm, selectedCurveId, onSelectCurve, onMissSelection, viewPreset = 'iso' }: Viewport3DProps) {
+export function Viewport3D({ curves, weaves = [], wireDiameterMm, selectedCurveId, onSelectCurve, onMissSelection, viewPreset = 'iso' }: Viewport3DProps) {
   const meshes = useMemo<TubeMesh[]>(() => {
     return curves.map((curve) => {
       const spec = tubeSpecForCurve(curve, curve.wireDiameterMm ?? wireDiameterMm);
@@ -48,13 +57,36 @@ export function Viewport3D({ curves, wireDiameterMm, selectedCurveId, onSelectCu
     });
   }, [curves, wireDiameterMm, selectedCurveId]);
 
+  // Woven strands are real 3D paths — the weaving wire really dives under
+  // and over the base wires.
+  const weaveMeshes = useMemo<WeaveTubeMesh[]>(() => {
+    const out: WeaveTubeMesh[] = [];
+    for (const weave of weaves) {
+      for (const strand of weave.strands) {
+        if (strand.points.length < 2) continue;
+        const points = strand.points.map((p) => new THREE.Vector3(p.x, p.y, p.z));
+        const path = new THREE.CatmullRomCurve3(points, false, 'centripetal', 0.5);
+        const radiusMm = strand.wireDiameterMm / 2;
+        const segments = Math.max(24, Math.min(600, Math.round(strand.lengthMm)));
+        const geometry = new THREE.TubeGeometry(path, segments, radiusMm, 10, false);
+        out.push({ id: strand.id, role: strand.role, geometry });
+      }
+    }
+    return out;
+  }, [weaves]);
+
   const size = useMemo(() => {
     let max = 40;
     for (const curve of curves) {
       for (const p of curve.points) max = Math.max(max, Math.abs(p.x), Math.abs(p.y));
     }
+    for (const weave of weaves) {
+      for (const strand of weave.strands) {
+        for (const p of strand.points) max = Math.max(max, Math.abs(p.x), Math.abs(p.y), Math.abs(p.z));
+      }
+    }
     return max * 1.8 + 20;
-  }, [curves]);
+  }, [curves, weaves]);
 
   const hasSelection = selectedCurveId !== undefined;
 
@@ -87,6 +119,16 @@ export function Viewport3D({ curves, wireDiameterMm, selectedCurveId, onSelectCu
             emissive={mesh.selected ? '#3a2f10' : '#06222a'}
             transparent={hasSelection && !mesh.selected}
             opacity={hasSelection && !mesh.selected ? 0.35 : 1}
+          />
+        </mesh>
+      ))}
+      {weaveMeshes.map((mesh) => (
+        <mesh key={mesh.id} geometry={mesh.geometry}>
+          <meshStandardMaterial
+            color={mesh.role === 'base' ? '#e8b04b' : '#b8c6d1'}
+            metalness={0.85}
+            roughness={0.24}
+            emissive={mesh.role === 'base' ? '#2a1d05' : '#101820'}
           />
         </mesh>
       ))}

@@ -2,6 +2,7 @@ import { sampleCurve, type Curve } from '../geometry/curves';
 import { radiansToDegrees } from '../domain/units';
 import type { Project } from '../domain/project';
 import type { SketchObject } from '../domain/objects';
+import { projectWeaves } from '../app/weaveRendering';
 
 /** Minimal DXF R12-style export in millimetres for 2D sketch curves and jig pegs. */
 export function dxfFromProject(project: Project): string {
@@ -36,6 +37,17 @@ export function dxfFromProject(project: Project): string {
         for (let i = 0; i < pts.length - 1; i++) {
           lines.push('0', 'LINE', '8', 'sketch', '10', num(pts[i].x), '20', num(pts[i].y), '11', num(pts[i + 1].x), '21', num(pts[i + 1].y));
         }
+      }
+    }
+  }
+  // Woven panels are exported as their plan on separate layers.
+  for (const weave of projectWeaves(project.objectIds.map((id) => project.objects[id]).filter(Boolean))) {
+    for (const strand of weave.strands) {
+      const layer = strand.role === 'base' ? 'weave-base' : 'weave-weft';
+      for (let i = 0; i < strand.points.length - 1; i++) {
+        const a = strand.points[i];
+        const b = strand.points[i + 1];
+        lines.push('0', 'LINE', '8', layer, '10', num(a.x), '20', num(a.y), '11', num(b.x), '21', num(b.y));
       }
     }
   }

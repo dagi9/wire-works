@@ -9,6 +9,23 @@ import { filletLines } from '../geometry/fillet';
 import { DEFAULT_JIG_OPTIONS, generateJigFromSketch } from '../jig/jigGenerator';
 import { generateProductSpec, type ProductKind } from '../products/generators';
 import { generateWeave } from '../weave/weaveGenerator';
+import {
+  applyOverridePatch,
+  buildRecipe,
+  cellKey,
+  emptyOverrides,
+  solveRecipe,
+  strandRecords,
+  type WeaveOverrides,
+  type WeaveOverridePatch,
+  type WeaveRecipe,
+  type WeaveRecipeParams,
+  type WeaveSource,
+  type WeaveStrandRecord
+} from '../weave/recipe';
+import { findPattern, type PatternId } from '../weave/patterns/library';
+import type { WeaveDraft } from '../weave/draft/types';
+import type { CellState } from '../weave/matrix/types';
 import { hasAcceptedResultForBatch, type CalibrationFixture, type CalibrationMeasurement, type PhysicalTestResult, type PhysicalTestSpecimen } from '../domain/validation';
 import type { FeatureReleaseLabel } from '../domain/confidence';
 import type { CalibrationSet, WireBatch } from '../domain/material';
@@ -268,7 +285,61 @@ export type Command =
       warpCount: number;
       weftCount: number;
       wireDiameterMm: number;
-      pattern: 'plain' | 'twill2';
+      pattern: PatternId;
+      /** Version 2 of the weave engine. Absent keeps the legacy behaviour. */
+      version?: 2;
+      /** Diameter of the base (foundation) wire. Defaults to `wireDiameterMm`. */
+      baseWireMm?: number;
+      /** Diameter of the weaving wire. Defaults to `wireDiameterMm`. */
+      weaveWireMm?: number;
+      /** Target minimum bend radius as a multiple of the weaving wire diameter. */
+      bendFactor?: number;
+      /** Extra clearance between touching wires, mm. */
+      clearanceMm?: number;
+      /** Free tail left at each end of the weaving wire, mm. */
+      tailMm?: number;
+      /** Let the base wires bow apart where the weaving wire dives between them. */
+      allowBow?: boolean;
+      /** Radius of the cylinder the panel is wrapped around. */
+      cylinderRadiusMm?: number;
+      /** An explicit weaving draft, in weaving-draft notation. */
+      draft?: WeaveDraft;
+      /** Seed of the random pattern generator. */
+      seed?: number;
+      at: string;
+    }
+  | {
+      /** Changes a parameter of a weave recipe and re-solves it. */
+      type: 'weave.setParam';
+      projectId: ObjectId;
+      weaveId: ObjectId;
+      changes: Partial<WeaveRecipeParams>;
+      /** Replaces the pattern source (library pattern, draft or random seed). */
+      source?: WeaveSource;
+      at: string;
+    }
+  | {
+      /** Applies a hand-made change on top of the recipe. */
+      type: 'weave.setOverride';
+      projectId: ObjectId;
+      weaveId: ObjectId;
+      patch: WeaveOverridePatch;
+      at: string;
+    }
+  | {
+      /** Re-solves a weave from its recipe and overrides. */
+      type: 'weave.resolve';
+      projectId: ObjectId;
+      weaveId: ObjectId;
+      /** Drops the hand-made edits and goes back to the parametric recipe. */
+      clearOverrides?: boolean;
+      at: string;
+    }
+  | {
+      /** Removes a weave and its feature. */
+      type: 'weave.remove';
+      projectId: ObjectId;
+      weaveId: ObjectId;
       at: string;
     }
   | { type: 'fixture.add'; projectId: ObjectId; fixtureId?: ObjectId; fixture: Omit<CalibrationFixture, 'id'>; at: string }
@@ -640,6 +711,92 @@ function applyComponentUpdate(component: ComponentObject, changes: ComponentUpda
       return updated;
     }
   }
+}
+
+function requireWeave(project: Project, weaveId: ObjectId): WeaveObject {
+  const object = project.objects[weaveId];
+  if (!object || object.type !== 'weave') throw new Error(`Unknown weave: ${weaveId}`);
+  return object;
+}
+
+/** The recipe of a weave. Legacy weaves are upgraded on the fly. */
+function recipeFor(object: WeaveObject): WeaveRecipe {
+  if (object.recipe) return object.recipe;
+  const params: WeaveRecipeParams = {
+    widthMm: object.widthMm,
+    heightMm: object.heightMm,
+    endCount: object.warpCount,
+    pickCount: object.weftCount,
+    baseWireMm: object.wireDiameterMm,
+    weaveWireMm: object.wireDiameterMm,
+    bendFactor: 2,
+    clearanceMm: 0.05,
+    tailMm: 5,
+    allowBow: true,
+    cylinderRadiusMm: null
+  };
+  return buildRecipe({ kind: 'library', patternId: object.pattern === 'twill2' ? 'twill2' : 'plain' }, params);
+}
+
+function validateRecipeParams(params: WeaveRecipeParams): void {
+  if (!(params.widthMm > 0)) throw new Error('Weave width must be positive');
+  if (!(params.heightMm > 0)) throw new Error('Weave height must be positive');
+  if (!Number.isInteger(params.endCount) || params.endCount < 1) throw new Error('Weave needs at least one base wire');
+  if (!Number.isInteger(params.pickCount) || params.pickCount < 1) throw new Error('Weave needs at least one pick');
+  if (!(params.baseWireMm > 0) || !(params.weaveWireMm > 0)) throw new Error('Wire diameters must be positive');
+  if (!(params.bendFactor > 0)) throw new Error('Bend factor must be positive');
+  if (params.clearanceMm < 0) throw new Error('Clearance cannot be negative');
+  if (params.tailMm < 0) throw new Error('Tail length cannot be negative');
+  if (params.cylinderRadiusMm !== null && !(params.cylinderRadiusMm > 0)) {
+    throw new Error('Cylinder radius must be positive');
+  }
+}
+
+/** Build a version 2 weave object from a recipe and its overrides. */
+function buildWeaveV2(
+  weaveId: ObjectId,
+  name: string,
+  recipe: WeaveRecipe,
+  overrides: WeaveOverrides
+): WeaveObject {
+  const solved = solveRecipe(recipe, overrides);
+  const crossings = solved.weave.crossings.map((crossing) => ({
+    id: `x_${weaveId}_${crossing.endIndex}_${crossing.pickIndex}`,
+    warpIndex: crossing.endIndex,
+    weftIndex: crossing.pickIndex,
+    xMm: crossing.xMm,
+    yMm: crossing.yMm,
+    over: crossing.warpOver ? ('warp' as const) : ('weft' as const)
+  }));
+  const strands: WeaveStrandRecord[] = strandRecords(solved.weave);
+  return {
+    type: 'weave',
+    id: weaveId,
+    name,
+    widthMm: recipe.params.widthMm,
+    heightMm: recipe.params.heightMm,
+    warpCount: recipe.params.endCount,
+    weftCount: recipe.params.pickCount,
+    wireDiameterMm: recipe.params.baseWireMm,
+    pattern: recipe.source.kind === 'library' ? (recipe.source.patternId as PatternId) : 'plain',
+    crossingIds: crossings.map((c) => c.id),
+    crossings: Object.fromEntries(crossings.map((c) => [c.id, c])),
+    confidence: 'Preview',
+    version: 2,
+    recipe,
+    overrides,
+    strands,
+    diagnostics: solved.diagnostics
+  };
+}
+
+/** The pattern source of a weave.generate command. */
+function weaveSourceFromCommand(command: Extract<Command, { type: 'weave.generate' }>): WeaveSource {
+  if (command.draft) return { kind: 'draft', draft: command.draft };
+  if (command.seed !== undefined) return { kind: 'random', seed: command.seed };
+  const pattern = findPattern(command.pattern);
+  if (!pattern) throw new Error(`Unknown weave pattern: ${command.pattern}`);
+  return { kind: 'library', patternId: pattern.id };
 }
 
 export function applyCommand(project: Project, command: Command): Project {
@@ -1297,13 +1454,40 @@ export function applyCommand(project: Project, command: Command): Project {
       const weaveId = command.weaveId!;
       const featureId = command.featureId!;
       if (project.objects[weaveId]) throw new Error(`Object id already exists: ${weaveId}`);
+      if (command.version === 2) {
+        const source = weaveSourceFromCommand(command);
+        const params: WeaveRecipeParams = {
+          widthMm: command.widthMm,
+          heightMm: command.heightMm,
+          endCount: command.warpCount,
+          pickCount: command.weftCount,
+          baseWireMm: command.baseWireMm ?? command.wireDiameterMm,
+          weaveWireMm: command.weaveWireMm ?? command.wireDiameterMm,
+          bendFactor: command.bendFactor ?? 2,
+          clearanceMm: command.clearanceMm ?? 0.05,
+          tailMm: command.tailMm ?? 5,
+          allowBow: command.allowBow ?? true,
+          cylinderRadiusMm: command.cylinderRadiusMm ?? null
+        };
+        const recipe = buildRecipe(source, params);
+        const weave = buildWeaveV2(weaveId, command.name ?? `Weave ${command.widthMm}x${command.heightMm} mm`, recipe, emptyOverrides());
+        const feature: Feature = { id: featureId, kind: 'weave', name: weave.name, objectId: weaveId, confidence: 'Preview', calculationConfidence: 'Exact' };
+        return {
+          ...project,
+          modifiedAt: command.at,
+          objectIds: [...project.objectIds, weaveId],
+          objects: { ...project.objects, [weaveId]: weave },
+          featureIds: [...project.featureIds, featureId],
+          features: { ...project.features, [featureId]: feature }
+        };
+      }
       const generated = generateWeave(weaveId, {
         widthMm: command.widthMm,
         heightMm: command.heightMm,
         warpCount: command.warpCount,
         weftCount: command.weftCount,
         wireDiameterMm: command.wireDiameterMm,
-        pattern: command.pattern
+        pattern: command.pattern as 'plain' | 'twill2'
       });
       const weave: WeaveObject = {
         type: 'weave',
@@ -1327,6 +1511,65 @@ export function applyCommand(project: Project, command: Command): Project {
         objects: { ...project.objects, [weaveId]: weave },
         featureIds: [...project.featureIds, featureId],
         features: { ...project.features, [featureId]: feature }
+      };
+    }
+    case 'weave.setParam': {
+      const object = requireWeave(project, command.weaveId);
+      const current = recipeFor(object);
+      const params: WeaveRecipeParams = { ...current.params, ...command.changes };
+      validateRecipeParams(params);
+      const source = command.source ?? current.source;
+      const recipe = buildRecipe(source, params);
+      const overrides = object.overrides ?? emptyOverrides();
+      const weave = buildWeaveV2(object.id, object.name, recipe, overrides);
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: { ...project.objects, [object.id]: weave }
+      };
+    }
+    case 'weave.setOverride': {
+      const object = requireWeave(project, command.weaveId);
+      const recipe = recipeFor(object);
+      const overrides = applyOverridePatch(object.overrides ?? emptyOverrides(), command.patch);
+      const weave = buildWeaveV2(object.id, object.name, recipe, overrides);
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: { ...project.objects, [object.id]: weave }
+      };
+    }
+    case 'weave.resolve': {
+      const object = requireWeave(project, command.weaveId);
+      const recipe = recipeFor(object);
+      const overrides = command.clearOverrides ? emptyOverrides() : (object.overrides ?? emptyOverrides());
+      const weave = buildWeaveV2(object.id, object.name, recipe, overrides);
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: { ...project.objects, [object.id]: weave }
+      };
+    }
+    case 'weave.remove': {
+      const object = requireWeave(project, command.weaveId);
+      const objects = { ...project.objects };
+      delete objects[command.weaveId];
+      const features = { ...project.features };
+      const featureIds = project.featureIds.filter((id) => {
+        const feature = features[id];
+        if (feature && feature.objectId === object.id) {
+          delete features[id];
+          return false;
+        }
+        return true;
+      });
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objectIds: project.objectIds.filter((id) => id !== object.id),
+        objects,
+        featureIds,
+        features
       };
     }
     case 'fixture.add': {

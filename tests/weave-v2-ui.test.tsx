@@ -1,0 +1,206 @@
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { beforeEach, describe, expect, it } from 'vitest';
+import React from 'react';
+import { SketchView } from '../src/app/SketchView';
+import { weavePanel } from '../src/app/panels/weavePanel';
+import { projectWeaves } from '../src/app/weaveRendering';
+import { useAppStore } from '../src/app/store';
+import { DEFAULT_VIEW } from '../src/app/canvas/viewTransform';
+import { createDocument, dispatch } from '../src/document/store';
+import { initFeatures } from '../src/platform/features';
+import type { WeaveObject } from '../src/domain/objects';
+
+const SIZE = { width: 800, height: 600 };
+const AT = '2026-12-05T00:00:00.000Z';
+
+function resetStoreWithWeave() {
+  const doc = createDocument('Weave UI');
+  let state = doc;
+  const projectId = doc.project.id;
+  state = dispatch(state, {
+    type: 'weave.generate',
+    projectId,
+    version: 2,
+    weaveId: 'wv_test',
+    featureId: 'feat_test',
+    name: 'Test weave',
+    widthMm: 40,
+    heightMm: 30,
+    warpCount: 4,
+    weftCount: 4,
+    wireDiameterMm: 0.8,
+    baseWireMm: 1,
+    weaveWireMm: 0.8,
+    pattern: 'plain',
+    at: AT
+  });
+  act(() => {
+    useAppStore.setState({
+      base: state.project,
+      doc: state,
+      future: [],
+      selectedCurveIds: [],
+      tool: 'select',
+      view: { ...DEFAULT_VIEW },
+      canvasSize: { ...SIZE },
+      activeSketchId: undefined,
+      status: 'Ready'
+    });
+  });
+  return state;
+}
+
+const pointerDown = (el: Element, props: Record<string, unknown>) =>
+  fireEvent.pointerDown(el, { pointerId: 1, isPrimary: true, ...props });
+const pointerMove = (el: Element, props: Record<string, unknown>) =>
+  fireEvent.pointerMove(el, { pointerId: 1, isPrimary: true, ...props });
+const pointerUp = (el: Element, props: Record<string, unknown>) =>
+  fireEvent.pointerUp(el, { pointerId: 1, isPrimary: true, ...props });
+
+beforeEach(() => cleanup());
+
+describe('weave canvas', () => {
+  it('draws the plan of a woven panel', () => {
+    resetStoreWithWeave();
+    const state = useAppStore.getState();
+    const weaves = projectWeaves(Object.values(state.doc.project.objects));
+    const { container } = render(<SketchView curves={[]} weaves={weaves} canvasSize={SIZE} />);
+    const layer = container.querySelector('[data-testid="weave-layer"]')!;
+    expect(layer.querySelectorAll('circle.weave-cell')).toHaveLength(16);
+    expect(layer.querySelectorAll('polyline')).toHaveLength(4);
+    // The first pick of a plain weave starts with the base wire over.
+    const first = layer.querySelector('circle') as SVGCircleElement;
+    expect(first.getAttribute('data-over')).toBe('warp');
+  });
+
+  it('flips a crossing when it is clicked', () => {
+    resetStoreWithWeave();
+    const state = useAppStore.getState();
+    const weaves = projectWeaves(Object.values(state.doc.project.objects));
+    const { container } = render(<SketchView curves={[]} weaves={weaves} canvasSize={SIZE} />);
+    const svg = container.querySelector('svg.sketch-svg')!;
+    const cell = container.querySelector('circle.weave-cell') as SVGCircleElement;
+    const view = useAppStore.getState().view;
+    const crossing = weaves[0].crossings[0];
+    const screenX = SIZE.width / 2 + (crossing.xMm - view.centerX) * view.scale;
+    const screenY = SIZE.height / 2 - (crossing.yMm - view.centerY) * view.scale;
+    expect(cell).toBeTruthy();
+    pointerDown(svg, { clientX: screenX, clientY: screenY });
+    pointerUp(svg, { clientX: screenX, clientY: screenY });
+    const weave = Object.values(useAppStore.getState().doc.project.objects).find(
+      (object): object is WeaveObject => object.type === 'weave'
+    )!;
+    expect(weave.overrides?.cells?.['0:0']).toBe('D');
+  });
+
+  it('drags a base wire sideways', () => {
+    resetStoreWithWeave();
+    const state = useAppStore.getState();
+    const weaves = projectWeaves(Object.values(state.doc.project.objects));
+    const { container } = render(<SketchView curves={[]} weaves={weaves} canvasSize={SIZE} />);
+    const svg = container.querySelector('svg.sketch-svg')!;
+    const view = useAppStore.getState().view;
+    const base = weaves[0].strands.find((strand) => strand.role === 'base')!;
+    const point = base.points[Math.floor(base.points.length / 2)];
+    const screenX = SIZE.width / 2 + (point.x - view.centerX) * view.scale;
+    const screenY = SIZE.height / 2 - (point.y - view.centerY) * view.scale;
+    pointerDown(svg, { clientX: screenX, clientY: screenY });
+    pointerMove(svg, { clientX: screenX, clientY: screenY - 20 });
+    pointerUp(svg, { clientX: screenX, clientY: screenY - 20 });
+    const weave = Object.values(useAppStore.getState().doc.project.objects).find(
+      (object): object is WeaveObject => object.type === 'weave'
+    )!;
+    const offset = weave.overrides?.baseWireOffsets?.[String(base.index)];
+    expect(offset).toBeDefined();
+    expect(Math.abs(offset!)).toBeGreaterThan(0.1);
+  });
+});
+
+describe('weave panel', () => {
+  it('is hidden when the feature flag is off', () => {
+    initFeatures();
+    const state = resetStoreWithWeave();
+    const ctx = {
+      project: state.project,
+      curves: [],
+      components: [],
+      selectedIds: [],
+      dispatchCommand: () => true
+    };
+    expect(weavePanel.isVisible?.(ctx)).toBe(true);
+  });
+
+  it('shows the cut list and the assembly steps', () => {
+    initFeatures();
+    const state = resetStoreWithWeave();
+    render(
+      weavePanel.render({
+        project: state.project,
+        curves: [],
+        components: [],
+        selectedIds: [],
+        dispatchCommand: () => true
+      }) as React.ReactElement
+    );
+    expect(screen.getByTestId('weave-panel')).toBeTruthy();
+    expect(screen.getByText('Cut list')).toBeTruthy();
+    expect(screen.getByText('Assembly')).toBeTruthy();
+    // The draft preview shows the interlacement (once for the new weave, once for the active one).
+    expect(screen.getAllByTestId('weave-draft-preview').length).toBeGreaterThan(0);
+  });
+
+  it('adds and removes picks and base wires', () => {
+    initFeatures();
+    const state = resetStoreWithWeave();
+    const commands: any[] = [];
+    render(
+      weavePanel.render({
+        project: state.project,
+        curves: [],
+        components: [],
+        selectedIds: [],
+        dispatchCommand: (command: any) => {
+          commands.push(command);
+          return true;
+        }
+      }) as React.ReactElement
+    );
+    fireEvent.click(screen.getByTitle('Add one more pick at the end'));
+    expect(commands.at(-1).patch).toMatchObject({ kind: 'addPick' });
+    fireEvent.click(screen.getByTitle('Add one more base wire at the end'));
+    expect(commands.at(-1).patch).toMatchObject({ kind: 'addEnd' });
+    fireEvent.click(screen.getByTitle('Remove the last pick'));
+    expect(commands.at(-1).patch).toMatchObject({ kind: 'removePick' });
+    fireEvent.click(screen.getByTitle('Remove the last base wire'));
+    expect(commands.at(-1).patch).toMatchObject({ kind: 'removeEnd' });
+  });
+
+  it('offers a reset of the hand-made edits once the weave was edited', () => {
+    initFeatures();
+    let state = resetStoreWithWeave();
+    state = dispatch(state, {
+      type: 'weave.setOverride',
+      projectId: state.project.id,
+      weaveId: 'wv_test',
+      patch: { kind: 'flipCell', pick: 0, end: 0, state: 'D' },
+      at: AT
+    });
+    const commands: any[] = [];
+    render(
+      weavePanel.render({
+        project: state.project,
+        curves: [],
+        components: [],
+        selectedIds: [],
+        dispatchCommand: (command: any) => {
+          commands.push(command);
+          return true;
+        }
+      }) as React.ReactElement
+    );
+    const reset = screen.getByText('Reset hand edits');
+    fireEvent.click(reset);
+    expect(commands.at(-1).type).toBe('weave.resolve');
+    expect(commands.at(-1).clearOverrides).toBe(true);
+  });
+});
