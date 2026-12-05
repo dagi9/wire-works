@@ -1,5 +1,5 @@
-import type { Crossing, WeaveObject } from '../domain/objects';
-import { degreesToRadians } from '../domain/units';
+import type { Crossing, WeaveObject } from '../../../domain/objects';
+import { degreesToRadians } from '../../../domain/units';
 
 export interface CurvedCrossing extends Crossing {
   angleRad: number;

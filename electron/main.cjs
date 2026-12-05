@@ -5,6 +5,13 @@ const { autoUpdater } = require('electron-updater');
 
 const UPDATE_CHANNEL = 'wire-works:update-state';
 const LIBRARY_FILE = 'library.json';
+const AI_SETTINGS_FILE = 'ai-settings.json';
+const DEFAULT_AI_SETTINGS = {
+  baseUrl: 'https://api.minimax.io/v1',
+  model: 'MiniMax-M3.1-Flash',
+  reasoningEffort: 'medium',
+  confirmActions: true
+};
 const isDev = !app.isPackaged && !!process.env.ELECTRON_START_URL;
 let mainWindow;
 let updateState = { status: 'idle' };
@@ -36,6 +43,85 @@ function writeLibrary(payload) {
   const file = libraryPath();
   writeFileSync(file, JSON.stringify({ version: 1, entries }, null, 2), 'utf8');
   return { version: 1, entries };
+}
+
+/**
+ * E29: the file that holds the settings of the bench assistant.
+ *
+ * The API key of the maker lives here, in the user-data folder — never in the
+ * document (a project file is shared) and never in the renderer.
+ */
+function aiSettingsPath() {
+  return path.join(app.getPath('userData'), AI_SETTINGS_FILE);
+}
+
+/** Read the settings of the assistant; a missing or broken file reads as the defaults. */
+function readAiSettings() {
+  const file = aiSettingsPath();
+  let stored = {};
+  if (existsSync(file)) {
+    try {
+      const parsed = JSON.parse(readFileSync(file, 'utf8'));
+      if (parsed && typeof parsed === 'object') stored = parsed;
+    } catch {
+      stored = {};
+    }
+  }
+  const apiKey = typeof stored.apiKey === 'string' ? stored.apiKey.trim() : '';
+  return {
+    baseUrl: typeof stored.baseUrl === 'string' && stored.baseUrl.trim() ? stored.baseUrl.trim() : DEFAULT_AI_SETTINGS.baseUrl,
+    model: typeof stored.model === 'string' && stored.model.trim() ? stored.model.trim() : DEFAULT_AI_SETTINGS.model,
+    reasoningEffort: typeof stored.reasoningEffort === 'string' && stored.reasoningEffort.trim()
+      ? stored.reasoningEffort.trim()
+      : DEFAULT_AI_SETTINGS.reasoningEffort,
+    confirmActions: typeof stored.confirmActions === 'boolean' ? stored.confirmActions : DEFAULT_AI_SETTINGS.confirmActions,
+    apiKey,
+    hasKey: apiKey.length > 0
+  };
+}
+
+/** The settings without the key — this is what the renderer may see. */
+function publicAiSettings(settings) {
+  return {
+    baseUrl: settings.baseUrl,
+    model: settings.model,
+    reasoningEffort: settings.reasoningEffort,
+    confirmActions: settings.confirmActions,
+    hasKey: settings.hasKey
+  };
+}
+
+/** Write the settings of the assistant; the key stays in this process. */
+function writeAiSettings(payload) {
+  const current = readAiSettings();
+  const next = {
+    ...current,
+    baseUrl: typeof payload?.baseUrl === 'string' && payload.baseUrl.trim() ? payload.baseUrl.trim() : current.baseUrl,
+    model: typeof payload?.model === 'string' && payload.model.trim() ? payload.model.trim() : current.model,
+    reasoningEffort: typeof payload?.reasoningEffort === 'string' && payload.reasoningEffort.trim()
+      ? payload.reasoningEffort.trim()
+      : current.reasoningEffort,
+    confirmActions: typeof payload?.confirmActions === 'boolean' ? payload.confirmActions : current.confirmActions
+  };
+  if (typeof payload?.apiKey === 'string') next.apiKey = payload.apiKey.trim();
+  const file = aiSettingsPath();
+  writeFileSync(
+    file,
+    JSON.stringify(
+      {
+        version: 1,
+        baseUrl: next.baseUrl,
+        model: next.model,
+        reasoningEffort: next.reasoningEffort,
+        confirmActions: next.confirmActions,
+        apiKey: next.apiKey
+      },
+      null,
+      2
+    ),
+    'utf8'
+  );
+  return publicAiSettings(next);
 }
 
 function publishUpdateState(next) {
@@ -176,6 +262,59 @@ if (!gotSingleInstanceLock) {
   // E26: the maker's own library — the parts and the techniques they saved.
   ipcMain.handle('wireworks:library-load', () => readLibrary());
   ipcMain.handle('wireworks:library-save', (_event, payload) => writeLibrary(payload));
+
+  // E29: the settings of the bench assistant. The key stays in this process.
+  ipcMain.handle('wireworks:ai-settings-load', () => publicAiSettings(readAiSettings()));
+  ipcMain.handle('wireworks:ai-settings-save', (_event, payload) => writeAiSettings(payload));
+
+  // E29: the call to MiniMax — proxied so that the key never reaches the renderer.
+  ipcMain.handle('wireworks:ai-chat', async (_event, payload) => {
+    const settings = readAiSettings();
+    if (!settings.hasKey) {
+      return { ok: false, message: 'No MiniMax API key saved in the assistant settings.' };
+    }
+    const baseUrl =
+      typeof payload?.baseUrl === 'string' && payload.baseUrl.trim() ? payload.baseUrl.trim() : settings.baseUrl;
+    const url = `${baseUrl.replace(/\/+$/, '')}/chat/completions`;
+    const body = {
+      model: typeof payload?.model === 'string' && payload.model.trim() ? payload.model.trim() : settings.model,
+      messages: Array.isArray(payload?.messages) ? payload.messages : [],
+      tools: Array.isArray(payload?.tools) ? payload.tools : [],
+      tool_choice: 'auto',
+      reasoning_effort:
+        typeof payload?.reasoningEffort === 'string' && payload.reasoningEffort.trim()
+          ? payload.reasoningEffort.trim()
+          : settings.reasoningEffort,
+      temperature: 1,
+      top_p: 0.95,
+      stream: false
+    };
+    try {
+      const response = await globalThis.fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${settings.apiKey}`
+        },
+        body: JSON.stringify(body)
+      });
+      const text = await response.text();
+      let data;
+      try {
+        data = JSON.parse(text);
+      } catch {
+        data = { error: text.slice(0, 400) };
+      }
+      if (!response.ok) {
+        const message = data?.error?.message ?? `The endpoint answered ${response.status}.`;
+        return { ok: false, message };
+      }
+      return { ok: true, data };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return { ok: false, message: `The network call failed: ${message}` };
+    }
+  });
 
   app.whenReady().then(() => {
     if (process.platform === 'win32') app.setAppUserModelId('com.dagi9.wireworks');

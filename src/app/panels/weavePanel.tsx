@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import type { PanelContext, PanelDefinition } from './registry';
 import type { WeaveObject } from '../../domain/objects';
-import { PATTERN_LIBRARY, findPattern, type PatternId } from '../../weave/patterns/library';
+import { PATTERN_LIBRARY, findPattern, type PatternId } from '../../features/weave/engine/patterns/library';
 import {
   buildRecipe,
   emptyOverrides,
@@ -9,18 +9,18 @@ import {
   strandKeyForRef,
   strandKeyMap,
   techniqueDefaults
-} from '../../weave/recipe';
-import { parseDraft } from '../../weave/draft/parse';
-import { formatDraft } from '../../weave/draft/parse';
-import { weaveAssemblySteps, weaveCutList } from '../../weave/instructions';
-import { pathSample } from '../../weave/geometry/path3d';
-import { placementPivot } from '../../weave/geometry/placement';
-import type { SolvedWeave } from '../../weave/geometry/solve';
-import { WEAVE_MEASUREMENTS, measurementsForTechnique, predictWeaveMeasurement, weaveVerification, type WeaveMeasurementKind } from '../../weave/measurements';
-import { CORD_DEFAULTS, WEAVE_TECHNIQUES, WHIP_DEFAULTS, type WeaveTechnique } from '../../weave/techniques';
-import type { WeaveDiagnostic } from '../../weave/matrix/rules';
-import type { WeaveRecipeParams } from '../../weave/recipe';
-import type { WeaveOverrides } from '../../weave/recipe';
+} from '../../features/weave/engine/recipe';
+import { parseDraft } from '../../features/weave/engine/draft/parse';
+import { formatDraft } from '../../features/weave/engine/draft/parse';
+import { weaveAssemblySteps, weaveCutList } from '../../features/weave/engine/instructions';
+import { pathSample } from '../../features/weave/engine/geometry/path3d';
+import { placementPivot } from '../../features/weave/engine/geometry/placement';
+import type { SolvedWeave } from '../../features/weave/engine/geometry/solve';
+import { WEAVE_MEASUREMENTS, measurementsForTechnique, predictWeaveMeasurement, weaveVerification, type WeaveMeasurementKind } from '../../features/weave/engine/measurements';
+import { CORD_DEFAULTS, WEAVE_TECHNIQUES, WHIP_DEFAULTS, type WeaveTechnique } from '../../features/weave/engine/techniques';
+import type { WeaveDiagnostic } from '../../features/weave/engine/matrix/rules';
+import type { WeaveRecipeParams } from '../../features/weave/engine/recipe';
+import type { WeaveOverrides } from '../../features/weave/engine/recipe';
 import { featureEnabled } from '../../platform/features';
 import { useAppStore } from '../store';
 

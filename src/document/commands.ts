@@ -8,14 +8,11 @@ import { curveIntersections } from '../geometry/intersect';
 import { filletLines } from '../geometry/fillet';
 import { DEFAULT_JIG_OPTIONS, generateJigFromSketch, DEFAULT_JIG_V2_OPTIONS, generateJigV2, type JigV2Options } from '../jig/jigGenerator';
 import { generateProductSpec, type ProductKind } from '../products/generators';
-import { generateWeave } from '../weave/weaveGenerator';
 import {
   applyOverridePatch,
   buildRecipe,
   cellKey,
   emptyOverrides,
-  solveRecipe,
-  strandRecords,
   techniqueDefaults,
   type WeaveOverrides,
   type WeaveOverridePatch,
@@ -23,18 +20,20 @@ import {
   type WeaveRecipeParams,
   type WeaveSource,
   type WeaveStrandRecord
-} from '../weave/recipe';
-import { findPattern, type PatternId } from '../weave/patterns/library';
-import type { WeavePlacement } from '../weave/geometry/placement';
-import { predictWeaveMeasurement, weaveMeasurementDef, type WeaveMeasurementKind } from '../weave/measurements';
-import { CORD_DEFAULTS, WHIP_DEFAULTS, type WeaveTechnique } from '../weave/techniques';
-import type { WeaveDraft } from '../weave/draft/types';
-import type { CellState } from '../weave/matrix/types';
+} from '../features/weave/engine/recipe';
+import { findPattern, type PatternId } from '../features/weave/engine/patterns/library';
+import type { WeavePlacement } from '../features/weave/engine/geometry/placement';
+import { predictWeaveMeasurement, weaveMeasurementDef, type WeaveMeasurementKind } from '../features/weave/engine/measurements';
+import { CORD_DEFAULTS, WHIP_DEFAULTS, type WeaveTechnique } from '../features/weave/engine/techniques';
+import type { WeaveDraft } from '../features/weave/engine/draft/types';
+import type { CellState } from '../features/weave/engine/matrix/types';
+import { resolveWeaveProvider } from '../features/weave/registry';
 import { hasAcceptedResultForBatch, type CalibrationFixture, type CalibrationMeasurement, type PhysicalTestResult, type PhysicalTestSpecimen } from '../domain/validation';
 import type { FeatureReleaseLabel } from '../domain/confidence';
 import type { CalibrationSet, WireBatch } from '../domain/material';
 import { validateWireBatch } from '../domain/material';
-import type { ExportManifest, Feature, GroupObject, JigBoard, SketchObject, StrandObject, WeaveMetrics, WeaveObject } from '../domain/objects';
+import type { ExportManifest, Feature, GroupObject, JigBoard, SketchObject, StrandObject, UnderlayRecord, WeaveMetrics, WeaveObject } from '../domain/objects';
+import { validateUnderlay } from '../domain/objects';
 import {
   isComponentObject,
   validateComponent,
@@ -74,6 +73,7 @@ import {
   type LibraryEntryKind
 } from '../domain/library';
 import { buildRecipe as buildTechnique, recipeById } from '../domain/recipes';
+import { outlineFromPoints, pointsFromSegment } from '../app/trace/contour';
 
 export type ToleranceKey = keyof Tolerances;
 
@@ -134,6 +134,27 @@ export type Command =
       projectId: ObjectId;
       sketchId: ObjectId;
       name: string;
+      at: string;
+    }
+  | {
+      /** E27: places (or removes) the reference image under a sketch. */
+      type: 'sketch.setUnderlay';
+      projectId: ObjectId;
+      sketchId: ObjectId;
+      /** `null` takes the underlay away again. */
+      underlay: UnderlayRecord | null;
+      at: string;
+    }
+  | {
+      /**
+       * E27: a freehand gesture that becomes a chain of editable Bézier curves.
+       * One command, one undo step — the whole stroke at once.
+       */
+      type: 'stroke.add';
+      projectId: ObjectId;
+      sketchId: ObjectId;
+      curves: { kind: 'line' | 'arc' | 'cubic'; segment: CurveSegment }[];
+      idSeed?: string;
       at: string;
     }
   | {
@@ -533,6 +554,28 @@ export type Command =
       at: string;
     }
   | {
+      /**
+       * E27: traces a silhouette into the outline of a component.
+       *
+       * The source is either a drawn curve or a list of contour points (the
+       * points a bitmap silhouette was reduced to). The reducer does the
+       * tracing, so the same command always produces the same outline.
+       */
+      type: 'component.trace';
+      projectId: ObjectId;
+      componentId: ObjectId;
+      /** The sketch the traced curve lives in; the active sketch by default. */
+      sketchId?: ObjectId;
+      source:
+        | { kind: 'curve'; curveId: ObjectId }
+        | { kind: 'points'; points: { x: number; y: number }[] };
+      /** The noise threshold (mm). */
+      thresholdMm?: number;
+      /** The Douglas–Peucker tolerance (mm). */
+      toleranceMm?: number;
+      at: string;
+    }
+  | {
       /** E24: creates a group — a named wire section. */
       type: 'group.add';
       projectId: ObjectId;
@@ -679,6 +722,8 @@ export function normalizeCommand(project: Project, seq: number, command: Command
       };
     case 'curve.add':
       return { ...command, curveId: command.curveId ?? `crv_${suffix}` };
+    case 'stroke.add':
+      return { ...command, idSeed: command.idSeed ?? `stroke_${suffix}` };
     case 'curve.split':
       return { ...command, newCurveId: command.newCurveId ?? `crv_${suffix}` };
     case 'curve.offset':
@@ -1055,32 +1100,6 @@ function validateRecipeParams(params: WeaveRecipeParams): void {
   }
 }
 
-/** The bench-measurable quantities the solver predicts for a weave. */
-function weaveMetrics(recipe: WeaveRecipe, solved: ReturnType<typeof solveRecipe>): WeaveMetrics {
-  const base = solved.weave.strands.filter((strand) => strand.role === 'base');
-  const weft = solved.weave.strands.filter((strand) => strand.role === 'weft');
-  const longestWeft = weft.reduce((max, strand) => Math.max(max, strand.lengthMm), 0);
-  const metrics: WeaveMetrics = {
-    bandWidthMm: solved.weave.actualHeightMm,
-    pickPitchMm: solved.weave.pickSpacingMm,
-    diveGapMm: solved.weave.transitionGapMm,
-    basePitchMm: solved.weave.baseGapMm + recipe.params.baseWireMm,
-    weftLengthMm: longestWeft,
-    panelLengthMm: recipe.params.widthMm
-  };
-  if (solved.weave.technique === 'cord') {
-    metrics.cordDiameterMm = solved.weave.cordDiameterMm;
-    metrics.layLengthMm = solved.weave.layLengthMm;
-    metrics.strandLengthMm = solved.weave.strandLengthMm;
-  }
-  if (solved.weave.technique === 'whip') {
-    metrics.coilDiameterMm = solved.weave.coilDiameterMm;
-    metrics.coilPitchMm = solved.weave.coilPitchMm ?? solved.weave.pickSpacingMm;
-    metrics.turns = solved.weave.turns;
-  }
-  return metrics;
-}
-
 /** The default name of a new technique. */
 function defaultWeaveName(technique: WeaveTechnique, params: WeaveRecipeParams): string {
   if (technique === 'cord') return `Cord ${params.strandCount ?? CORD_DEFAULTS.strandCount}×${params.lengthMm ?? CORD_DEFAULTS.lengthMm} mm`;
@@ -1088,57 +1107,33 @@ function defaultWeaveName(technique: WeaveTechnique, params: WeaveRecipeParams):
   return `Weave ${params.widthMm}x${params.heightMm} mm`;
 }
 
-/** Build a version 2 weave object from a recipe and its overrides. */
+/**
+ * Rebuild a version 2 weave object from a recipe and its overrides.
+ *
+ * E28: the weaving goes through the provider contract — the core does not
+ * call the solver itself, so the fork can take the algorithm over. The
+ * provider gets the object as it is in the document, so a fork can read what
+ * it needs from it before it rebuilds.
+ */
 function buildWeaveV2(
-  weaveId: ObjectId,
-  name: string,
+  current: WeaveObject,
   recipe: WeaveRecipe,
   overrides: WeaveOverrides,
   materialBatchId?: ObjectId,
   placement?: WeavePlacement
 ): WeaveObject {
-  const solved = solveRecipe(recipe, overrides);
-  const crossings = solved.weave.crossings.map((crossing) => ({
-    id: `x_${weaveId}_${crossing.endIndex}_${crossing.pickIndex}`,
-    warpIndex: crossing.endIndex,
-    weftIndex: crossing.pickIndex,
-    xMm: crossing.xMm,
-    yMm: crossing.yMm,
-    over: crossing.warpOver ? ('warp' as const) : ('weft' as const)
-  }));
-  const strands: WeaveStrandRecord[] = strandRecords(solved.weave);
-  const technique = recipe.params.technique ?? 'weave';
-  // A cord and a whip-stitch are measured along their axis, not across a panel.
-  const along = technique === 'weave' ? recipe.params.widthMm : (recipe.params.lengthMm ?? recipe.params.widthMm);
-  const across = technique === 'weave' ? recipe.params.heightMm : solved.weave.actualHeightMm;
-  const strandDiameter =
-    technique === 'cord'
-      ? (recipe.params.strandWireMm ?? CORD_DEFAULTS.strandWireMm)
-      : technique === 'whip'
-        ? (recipe.params.whipWireMm ?? WHIP_DEFAULTS.whipWireMm)
-        : recipe.params.baseWireMm;
-  return {
-    type: 'weave',
-    id: weaveId,
-    name,
-    widthMm: along,
-    heightMm: across,
-    warpCount: recipe.params.endCount,
-    weftCount: recipe.params.pickCount,
-    wireDiameterMm: strandDiameter,
-    pattern: recipe.source.kind === 'library' ? (recipe.source.patternId as PatternId) : 'plain',
-    crossingIds: crossings.map((c) => c.id),
-    crossings: Object.fromEntries(crossings.map((c) => [c.id, c])),
-    confidence: 'Preview',
-    version: 2,
+  const provider = resolveWeaveProvider();
+  const { object } = provider.rebuild({
+    object: { ...current, materialBatchId },
     recipe,
-    overrides,
-    strands,
-    diagnostics: solved.diagnostics,
-    materialBatchId,
-    metrics: weaveMetrics(recipe, solved),
-    ...(placement ? { placement } : {})
-  };
+    overrides
+  });
+  // The placement belongs to the document, not to the engine: the panel keeps
+  // where it stands through every rebuild, whoever rebuilt it.
+  const stand = placement ?? current.placement;
+  if (!stand) return object;
+  const { placement: _dropped, ...rest } = object;
+  return { ...rest, placement: stand };
 }
 
 /** The pattern source of a weave.generate command. */
@@ -1367,6 +1362,48 @@ function applyCommandInner(project: Project, command: Command): Project {
         modifiedAt: command.at,
         objects: { ...project.objects, [command.sketchId]: renamed },
         features: feature ? { ...project.features, [feature.id]: { ...feature, name } } : project.features
+      };
+    }
+    case 'sketch.setUnderlay': {
+      const sketch = project.objects[command.sketchId];
+      if (!sketch || sketch.type !== 'sketch') throw new Error(`Unknown sketch: ${command.sketchId}`);
+      if (command.underlay === null) {
+        if (!sketch.underlay) {
+          throw new Error(`Sketch ${command.sketchId} has no underlay to remove`);
+        }
+        const { underlay: _removed, ...rest } = sketch;
+        return {
+          ...project,
+          modifiedAt: command.at,
+          objects: { ...project.objects, [command.sketchId]: rest as SketchObject }
+        };
+      }
+      validateUnderlay(command.underlay);
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: { ...project.objects, [command.sketchId]: { ...sketch, underlay: command.underlay } }
+      };
+    }
+    case 'stroke.add': {
+      const sketch = project.objects[command.sketchId];
+      if (!sketch || sketch.type !== 'sketch') throw new Error(`Unknown sketch: ${command.sketchId}`);
+      if (command.curves.length === 0) throw new Error('stroke.add needs at least one segment');
+      if (command.curves.length > 512) throw new Error('stroke.add is limited to 512 segments');
+      const idSeed = command.idSeed!;
+      const curves: SketchObject['curves'] = { ...sketch.curves };
+      const curveIds = [...sketch.curveIds];
+      command.curves.forEach((entry, index) => {
+        validateSegment(entry.kind, entry.segment);
+        const id = `${idSeed}_${index}` as ObjectId;
+        if (curves[id]) throw new Error(`Curve id already exists in sketch: ${id}`);
+        curves[id] = { id, kind: entry.kind, closed: false, segment: entry.segment };
+        curveIds.push(id);
+      });
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: { ...project.objects, [sketch.id]: { ...sketch, curves, curveIds } }
       };
     }
     case 'curve.add': {
@@ -1871,6 +1908,14 @@ function applyCommandInner(project: Project, command: Command): Project {
           boardMaterial: generated.layout.material,
           generator: 'v2',
           warnings: generated.warnings,
+          // E28: the drill coordinates of the sheet, so the printable jig
+          // sheet drills the holes where the plan says.
+          boardPlacements: generated.layout.placements.map((placement) => ({
+            pegId: placement.pegId,
+            xMm: placement.xMm,
+            yMm: placement.yMm,
+            diameterMm: placement.diameterMm
+          })),
           confidence: 'Preview'
         };
         const feature: Feature = { id: featureId, kind: 'jig', name: jig.name, objectId: jigId, confidence: 'Preview' };
@@ -2003,8 +2048,17 @@ function applyCommandInner(project: Project, command: Command): Project {
           }
         }
         validateRecipeParams(params);
-        const recipe = buildRecipe(source, params);
-        const weave = buildWeaveV2(weaveId, command.name ?? defaultWeaveName(technique, params), recipe, emptyOverrides());
+        // E28: the weaving goes through the provider contract. The core does
+        // not call the solver itself — the fork can take the algorithm over.
+        const provider = resolveWeaveProvider({ version: 2, technique, weaveId });
+        const { object: weave } = provider.generate({
+          weaveId,
+          name: command.name ?? defaultWeaveName(technique, params),
+          version: 2,
+          technique,
+          source,
+          params
+        });
         const feature: Feature = { id: featureId, kind: 'weave', name: weave.name, objectId: weaveId, confidence: 'Preview', calculationConfidence: 'Exact' };
         return {
           ...project,
@@ -2015,28 +2069,22 @@ function applyCommandInner(project: Project, command: Command): Project {
           features: { ...project.features, [featureId]: feature }
         };
       }
-      const generated = generateWeave(weaveId, {
-        widthMm: command.widthMm,
-        heightMm: command.heightMm,
-        warpCount: command.warpCount,
-        weftCount: command.weftCount,
-        wireDiameterMm: command.wireDiameterMm,
-        pattern: command.pattern as 'plain' | 'twill2'
-      });
-      const weave: WeaveObject = {
-        type: 'weave',
-        id: weaveId,
+      // The first generator — the flat panel — goes through the provider too.
+      const provider = resolveWeaveProvider({ version: 1, technique: 'weave', weaveId });
+      const { object: weave } = provider.generate({
+        weaveId,
         name: command.name ?? `Weave ${command.widthMm}x${command.heightMm} mm`,
-        widthMm: command.widthMm,
-        heightMm: command.heightMm,
-        warpCount: command.warpCount,
-        weftCount: command.weftCount,
-        wireDiameterMm: command.wireDiameterMm,
-        pattern: command.pattern,
-        crossingIds: generated.crossings.map((c) => c.id),
-        crossings: Object.fromEntries(generated.crossings.map((c) => [c.id, c])),
-        confidence: 'Preview'
-      };
+        version: 1,
+        technique: 'weave',
+        panel: {
+          widthMm: command.widthMm,
+          heightMm: command.heightMm,
+          warpCount: command.warpCount,
+          weftCount: command.weftCount,
+          wireDiameterMm: command.wireDiameterMm,
+          pattern: command.pattern as 'plain' | 'twill2'
+        }
+      });
       const feature: Feature = { id: featureId, kind: 'weave', name: weave.name, objectId: weaveId, confidence: 'Preview', calculationConfidence: 'Exact' };
       return {
         ...project,
@@ -2060,7 +2108,7 @@ function applyCommandInner(project: Project, command: Command): Project {
       const source = command.source ?? current.source;
       const recipe = buildRecipe(source, params);
       const overrides = object.overrides ?? emptyOverrides();
-      const weave = buildWeaveV2(object.id, object.name, recipe, overrides, object.materialBatchId, object.placement);
+      const weave = buildWeaveV2(object, recipe, overrides, object.materialBatchId);
       return {
         ...project,
         modifiedAt: command.at,
@@ -2071,7 +2119,7 @@ function applyCommandInner(project: Project, command: Command): Project {
       const object = requireWeave(project, command.weaveId);
       const recipe = recipeFor(object);
       const overrides = applyOverridePatch(object.overrides ?? emptyOverrides(), command.patch);
-      const weave = buildWeaveV2(object.id, object.name, recipe, overrides, object.materialBatchId, object.placement);
+      const weave = buildWeaveV2(object, recipe, overrides, object.materialBatchId);
       return {
         ...project,
         modifiedAt: command.at,
@@ -2082,7 +2130,7 @@ function applyCommandInner(project: Project, command: Command): Project {
       const object = requireWeave(project, command.weaveId);
       const recipe = recipeFor(object);
       const overrides = command.clearOverrides ? emptyOverrides() : (object.overrides ?? emptyOverrides());
-      const weave = buildWeaveV2(object.id, object.name, recipe, overrides, object.materialBatchId, object.placement);
+      const weave = buildWeaveV2(object, recipe, overrides, object.materialBatchId);
       return {
         ...project,
         modifiedAt: command.at,
@@ -2097,7 +2145,7 @@ function applyCommandInner(project: Project, command: Command): Project {
       }
       const recipe = recipeFor(object);
       const overrides = object.overrides ?? emptyOverrides();
-      const weave = buildWeaveV2(object.id, object.name, recipe, overrides, materialBatchId, object.placement);
+      const weave = buildWeaveV2(object, recipe, overrides, materialBatchId);
       return {
         ...project,
         modifiedAt: command.at,
@@ -2319,6 +2367,36 @@ function applyCommandInner(project: Project, command: Command): Project {
         segment: curve.segment
       }));
       const outline = { id: command.outlineId!, curves };
+      const updated: ComponentObject = { ...component, outline };
+      validateComponent(updated);
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objects: { ...project.objects, [command.componentId]: updated }
+      };
+    }
+    case 'component.trace': {
+      const component = project.objects[command.componentId];
+      if (!component || !isComponentObject(component)) {
+        throw new Error(`Unknown component: ${command.componentId}`);
+      }
+      let points: { x: number; y: number }[];
+      if (command.source.kind === 'points') {
+        points = command.source.points;
+      } else {
+        const sketchId = command.sketchId;
+        if (!sketchId) throw new Error('component.trace needs the sketch of the traced curve');
+        const sketch = project.objects[sketchId];
+        if (!sketch || sketch.type !== 'sketch') throw new Error(`Unknown sketch: ${sketchId}`);
+        const record = sketch.curves[command.source.curveId];
+        if (!record) throw new Error(`Unknown curve in sketch: ${command.source.curveId}`);
+        points = pointsFromSegment(record.segment, 96);
+      }
+      const curves = outlineFromPoints(points, {
+        thresholdMm: command.thresholdMm,
+        toleranceMm: command.toleranceMm
+      });
+      const outline = { id: `cmp_outline_${command.componentId}`, curves };
       const updated: ComponentObject = { ...component, outline };
       validateComponent(updated);
       return {

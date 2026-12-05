@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createDocument, dispatch, parseDocument, serializeDocument } from '../src/document/store';
 import { dxfFromProject } from '../src/export/dxf';
-import { mapWeaveToArc } from '../src/weave/curvedWeave';
+import { mapWeaveToArc } from '../src/features/weave/engine/curvedWeave';
 import type { WeaveObject } from '../src/domain/objects';
 
 describe('E10 curved-support weave mapping', () => {

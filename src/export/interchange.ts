@@ -4,8 +4,8 @@ import { cross3, length3, normalize3, sub3, vec3, type Vec3 } from '../math/vect
 import type { Project } from '../domain/project';
 import type { JigBoard, SketchObject } from '../domain/objects';
 import { projectWeaves } from '../app/weaveRendering';
-import { buildRecipe, emptyOverrides, solveRecipe } from '../weave/recipe';
-import { weaveCutList } from '../weave/instructions';
+import { buildRecipe, emptyOverrides, solveRecipe } from '../features/weave/engine/recipe';
+import { weaveCutList } from '../features/weave/engine/instructions';
 import { stepBytesAsBytes } from './step';
 
 export function csvJigSchedule(project: Project): string {

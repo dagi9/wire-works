@@ -1,12 +1,18 @@
 import type { DomainObject, WeaveObject } from '../domain/objects';
-import type { WeaveDiagnostic } from '../weave/matrix/rules';
-import { pathSample, type Path3D, type Vec3 } from '../weave/geometry/path3d';
+import type { WeaveDiagnostic } from '../features/weave/engine/matrix/rules';
+import { pathSample, type Path3D, type Vec3 } from '../features/weave/engine/geometry/path3d';
 import {
   applyPlacementToPoints,
   placementPivot,
   type WeavePlacement
-} from '../weave/geometry/placement';
-import { buildRecipe, emptyOverrides, solveRecipe, strandKeyForRef, strandKeyMap } from '../weave/recipe';
+} from '../features/weave/engine/geometry/placement';
+import {
+  buildRecipe,
+  emptyOverrides,
+  solveRecipe,
+  strandKeyForRef,
+  strandKeyMap
+} from '../features/weave/engine/recipe';
 
 /**
  * Turns weave objects into renderable geometry.

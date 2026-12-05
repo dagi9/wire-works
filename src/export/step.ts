@@ -1,9 +1,9 @@
 import type { Project } from '../domain/project';
 import type { SketchObject, WeaveObject } from '../domain/objects';
 import { sampleCurve, arcLengthMm, type Curve } from '../geometry/curves';
-import { arcEnd, arcPoint, arcStart, pathSample, type Path3D, type Vec3 } from '../weave/geometry/path3d';
-import { applyPlacementToPoint, placementPivot } from '../weave/geometry/placement';
-import { buildRecipe, emptyOverrides, solveRecipe } from '../weave/recipe';
+import { arcEnd, arcPoint, arcStart, pathSample, type Path3D, type Vec3 } from '../features/weave/engine/geometry/path3d';
+import { applyPlacementToPoint, placementPivot } from '../features/weave/engine/geometry/placement';
+import { buildRecipe, emptyOverrides, solveRecipe } from '../features/weave/engine/recipe';
 
 /**
  * A portable STEP (ISO 10303-21) writer.

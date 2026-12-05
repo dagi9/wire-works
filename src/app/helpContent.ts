@@ -207,6 +207,17 @@ export const HELP_SECTIONS: GuideSection[] = [
         ]
       },
       {
+        id: 'recipe-sketch-first',
+        title: 'Start from a sketch',
+        body: 'Put a photo or a drawing under the canvas (Underlay in the canvas toolbar) and set its scale in millimetres per pixel: the picture and the drawing then agree. Draw free with the Freehand tool (F) — the gesture is stabilised and fitted into smooth Bézier curves you can still edit, and it arrives in one undo step. A silhouette can be traced into a component: select a drawn shape and the component together, then use Trace in the component inspector — the traced outline is editable curve data, not a frozen bitmap shape.',
+        warning: 'A traced outline follows what the picture shows, not what the part is: measure the stone before you trust the seat.',
+        commands: [
+          { label: 'Place a reference picture', command: 'underlay data:image/png;base64,AAAA mmPerPx=0.1 opacity=0.6' },
+          { label: 'Draw a freehand path', command: 'stroke 0 0 10 2 20 0' },
+          { label: 'Trace a drawn shape into a component', command: 'trace cmp_stone curve crv_1' }
+        ]
+      },
+      {
         id: 'recipe-pair',
         title: 'Mirrored matching pair',
         body: 'Finish one half of a design, keep it as the active sketch, then create the mirrored counterpart. The mirrored sketch is independent and can be edited without changing the original.',
@@ -232,6 +243,7 @@ export const HELP_SECTIONS: GuideSection[] = [
     entries: [
       { id: 'tool-select', title: 'Select (V)', body: 'Click one curve. Shift-click toggles more. Drag empty canvas for a marquee; Esc or a click in empty space clears the selection.' },
       { id: 'tool-pen', title: 'Pen (P)', body: 'Click for a corner point; click-drag for a smooth cubic with mirrored handles. Alt breaks symmetry; Enter or Esc finishes. Snap to endpoints before connecting.' },
+      { id: 'tool-freehand', title: 'Freehand (F)', body: 'Drag a gesture and it becomes a smooth editable curve: the trail is stabilised (the tremor goes, the stroke stays within a documented tolerance of your hand) and fitted into centripetal Béziers. The whole gesture is one undo step.' },
       { id: 'tool-knife', title: 'Knife (K)', body: 'Click a curve away from its endpoints to split it. Lines and arcs use an exact projection; cubics use a refined nearest-point search.' },
       { id: 'tool-shapes', title: 'Shape tools (R/E/N/S)', body: 'Drag to size a rectangle or ellipse. Polygon/star are anchored at the centre and drag outward. A tiny drag places a default 20 mm shape.' },
       { id: 'tool-snap', title: 'Snapping (G)', body: 'Snapping prioritises endpoints, midpoints, arc centres, guides, then grid. It is a drawing aid, not a constraint solver; numeric fields remain the source of exact intent.' },
@@ -242,6 +254,7 @@ export const HELP_SECTIONS: GuideSection[] = [
       { id: 'tool-relations', title: 'Relations (design intent)', body: 'A relation derives one thing from another: wrap a wire around a stone, keep a wire tangent to a part, make two parts concentric, mirror a path, offset a path or match two lengths. The driver holds the truth; the target follows it. Cyclic relations are rejected, and a relation that drives a deleted part goes with it. Bind a dimension to a parameter and the whole family updates in one command.' },
       { id: 'tool-groups', title: 'Groups and named sections', body: 'A group names a set of wire paths and parts — the sections of a piece ("earring hook", "stone frame", "bail"). A click inside a group selects the whole group, the group moves and copies as one unit, and the cut list is grouped by section. Lock a section while you work on it, hide a section while you work on another one, and delete a group when you only want to drop the grouping — the members stay in the document.' },
       { id: 'tool-smart-jig', title: 'Smart jig (v2)', body: 'The smart jig reads the design instead of sampling it. It classifies every wire (run, bend, wrap, free end), reads the radius and the sweep of every bend, sizes every peg from the radius the wire can hold in its temper, makes a wrap post at least six wire diameters, seats the stones and the beads on a mandrel and tells you which work is hand work: closing a jump ring, wrapping a stone, attaching a finding. The peg schedule, the operation sequence and the cut list are derived from that; the bench steps carry the Heuristic label and the maker can switch them off.' },
+      { id: 'tool-bench-outputs', title: 'The bench outputs', body: 'Three printable files come out of the design: the 1:1 jig sheet with every drill coordinate, the cut list with the wire every named section needs, and the assembly checklist with the order of the work and the tools. All three are derived from the same jig and cut list the app shows, and every one of them is recorded in the export manifest.' },
       { id: 'tool-library', title: 'Library and technique toolbox', body: 'The Library panel holds the parts the maker owns and the twelve techniques of the workshop. Entries are parametric: they carry numbers (width, bore, gauge, length), so an inserted stone, bead or finding is still editable and still checked. A technique — bezel stone, prong stone, wrapped stone, bail, bead on a head pin, eye-pin loop, jump ring, coil, spiral, ear wire, cuff, finger ring — inserts components, wire paths and relations as one named section. Your own parts are saved in the library file (the user-data folder in the desktop app, localStorage in the browser) and come back in every new document.' },
       { id: 'tool-3d', title: '3D inspector', body: 'The 3D viewport shows the XY plane at z=0. Use it to inspect proportion and select curves. It is not a solid-body designer; authored geometry remains the 2D sketch.' },
       { id: 'tool-clipboard', title: 'Clipboard', body: 'Ctrl+C/X/V copy, cut and paste. Ctrl+D duplicates with +2 mm offset. Pastes are atomic, deterministic and replayable in the project log.' }
@@ -254,7 +267,10 @@ export const HELP_SECTIONS: GuideSection[] = [
     entries: [
       { id: 'io-json', title: 'Export JSON — the project master', body: 'This is the only lossless, replayable project file. It contains the command log and parameters, not merely the current picture. Keep it with the jewellery project folder.' },
       { id: 'io-svg', title: 'Export SVG 1:1', body: 'Vector output for jigs and printable templates. Print at 100% / “actual size”, disable fit-to-page, and verify the built-in scale bar before cutting material.' },
-      { id: 'io-csv', title: 'Export CSV', body: 'Peg/jig cut list with positions, diameters and assembly order. Use it to check drilled jigs before any permanent cut.' },
+      { id: 'io-jig-sheet', title: 'Export jig sheet — 1:1', body: 'The bench sheet of the peg board: the outline of the board, every hole at its drill coordinate, a numbered peg map, the peg schedule and the operation summary. It prints at 1:1 — measure the 100 mm verification bar and check it against the print tolerance of the project before you drill.' },
+      { id: 'io-cut-list', title: 'Export cut list', body: 'A printable page with the wire every named section needs: the centreline length, the trim allowance, the length to cut, the parts the section carries and the stock to buy. The numbers come from the same cut list the app shows, so the sheet and the screen cannot disagree.' },
+      { id: 'io-checklist', title: 'Export checklist', body: 'The order of the work at the bench: the derived operation sequence of every jig with the bench steps merged in, plus the tools you need on the table. The order is derived from the design, not written by hand.' },
+      { id: 'io-csv', title: 'Export peg CSV', body: 'Peg/jig schedule with positions, diameters and assembly order, for machines and for interchange. The bench uses the printable jig sheet, the cut list and the checklist.' },
       { id: 'io-step', title: 'Export STEP AP242', body: 'Interchange for CAD review. Availability depends on the OpenCASCADE kernel loading successfully; failure is reported in the status/log, not silently ignored.' },
       { id: 'io-stl', title: 'Export STL', body: 'Mesh output for 3D printing checks and preview. It is not a validation of springback, work hardening or solder-free joint behaviour.' },
       { id: 'io-dxf', title: 'Export DXF', body: '2D interchange for workshop drawing programs. Like SVG, verify units and scale on import into the receiving application.' },

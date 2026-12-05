@@ -1,11 +1,11 @@
-# E6 gate — wire-wrapped weave generator core
+# E6 gate â€” wire-wrapped weave generator core
 
 Status: **PASS for the 2D weave core**
 
 ## Implemented
 
 - `weave.generate` command and `WeaveObject`
-- `src/weave/weaveGenerator.ts`:
+- `src/features/weave/engine/weaveGenerator.ts`:
   - warp/weft crossing grid with explicit coordinates
   - `plain` and `twill2` over/under patterns
   - collision rejection when crossing spacing < wire diameter

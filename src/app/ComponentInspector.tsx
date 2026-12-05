@@ -9,9 +9,13 @@ import {
   stoneSeatRequiredWidthMm
 } from '../domain/components';
 import type { ObjectId } from '../domain/ids';
+import type { UnderlayRecord } from '../domain/objects';
 import { evaluateParameters } from '../math/expressions';
 import { DEFAULT_WIRE_DIAMETER_MM } from '../domain/makeability';
 import { useAppStore } from './store';
+import type { RenderedCurve } from './sketchGeometry';
+import { imagePixels } from './underlay';
+import { silhouettePointsFromImage } from './trace/contour';
 
 /**
  * E21 component inspector.
@@ -25,6 +29,10 @@ export interface ComponentInspectorProps {
   projectId: ObjectId;
   /** Returns false when the command was rejected (the reason lands in the status bar). */
   dispatchCommand: (command: Command) => boolean;
+  /** E27: the drawn curves that can be traced into the outline of the component. */
+  traceSources?: RenderedCurve[];
+  /** E27: the reference image under the active sketch. */
+  underlay?: UnderlayRecord;
 }
 
 interface NumberFieldProps {
@@ -153,8 +161,11 @@ export function bindableComponentFields(component: ComponentObject): { field: st
   }
 }
 
-export function ComponentInspector({ component, projectId, dispatchCommand }: ComponentInspectorProps) {
+export function ComponentInspector({ component, projectId, dispatchCommand, traceSources = [], underlay }: ComponentInspectorProps) {
   const [error, setError] = useState<string | null>(null);
+  const [traceToleranceMm, setTraceToleranceMm] = useState(0.3);
+  const [traceThresholdMm, setTraceThresholdMm] = useState(0.2);
+  const [traceSource, setTraceSource] = useState<string>(traceSources[0]?.id ?? '');
   const bounds = componentBoundsMm(component);
   const centre = componentCentreMm(component);
   const parameters = useAppStore((s) => s.doc.project.parameters);
@@ -181,6 +192,46 @@ export function ComponentInspector({ component, projectId, dispatchCommand }: Co
       changes: { kind: component.type, ...changes } as never,
       at: new Date().toISOString()
     });
+  };
+
+  // E27: trace a drawn silhouette into the outline of this component.
+  const traceCurve = () => {
+    const source = traceSources.find((curve) => curve.id === traceSource) ?? traceSources[0];
+    if (!source) return;
+    send({
+      type: 'component.trace',
+      projectId,
+      componentId: component.id,
+      sketchId: source.sketchId,
+      source: { kind: 'curve', curveId: source.id },
+      thresholdMm: traceThresholdMm,
+      toleranceMm: traceToleranceMm,
+      at: new Date().toISOString()
+    });
+  };
+
+  // E27: trace the silhouette of the reference picture into the outline.
+  const tracePicture = async () => {
+    if (!underlay) return;
+    try {
+      const pixels = await imagePixels(underlay.dataUrl);
+      const points = silhouettePointsFromImage(pixels, {
+        threshold: 128,
+        mmPerPx: underlay.mmPerPx,
+        originMm: underlay.originMm ?? { x: 0, y: 0 }
+      });
+      send({
+        type: 'component.trace',
+        projectId,
+        componentId: component.id,
+        source: { kind: 'points', points },
+        thresholdMm: traceThresholdMm,
+        toleranceMm: traceToleranceMm,
+        at: new Date().toISOString()
+      });
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    }
   };
 
   return (
@@ -330,6 +381,67 @@ export function ComponentInspector({ component, projectId, dispatchCommand }: Co
         <span className="mono">
           {component.outline ? `${component.outline.curves.length} curves` : 'primitive (no traced outline)'}
         </span>
+      </div>
+
+      {/* E27: trace a silhouette into the outline of this component. */}
+      <div className="trace-box" data-testid="component-trace">
+        <div className="row">
+          <label>Trace</label>
+          <span style={{ color: 'var(--muted)' }}>silhouette → outline</span>
+        </div>
+        {traceSources.length > 0 ? (
+          <>
+            <div className="row">
+              <label>Source</label>
+              <select
+                aria-label="Trace source"
+                data-testid="trace-source"
+                value={traceSource || traceSources[0].id}
+                onChange={(e) => setTraceSource(e.target.value)}
+              >
+                {traceSources.map((curve) => (
+                  <option key={curve.id} value={curve.id}>
+                    {curve.kind} {curve.id.slice(-6)}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="row">
+              <label>Tolerance</label>
+              <input
+                className="mono"
+                aria-label="Trace tolerance"
+                data-testid="trace-tolerance"
+                value={String(traceToleranceMm)}
+                onChange={(e) => {
+                  const value = Number(e.target.value);
+                  if (Number.isFinite(value) && value >= 0) setTraceToleranceMm(value);
+                }}
+              />
+              <span style={{ color: 'var(--muted)' }}>mm</span>
+            </div>
+            <button
+              style={{ width: '100%' }}
+              title="Trace the drawn shape into the outline of this component"
+              data-testid="trace-curve"
+              onClick={traceCurve}
+            >
+              Trace the drawn shape
+            </button>
+          </>
+        ) : (
+          <div style={{ color: 'var(--muted)' }}>Select a drawn curve to trace it into this outline.</div>
+        )}
+        {underlay && (
+          <button
+            style={{ width: '100%', marginTop: 4 }}
+            title="Trace the silhouette of the reference picture into the outline"
+            data-testid="trace-picture"
+            onClick={() => void tracePicture()}
+          >
+            Trace the reference picture
+          </button>
+        )}
       </div>
 
       {/* E23: bind a dimension to a project parameter; the family follows it. */}

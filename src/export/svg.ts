@@ -3,6 +3,11 @@ import { projectWeaves } from '../app/weaveRendering';
 import type { Project } from '../domain/project';
 import type { SketchObject } from '../domain/objects';
 
+// E28 — the 1:1 jig sheet lives in its own module; it is re-exported here so
+// that the whole SVG surface is one import.
+export { svgJigSheet, projectJigs } from './jigSheet';
+export type { JigSheetOptions } from './jigSheet';
+
 export interface SvgExportOptions {
   title?: string;
   marginMm?: number;

@@ -5,6 +5,12 @@ import { createDocument, dispatch, parseDocument, serializeDocument } from '../s
 import type { WeaveObject } from '../src/domain/objects';
 import { stepBytes } from '../src/export/step';
 import {
+  coreWeaveProvider,
+  registerWeaveProvider,
+  resetWeaveProviders,
+  type WeaveProvider
+} from '../src/features/weave';
+import {
   applyPlacementToPath,
   applyPlacementToPoint,
   applyPlacementToPoints,
@@ -13,11 +19,11 @@ import {
   placementPivot,
   rotationMatrix,
   type WeavePlacement
-} from '../src/weave/geometry/placement';
-import { pathSample, type Vec3 } from '../src/weave/geometry/path3d';
-import { movePath, pullPath } from '../src/weave/geometry/strandEdit';
-import { weaveCutList } from '../src/weave/instructions';
-import { emptyOverrides, solveRecipe, strandKeyMap } from '../src/weave/recipe';
+} from '../src/features/weave/engine/geometry/placement';
+import { pathSample, type Vec3 } from '../src/features/weave/engine/geometry/path3d';
+import { movePath, pullPath } from '../src/features/weave/engine/geometry/strandEdit';
+import { weaveCutList } from '../src/features/weave/engine/instructions';
+import { emptyOverrides, solveRecipe, strandKeyMap } from '../src/features/weave/engine/recipe';
 
 const AT = '2026-12-05T00:00:00.000Z';
 
@@ -242,6 +248,65 @@ describe('weave — the panel in the document', () => {
     });
     const json = serializeDocument(state);
     expect(JSON.stringify(parseDocument(json).project)).toBe(JSON.stringify(state.project));
+  });
+
+  it('keeps its place even when another provider rebuilds it', () => {
+    // The weaving goes through the provider contract, so the fork can take the
+    // algorithm over. The placement is a fact of the document, not of the
+    // engine: the panel keeps where it stands through the fork's rebuild.
+    const fork: WeaveProvider = {
+      id: 'weave-fork-test',
+      label: 'The fork',
+      techniques: ['weave', 'cord', 'whip'],
+      generate(request) {
+        return {
+          name: 'From the fork',
+          object: {
+            type: 'weave',
+            id: request.weaveId,
+            name: 'From the fork',
+            widthMm: request.params?.widthMm ?? 0,
+            heightMm: request.params?.heightMm ?? 0,
+            warpCount: request.params?.endCount ?? 0,
+            weftCount: request.params?.pickCount ?? 0,
+            wireDiameterMm: request.params?.weaveWireMm ?? 0.8,
+            pattern: 'plain',
+            crossingIds: [],
+            crossings: {},
+            confidence: 'Preview'
+          }
+        };
+      },
+      rebuild(request) {
+        // The fork rebuilds the panel from the recipe and knows nothing about
+        // where the panel stands — it drops the placement on purpose.
+        const { placement: _dropped, ...rest } = request.object;
+        return { object: rest, name: request.object.name };
+      }
+    };
+    registerWeaveProvider(fork);
+    try {
+      let state = panelProject();
+      state = dispatch(state, {
+        type: 'weave.setPlacement',
+        projectId: state.project.id,
+        weaveId: 'wv_panel',
+        positionMm: { x: 42, y: 0, z: 3 },
+        at: AT
+      });
+      state = dispatch(state, {
+        type: 'weave.setParam',
+        projectId: state.project.id,
+        weaveId: 'wv_panel',
+        changes: { widthMm: 50 },
+        at: AT
+      });
+      expect(objectOf(state).placement?.positionMm.x).toBe(42);
+      expect(objectOf(state).placement?.positionMm.z).toBe(3);
+    } finally {
+      resetWeaveProviders();
+      registerWeaveProvider(coreWeaveProvider);
+    }
   });
 
   it('shows the panel in the viewport at its placement', () => {

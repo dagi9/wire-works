@@ -18,7 +18,7 @@ import { createId } from '../domain/ids';
 const storage = window.localStorage;
 const autosave = new AutosaveController(storage);
 
-export type ToolId = 'select' | 'pan' | 'pen' | 'knife' | 'shape';
+export type ToolId = 'select' | 'pan' | 'pen' | 'stroke' | 'knife' | 'shape';
 
 export interface AppState {
   base: Project;

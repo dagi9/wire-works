@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { parseCommandLine } from '../src/app/commandLine';
 import { createDocument, dispatch, parseDocument, serializeDocument } from '../src/document/store';
 import type { WeaveObject } from '../src/domain/objects';
-import { solveCord } from '../src/weave/geometry/cord';
-import { solveWhip } from '../src/weave/geometry/whip';
-import { weaveAssemblySteps, weaveCutList } from '../src/weave/instructions';
-import { measurementsForTechnique, predictWeaveMeasurement } from '../src/weave/measurements';
-import { solveRecipe, buildRecipe, emptyOverrides } from '../src/weave/recipe';
+import { solveCord } from '../src/features/weave/engine/geometry/cord';
+import { solveWhip } from '../src/features/weave/engine/geometry/whip';
+import { weaveAssemblySteps, weaveCutList } from '../src/features/weave/engine/instructions';
+import { measurementsForTechnique, predictWeaveMeasurement } from '../src/features/weave/engine/measurements';
+import { solveRecipe, buildRecipe, emptyOverrides } from '../src/features/weave/engine/recipe';
 
 const AT = '2026-12-05T00:00:00.000Z';
 

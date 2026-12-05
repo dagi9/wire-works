@@ -3,10 +3,11 @@ import type { CalculationConfidence, FeatureReleaseLabel } from './confidence';
 import type { ComponentKind, ComponentObject } from './components';
 import type { ObjectId } from './ids';
 import type { CalibrationSet, WireBatch } from './material';
-import type { PatternId } from '../weave/patterns/library';
-import type { WeaveDiagnostic } from '../weave/matrix/rules';
-import type { WeavePlacement } from '../weave/geometry/placement';
-import type { WeaveOverrides, WeaveRecipe, WeaveStrandRecord } from '../weave/recipe';
+import type { PatternId } from '../features/weave/engine/patterns/library';
+import type { WeaveDiagnostic } from '../features/weave/engine/matrix/rules';
+import type { WeavePlacement } from '../features/weave/engine/geometry/placement';
+import type { WeaveOverrides, WeaveRecipe, WeaveStrandRecord } from '../features/weave/engine/recipe';
+import type { Vec2 } from '../math/vector';
 
 export interface SketchCurveRecord {
   id: ObjectId;
@@ -19,6 +20,57 @@ export interface SketchCurveRecord {
   visible?: boolean;
 }
 
+/**
+ * E27 — a reference image under the sketch.
+ *
+ * The maker's entry point is a sketch: a photo of a stone, a drawing of a
+ * clasp, a screenshot of a pattern. The underlay is that reference, and it is
+ * placed at a **known scale** (`mmPerPx`), so the maker can measure the piece
+ * off the picture instead of guessing.
+ *
+ * The record is document data: it survives a save, a reload and a replay.
+ */
+export interface UnderlayRecord {
+  /** The image as a data URL (`data:image/…`). */
+  dataUrl: string;
+  /** How many millimetres one pixel of the image measures. */
+  mmPerPx: number;
+  /** 0 = invisible, 1 = fully opaque. */
+  opacity: number;
+  /** A locked underlay is a fixed reference: it is not moved or picked. */
+  locked: boolean;
+  /** Where the top-left corner of the image sits in document millimetres. */
+  originMm?: Vec2;
+  /** Natural pixel size of the image. */
+  pixelWidth?: number;
+  pixelHeight?: number;
+}
+
+/** Validate an underlay record; throws with an explicit message on the first problem. */
+export function validateUnderlay(underlay: UnderlayRecord): void {
+  if (!underlay || typeof underlay.dataUrl !== 'string' || !underlay.dataUrl.trim()) {
+    throw new Error('Underlay needs an image data URL');
+  }
+  if (!Number.isFinite(underlay.mmPerPx) || underlay.mmPerPx <= 0) {
+    throw new Error('Underlay scale must be a positive number of millimetres per pixel');
+  }
+  if (!Number.isFinite(underlay.opacity) || underlay.opacity < 0 || underlay.opacity > 1) {
+    throw new Error('Underlay opacity must be between 0 and 1');
+  }
+  if (typeof underlay.locked !== 'boolean') {
+    throw new Error('Underlay lock flag must be a boolean');
+  }
+  if (underlay.originMm && (!Number.isFinite(underlay.originMm.x) || !Number.isFinite(underlay.originMm.y))) {
+    throw new Error('Underlay origin must have finite x/y coordinates');
+  }
+  if (underlay.pixelWidth !== undefined && (!Number.isFinite(underlay.pixelWidth) || underlay.pixelWidth <= 0)) {
+    throw new Error('Underlay pixel width must be a positive number');
+  }
+  if (underlay.pixelHeight !== undefined && (!Number.isFinite(underlay.pixelHeight) || underlay.pixelHeight <= 0)) {
+    throw new Error('Underlay pixel height must be a positive number');
+  }
+}
+
 export interface SketchObject {
   type: 'sketch';
   id: ObjectId;
@@ -28,6 +80,8 @@ export interface SketchObject {
   confidence: FeatureReleaseLabel;
   /** Set on a mirrored copy: the sketch this one was mirrored from. */
   mirroredFrom?: ObjectId;
+  /** E27: the reference image under this sketch, at a known scale. */
+  underlay?: UnderlayRecord;
 }
 
 export interface StrandObject {
@@ -319,12 +373,33 @@ export interface JigBoard {
   generator?: 'v1' | 'v2';
   /** E25: the warnings of the board layout (pegs too close, a peg the material cannot hold). */
   warnings?: string[];
+  /**
+   * E28: where every peg is drilled on the board, in board millimetres.
+   *
+   * The pegs of the design carry their position in the design; the sheet they
+   * are drilled on has its own origin. The placements are the bridge between
+   * the two, so the printable jig sheet drills the holes where the plan says.
+   */
+  boardPlacements?: { pegId: ObjectId; xMm: number; yMm: number; diameterMm: number }[];
   confidence: FeatureReleaseLabel;
 }
 
 export interface ExportManifest {
   id: ObjectId;
-  kind: 'step-ap242' | 'pdf-1to1' | 'svg' | 'dxf' | 'stl' | '3mf' | 'csv';
+  kind:
+    | 'step-ap242'
+    | 'pdf-1to1'
+    | 'svg'
+    | 'dxf'
+    | 'stl'
+    | '3mf'
+    | 'csv'
+    /** E28: the 1:1 jig sheet — the board with its drill coordinates. */
+    | 'jig-sheet-1to1'
+    /** E28: the printable cut list per named section (HTML/Markdown). */
+    | 'cut-list'
+    /** E28: the printable assembly checklist (HTML/Markdown). */
+    | 'assembly-checklist';
   fileName: string;
   createdAt: string;
   units: { length: 'mm'; angle: 'degree' };

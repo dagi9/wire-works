@@ -1,4 +1,4 @@
-import type { Crossing } from '../domain/objects';
+import type { Crossing } from '../../../domain/objects';
 
 export interface WeaveOptions {
   widthMm: number;

@@ -175,12 +175,26 @@ export function benchStepsForSection(
   }
 
   // Findings: bought parts that are attached, not made.
+  //
+  // A piece often carries two of the same finding (a pair of ear wires). Two
+  // bench steps that read the same are indistinguishable at the bench, so
+  // every finding names itself: "Ear wire 20 g (2 of 2)".
+  const findingTotals = new Map<string, number>();
   for (const component of components) {
     if (component.type !== 'finding') continue;
+    findingTotals.set(component.findingType, (findingTotals.get(component.findingType) ?? 0) + 1);
+  }
+  const findingSeen = new Map<string, number>();
+  for (const component of components) {
+    if (component.type !== 'finding') continue;
+    const seen = (findingSeen.get(component.findingType) ?? 0) + 1;
+    findingSeen.set(component.findingType, seen);
+    const total = findingTotals.get(component.findingType) ?? 1;
+    const label = total > 1 ? `${component.name} (${seen} of ${total})` : component.name;
     if (component.findingType === 'jump-ring') {
       addStep({
         title: `Close the jump ring`,
-        description: `Open the jump ring sideways with two pliers, slip it through the eye and close it — never twist the ends apart.`,
+        description: `Open the ${label} sideways with two pliers, slip it through the eye and close it — never twist the ends apart.`,
         reason: `A jump ring is a cold mechanical closure: it is opened and closed, never soldered.`,
         subjectId: component.id
       });
@@ -189,7 +203,7 @@ export function benchStepsForSection(
     if (component.findingType === 'earring-hook') {
       addStep({
         title: `Attach the earring hook`,
-        description: `Hang the earring hook on a jump ring and close the ring around the loop of the section.`,
+        description: `Hang the ${label} on a jump ring and close the ring around the loop of the section.`,
         reason: `An earring hook is a purchased finding: it is attached, not formed.`,
         subjectId: component.id
       });
@@ -198,7 +212,7 @@ export function benchStepsForSection(
     if (component.findingType === 'bail') {
       addStep({
         title: `Attach the bail`,
-        description: `Slip the bail over the wire and press it closed with the bail pliers.`,
+        description: `Slip the ${label} over the wire and press it closed with the bail pliers.`,
         reason: `A bail is a purchased finding: it is attached, not formed.`,
         subjectId: component.id
       });
@@ -206,7 +220,7 @@ export function benchStepsForSection(
     }
     addStep({
       title: `Attach the ${component.findingType}`,
-      description: `Attach the ${component.findingType} ${component.name} to the finished section.`,
+      description: `Attach the ${label} to the finished section.`,
       reason: `A finding is a purchased part: it is attached at the bench, not formed on the board.`,
       subjectId: component.id
     });

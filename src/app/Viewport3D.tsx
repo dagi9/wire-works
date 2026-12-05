@@ -6,7 +6,7 @@ import type { RenderedCurve } from './sketchGeometry';
 import { weaveGroupTransform, type RenderedWeave, type RenderedWeaveStrand } from './weaveRendering';
 import { tubeSpecForCurve } from './tubeSpec';
 import { presetCamera, type ViewPreset } from './viewPresets';
-import type { Vec3 } from '../weave/geometry/path3d';
+import type { Vec3 } from '../features/weave/engine/geometry/path3d';
 
 export interface Viewport3DProps {
   curves: RenderedCurve[];

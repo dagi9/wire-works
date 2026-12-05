@@ -14,7 +14,7 @@ import { makeStrandFromSelection } from './makeStrand';
 import { VIEW_PRESETS, type ViewPreset } from './viewPresets';
 import { projectCurves, boundsOfCurves, type RenderedCurve } from './sketchGeometry';
 import { projectWeaves } from './weaveRendering';
-import type { Vec3 } from '../weave/geometry/path3d';
+import type { Vec3 } from '../features/weave/engine/geometry/path3d';
 import { projectComponents } from './componentRendering';
 import { isComponentObject, type ComponentObject } from '../domain/components';
 import { groupObjects, isEntityHidden, isGroupObject } from '../domain/groups';
@@ -26,8 +26,12 @@ import { relationPanel } from './panels/relationPanel';
 import { groupPanel } from './panels/groupPanel';
 import { jigPanel } from './panels/jigPanel';
 import { libraryPanel } from './panels/libraryPanel';
+import { assistantPanel } from './panels/assistantPanel';
+import { useAssistantStore } from './assistantStore';
 import { runMakeability } from '../domain/makeability';
 import { DEFAULT_VIEW } from './canvas/viewTransform';
+import { imagePixelSize, readFileAsDataUrl, underlayRecordFor, underlaySizeMm } from './underlay';
+import type { UnderlayRecord } from '../domain/objects';
 
 registerPanel(componentPanel);
 registerPanel(weavePanel);
@@ -35,6 +39,7 @@ registerPanel(designHealthPanel);
 registerPanel(relationPanel);
 registerPanel(groupPanel);
 registerPanel(libraryPanel);
+registerPanel(assistantPanel);
 registerPanel(jigPanel);
 
 const Viewport3D = React.lazy(() => import('./Viewport3D').then((m) => ({ default: m.Viewport3D })));
@@ -42,7 +47,9 @@ import type { SketchObject } from '../domain/objects';
 import { requiresPhysicalTest } from '../domain/confidence';
 import { massPerMeterPrediction, minimumBendRadiusPrediction, wireCutLengthPrediction } from '../domain/wireMechanics';
 import { createExportManifest } from '../export/manifest';
-import { svgDocumentForProject } from '../export/svg';
+import { svgDocumentForProject, projectJigs, svgJigSheet } from '../export/svg';
+import { cutListHtml } from '../export/cutList';
+import { assemblyChecklistHtml } from '../export/assemblyChecklist';
 import { csvJigSchedule, csvWeaveCutList, stlAsciiFromProject, stepAp242Bytes } from '../export/interchange';
 import { dxfFromProject } from '../export/dxf';
 import { jobManager } from '../platform/jobs';
@@ -129,6 +136,12 @@ export function App() {
   );
   // E24: the named sections of the piece (groups).
   const groups = useMemo(() => groupObjects(project), [project]);
+  // E27: the reference image of the active sketch.
+  const activeSketch = useMemo(
+    () => sketches.find((sketch) => sketch.id === activeSketchId),
+    [sketches, activeSketchId]
+  );
+  const underlay: UnderlayRecord | undefined = activeSketch?.underlay;
   const primaryCurveId = selectedCurveIds[selectedCurveIds.length - 1];
   const selectedCurve: RenderedCurve | undefined = useMemo(
     () => curves.find((c) => c.id === primaryCurveId),
@@ -297,6 +310,49 @@ export function App() {
     setTool('shape');
   };
 
+  // E27: place a reference image under the active sketch.
+  const placeUnderlay = async (file: File) => {
+    if (!activeSketchId) {
+      useAppStore.setState({ status: 'Place an underlay in a sketch — run: sketch <name>' });
+      return;
+    }
+    try {
+      const dataUrl = await readFileAsDataUrl(file);
+      const size = await imagePixelSize(dataUrl);
+      dispatchCommand({
+        type: 'sketch.setUnderlay',
+        projectId: project.id,
+        sketchId: activeSketchId,
+        underlay: underlayRecordFor(dataUrl, size.width, size.height),
+        at: new Date().toISOString()
+      });
+    } catch (error) {
+      useAppStore.setState({ status: `Underlay failed: ${error instanceof Error ? error.message : String(error)}` });
+    }
+  };
+
+  const updateUnderlay = (changes: Partial<UnderlayRecord>) => {
+    if (!underlay || !activeSketchId) return;
+    dispatchCommand({
+      type: 'sketch.setUnderlay',
+      projectId: project.id,
+      sketchId: activeSketchId,
+      underlay: { ...underlay, ...changes },
+      at: new Date().toISOString()
+    });
+  };
+
+  const removeUnderlay = () => {
+    if (!activeSketchId) return;
+    dispatchCommand({
+      type: 'sketch.setUnderlay',
+      projectId: project.id,
+      sketchId: activeSketchId,
+      underlay: null,
+      at: new Date().toISOString()
+    });
+  };
+
   const downloadText = (fileName: string, text: string, type: string) => {
     const blob = new Blob([text], { type });
     const url = URL.createObjectURL(blob);
@@ -305,6 +361,53 @@ export function App() {
     a.download = fileName;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  // E28: the bench outputs. Every file gets its own manifest (invariant I11).
+  const slug = project.name.replace(/\s+/g, '-').toLowerCase();
+  const exportJigSheets = () => {
+    const jigs = projectJigs(project);
+    if (jigs.length === 0) {
+      useAppStore.setState({ status: 'No jig to print — run: jig v2' });
+      return;
+    }
+    for (const jig of jigs) {
+      const fileName = `${slug}-${jig.name.replace(/\s+/g, '-').toLowerCase()}-jig-sheet.svg`;
+      downloadText(fileName, svgJigSheet(project, { jigId: jig.id }), 'image/svg+xml');
+      dispatchCommand({
+        type: 'export.add',
+        projectId: project.id,
+        manifest: createExportManifest('jig-sheet-1to1', fileName, project, {
+          note: '1:1 jig sheet — check the verification bar against the print tolerance'
+        }),
+        at: new Date().toISOString()
+      });
+    }
+    useAppStore.setState({ status: `OK: ${jigs.length} jig sheet(s) exported` });
+  };
+
+  const exportCutList = () => {
+    const fileName = `${slug}-cut-list.html`;
+    downloadText(fileName, cutListHtml(project), 'text/html');
+    dispatchCommand({
+      type: 'export.add',
+      projectId: project.id,
+      manifest: createExportManifest('cut-list', fileName, project, { note: 'Printable cut list per named section' }),
+      at: new Date().toISOString()
+    });
+  };
+
+  const exportAssemblyChecklist = () => {
+    const fileName = `${slug}-assembly-checklist.html`;
+    downloadText(fileName, assemblyChecklistHtml(project), 'text/html');
+    dispatchCommand({
+      type: 'export.add',
+      projectId: project.id,
+      manifest: createExportManifest('assembly-checklist', fileName, project, {
+        note: 'Printable assembly checklist — the derived operation sequence'
+      }),
+      at: new Date().toISOString()
+    });
   };
 
   return (
@@ -332,13 +435,32 @@ export function App() {
           Export SVG 1:1
         </button>
         <button
+          onClick={exportJigSheets}
+          title="Print the jig board 1:1: the outline, every drill coordinate, the numbered peg map and the operation summary"
+        >
+          Export jig sheet
+        </button>
+        <button
+          onClick={exportCutList}
+          title="The printable cut list: how much wire every named section needs"
+        >
+          Export cut list
+        </button>
+        <button
+          onClick={exportAssemblyChecklist}
+          title="The printable assembly checklist: the order of the work and the tools"
+        >
+          Export checklist
+        </button>
+        <button
           onClick={() => {
-            const fileName = `${project.name.replace(/\s+/g, '-').toLowerCase()}-jig-schedule.csv`;
+            const fileName = `${slug}-jig-schedule.csv`;
             downloadText(fileName, csvJigSchedule(project), 'text/csv');
             dispatchCommand({ type: 'export.add', projectId: project.id, manifest: createExportManifest('csv', fileName, project), at: new Date().toISOString() });
           }}
+          title="The peg schedule as CSV — for machines and interchange, not for the bench"
         >
-          Export CSV
+          Export peg CSV
         </button>
         <button
           onClick={() => {
@@ -440,7 +562,8 @@ export function App() {
               dispatchCommand,
               findings,
               selectEntity,
-              setSelection
+              setSelection,
+              underlay
             };
             if (panel.isVisible && !panel.isVisible(panelContext)) return null;
             const content = panel.render(panelContext);
@@ -574,6 +697,13 @@ export function App() {
               <>
                 <button className={tool === 'select' ? 'active' : ''} title="Select (V)" onClick={() => setTool('select')}>Select</button>
                 <button className={tool === 'pen' ? 'active' : ''} title="Pen (P)" onClick={() => setTool('pen')}>Pen</button>
+                <button
+                  className={tool === 'stroke' ? 'active' : ''}
+                  title="Freehand: drag a gesture, it becomes a smooth editable curve (F)"
+                  onClick={() => setTool('stroke')}
+                >
+                  Freehand
+                </button>
                 <button className={tool === 'pan' ? 'active' : ''} title="Pan (H or Space)" onClick={() => setTool('pan')}>Pan</button>
                 <button className={tool === 'knife' ? 'active' : ''} title="Knife: click a curve to split it at that point (K)" onClick={() => setTool('knife')}>Knife</button>
                 <button className={tool === 'shape' && shapeKind === 'rect' ? 'active' : ''} title="Rectangle: drag corner-to-corner (R)" onClick={() => pickShape('rect')}>Rect</button>
@@ -597,6 +727,67 @@ export function App() {
                 >
                   Fit
                 </button>
+                {/* E27: the reference image under the sketch, with its scale. */}
+                <span className="toolbar-separator" />
+                <label className="row" style={{ margin: 0 }} title="Place a reference image (a photo or a drawing) under the sketch">
+                  <span style={{ color: 'var(--muted)' }}>Underlay</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    data-testid="underlay-file"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) void placeUnderlay(file);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+                {underlay && (
+                  <>
+                    <label className="row" style={{ margin: 0 }} title="Millimetres per pixel of the picture">
+                      <span style={{ color: 'var(--muted)' }}>mm/px</span>
+                      <input
+                        className="mono"
+                        style={{ width: 70 }}
+                        aria-label="Underlay millimetres per pixel"
+                        data-testid="underlay-scale"
+                        value={String(underlay.mmPerPx)}
+                        onChange={(e) => {
+                          const value = Number(e.target.value);
+                          if (Number.isFinite(value) && value > 0) updateUnderlay({ mmPerPx: value });
+                        }}
+                      />
+                    </label>
+                    <label className="row" style={{ margin: 0 }} title="How strongly the picture shows through">
+                      <span style={{ color: 'var(--muted)' }}>Opacity</span>
+                      <input
+                        className="mono"
+                        style={{ width: 60 }}
+                        aria-label="Underlay opacity"
+                        data-testid="underlay-opacity"
+                        value={String(underlay.opacity)}
+                        onChange={(e) => {
+                          const value = Number(e.target.value);
+                          if (Number.isFinite(value) && value >= 0 && value <= 1) updateUnderlay({ opacity: value });
+                        }}
+                      />
+                    </label>
+                    <span className="mono" style={{ color: 'var(--muted)' }}>
+                      {underlaySizeMm(underlay).widthMm.toFixed(0)}×{underlaySizeMm(underlay).heightMm.toFixed(0)} mm
+                    </span>
+                    <button
+                      className={underlay.locked ? 'active' : ''}
+                      title="Lock the picture so it stays a fixed reference"
+                      data-testid="underlay-lock"
+                      onClick={() => updateUnderlay({ locked: !underlay.locked })}
+                    >
+                      {underlay.locked ? 'Locked' : 'Lock'}
+                    </button>
+                    <button title="Take the reference picture away" data-testid="underlay-remove" onClick={removeUnderlay}>
+                      Underlay ×
+                    </button>
+                  </>
+                )}
               </>
             )}
             {viewMode === '3d' && (
@@ -634,6 +825,7 @@ export function App() {
             <button className={viewMode === '2d' ? 'active' : ''} onClick={() => setViewMode('2d')}>2D</button>
             <button className={viewMode === '3d' ? 'active' : ''} onClick={() => setViewMode('3d')}>3D</button>
             <button title="Open the embedded guide and manufacturing walkthrough" onClick={() => openHelp('quick-start')}>Guide</button>
+            <button title="Ask the bench assistant (MiniMax) — it knows the app and the workshop" onClick={() => useAssistantStore.getState().toggleWide()}>Assistant</button>
             <button title="Keyboard shortcuts (?)" onClick={() => openHelp('shortcuts')}>?</button>
           </div>
           {viewMode === '2d' ? (
@@ -642,6 +834,7 @@ export function App() {
               components={components}
               weaves={weaves}
               findings={findings}
+              underlay={underlay}
               onOpenGuide={() => openHelp('quick-start')}
             />
           ) : (
@@ -700,7 +893,8 @@ export function App() {
               dispatchCommand,
               findings,
               selectEntity,
-              setSelection
+              setSelection,
+              underlay
             };
             if (panel.isVisible && !panel.isVisible(panelContext)) return null;
             const content = panel.render(panelContext);

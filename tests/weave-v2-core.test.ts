@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { compileDraft } from '../src/weave/draft/compile';
-import { draftFromMatrix } from '../src/weave/draft/fromMatrix';
-import { formatDraft, parseDraft } from '../src/weave/draft/parse';
-import { checkMatrix, countTransitions, isMirrored, isPointSymmetric } from '../src/weave/matrix/rules';
-import { cellAt, matrixEquals, type InterlaceMatrix } from '../src/weave/matrix/types';
+import { compileDraft } from '../src/features/weave/engine/draft/compile';
+import { draftFromMatrix } from '../src/features/weave/engine/draft/fromMatrix';
+import { formatDraft, parseDraft } from '../src/features/weave/engine/draft/parse';
+import { checkMatrix, countTransitions, isMirrored, isPointSymmetric } from '../src/features/weave/engine/matrix/rules';
+import { cellAt, matrixEquals, type InterlaceMatrix } from '../src/features/weave/engine/matrix/types';
 import {
   BASKET_PATTERN,
   PLAIN_PATTERN,
@@ -12,8 +12,8 @@ import {
   TWILL_3_1_PATTERN,
   expandMatrix,
   findPattern
-} from '../src/weave/patterns/library';
-import { createRng, generateRandomPattern } from '../src/weave/patterns/random';
+} from '../src/features/weave/engine/patterns/library';
+import { createRng, generateRandomPattern } from '../src/features/weave/engine/patterns/random';
 
 function upEnds(matrix: InterlaceMatrix, pick: number): number[] {
   const ends: number[] = [];
