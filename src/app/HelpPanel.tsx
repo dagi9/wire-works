@@ -144,12 +144,12 @@ export function HelpPanel({ initialTab = 'quick-start', onClose, onLoadExample }
   );
 
   return (
-    <div className="help-overlay" role="dialog" aria-modal="true" aria-label="Wire Works guide" onClick={onClose}>
+    <div className="help-overlay" role="dialog" aria-modal="true" aria-label="koko wire works guide" onClick={onClose}>
       <div className="help-panel" onClick={(event) => event.stopPropagation()}>
         <div className="help-head">
           <div>
             <div className="help-kicker">Embedded guide</div>
-            <h2>Learn Wire Works in five minutes</h2>
+            <h2>Learn koko wire works in five minutes</h2>
           </div>
           <button ref={closeRef} type="button" className="help-close" onClick={onClose} aria-label="Close guide">Close</button>
         </div>

@@ -413,7 +413,7 @@ export interface FindingDefaultSize {
   holeDiameterMm?: number;
 }
 
-/** Catalogue defaults for the purchased findings Wire Works ships with (mm). */
+/** Catalogue defaults for the purchased findings koko wire works ships with (mm). */
 export function findingDefaultSizeMm(findingType: FindingType): FindingDefaultSize {
   switch (findingType) {
     case 'earring-hook':

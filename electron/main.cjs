@@ -4,6 +4,10 @@ const { existsSync, readFileSync, writeFileSync } = require('node:fs');
 const { autoUpdater } = require('electron-updater');
 
 const UPDATE_CHANNEL = 'wire-works:update-state';
+const STARTUP_PROGRESS_CHANNEL = 'wireworks:startup-progress';
+const STARTUP_READY_CHANNEL = 'wireworks:startup-ready';
+const STARTUP_MINIMUM_MS = 1_000;
+const STARTUP_FAIL_SAFE_MS = 13_000;
 const LIBRARY_FILE = 'library.json';
 const AI_SETTINGS_FILE = 'ai-settings.json';
 const DEFAULT_AI_SETTINGS = {
@@ -13,9 +17,40 @@ const DEFAULT_AI_SETTINGS = {
   confirmActions: true
 };
 const isDev = !app.isPackaged && !!process.env.ELECTRON_START_URL;
+// Development/test hook: an isolated profile lets a second koko build run
+// beside an installed Wire Works build without touching the maker's data.
+if (process.env.KOKO_USER_DATA) {
+  app.setPath('userData', path.resolve(process.env.KOKO_USER_DATA));
+}
 let mainWindow;
+let splashWindow;
 let updateState = { status: 'idle' };
 let downloadedUpdate = false;
+let splashStatus = 'Opening your workbench…';
+// The splash document is ready once it has finished loading. Electron reports
+// `isLoading() === true` even during `did-finish-load`, so the readiness of
+// the splash is tracked here instead.
+let splashReady = false;
+let launchState = createLaunchState();
+
+function createLaunchState() {
+  return {
+    startedAt: Date.now(),
+    rendererReady: false,
+    paintReady: false,
+    revealed: false,
+    loadFailed: false,
+    minimumTimer: undefined,
+    failSafeTimer: undefined
+  };
+}
+
+function clearLaunchTimers() {
+  if (launchState.minimumTimer) clearTimeout(launchState.minimumTimer);
+  if (launchState.failSafeTimer) clearTimeout(launchState.failSafeTimer);
+  launchState.minimumTimer = undefined;
+  launchState.failSafeTimer = undefined;
+}
 
 /** The file that holds the maker's own library entries. */
 function libraryPath() {
@@ -150,7 +185,7 @@ function configureAutoUpdater() {
   });
   autoUpdater.on('update-not-available', (info) => {
     downloadedUpdate = false;
-    publishUpdateState({ status: 'up-to-date', version: info?.version, message: 'Wire Works CAD is up to date' });
+    publishUpdateState({ status: 'up-to-date', version: info?.version, message: 'koko wire works is up to date' });
   });
   autoUpdater.on('download-progress', (progress) => {
     publishUpdateState({
@@ -173,29 +208,165 @@ function configureAutoUpdater() {
   });
 
   const check = () => {
-    autoUpdater.checkForUpdates().catch((error) => {
-      publishUpdateState({
-        status: 'error',
-        message: error instanceof Error ? error.message : String(error)
+    // Updates run beside startup; a slow or rejected check never holds the launch.
+    void Promise.resolve()
+      .then(() => autoUpdater.checkForUpdates())
+      .catch((error) => {
+        publishUpdateState({
+          status: 'error',
+          message: error instanceof Error ? error.message : String(error)
+        });
       });
-    });
   };
   const timer = setTimeout(check, 2_500);
   timer.unref?.();
 }
 
+/** Push the current status line into the splash document. */
+function paintSplashStatus() {
+  const splash = splashWindow;
+  if (!splashReady || !splash || splash.isDestroyed() || splash.webContents.isDestroyed()) return;
+  const text = JSON.stringify(splashStatus);
+  void splash.webContents
+    .executeJavaScript(`(() => { const status = document.getElementById('startup-status'); if (status) status.textContent = ${text}; })()`)
+    .catch(() => {
+      // A closing splash must never create an unhandled rejection.
+    });
+}
+
+function updateSplashStatus(message) {
+  splashStatus = String(message).slice(0, 240);
+  paintSplashStatus();
+}
+
+function createSplashWindow() {
+  const splash = new BrowserWindow({
+    width: 480,
+    height: 520,
+    show: true,
+    frame: false,
+    resizable: false,
+    maximizable: false,
+    minimizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    title: 'koko wire works',
+    backgroundColor: '#080a0b',
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
+    }
+  });
+  splashWindow = splash;
+  splash.center();
+
+  splash.on('closed', () => {
+    if (splashWindow === splash) splashWindow = undefined;
+    splashReady = false;
+  });
+  splash.webContents.on('did-finish-load', () => {
+    // The document exists now: the status line can be written into it.
+    if (splashWindow === splash && !splash.isDestroyed()) {
+      splashReady = true;
+      paintSplashStatus();
+    }
+  });
+  splash.webContents.on('did-fail-load', (_event, errorCode, errorDescription, _url, isMainFrame) => {
+    if (errorCode === -3 || !isMainFrame) return;
+    console.error(`[koko startup] Splash load failed: ${errorDescription} (${errorCode})`);
+    if (!splash.isDestroyed()) splash.close();
+  });
+
+  const onLoadError = (error) => {
+    console.error('[koko startup] Splash load failed', error);
+    if (!splash.isDestroyed()) splash.close();
+  };
+  if (isDev) {
+    const startUrl = process.env.ELECTRON_START_URL || 'http://127.0.0.1:5173';
+    void splash.loadURL(`${startUrl.replace(/\/+$/, '')}/splash.html`).catch(onLoadError);
+  } else {
+    void splash.loadFile(path.join(__dirname, '..', 'dist', 'splash.html')).catch(onLoadError);
+  }
+}
+
+function showMainWindow(window) {
+  if (mainWindow !== window || window.isDestroyed()) return;
+  if (window.isMinimized()) window.restore();
+  window.show();
+  window.focus();
+}
+
+function revealMainWindow(window) {
+  if (mainWindow !== window || window.isDestroyed() || launchState.revealed) return;
+  launchState.revealed = true;
+  clearLaunchTimers();
+
+  // Wait for the splash's closed event so the two windows never flash together.
+  const splash = splashWindow;
+  if (splash && !splash.isDestroyed()) {
+    splash.once('closed', () => showMainWindow(window));
+    splash.close();
+  } else {
+    showMainWindow(window);
+  }
+}
+
+function revealMainWindowWhenReady(window) {
+  if (
+    mainWindow !== window ||
+    window.isDestroyed() ||
+    launchState.revealed ||
+    !launchState.rendererReady ||
+    !launchState.paintReady
+  ) {
+    return;
+  }
+
+  const remaining = Math.max(0, STARTUP_MINIMUM_MS - (Date.now() - launchState.startedAt));
+  if (remaining > 0) {
+    if (launchState.minimumTimer) return;
+    launchState.minimumTimer = setTimeout(() => {
+      launchState.minimumTimer = undefined;
+      revealMainWindowWhenReady(window);
+    }, remaining);
+    launchState.minimumTimer.unref?.();
+    return;
+  }
+  revealMainWindow(window);
+}
+
+function mainLoadFailurePage() {
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>koko wire works</title></head><body style="margin:0;background:#080a0b;color:#f3f5f4;font:16px system-ui;display:grid;place-items:center;min-height:100vh"><main style="max-width:560px;padding:48px"><h1>koko wire works</h1><p style="color:#a6afac;line-height:1.6">The workbench could not be loaded. Check that the development server or production build is available, then restart the app.</p></main></body></html>`;
+  return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
+}
+
+function handleMainLoadFailure(window, error) {
+  if (mainWindow !== window || window.isDestroyed() || launchState.loadFailed) return;
+  launchState.loadFailed = true;
+  console.error('[koko startup] Main window load failed', error);
+  updateSplashStatus('Opening recovery information…');
+
+  // Do not leave a hidden or blank window waiting forever for a failed renderer.
+  launchState.rendererReady = true;
+  launchState.paintReady = true;
+  void window.loadURL(mainLoadFailurePage()).catch((loadError) => {
+    console.error('[koko startup] Recovery page load failed', loadError);
+  });
+  revealMainWindowWhenReady(window);
+}
+
 function createWindow() {
   const indexFile = path.join(__dirname, '..', 'dist', 'index.html');
   const icon = path.join(__dirname, '..', 'build', 'icon.ico');
-
-  mainWindow = new BrowserWindow({
+  const window = new BrowserWindow({
     width: 1540,
     height: 960,
     minWidth: 1040,
     minHeight: 700,
     show: false,
-    title: 'Wire Works CAD',
-    backgroundColor: '#101216',
+    title: 'koko wire works',
+    backgroundColor: '#080a0b',
     icon,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -204,22 +375,61 @@ function createWindow() {
       sandbox: false
     }
   });
+  mainWindow = window;
 
-  mainWindow.once('ready-to-show', () => mainWindow.show());
+  window.once('ready-to-show', () => {
+    if (mainWindow !== window) return;
+    launchState.paintReady = true;
+    revealMainWindowWhenReady(window);
+  });
+  window.on('closed', () => {
+    if (mainWindow !== window) return;
+    mainWindow = undefined;
+    clearLaunchTimers();
+    const splash = splashWindow;
+    splashWindow = undefined;
+    if (splash && !splash.isDestroyed()) splash.close();
+  });
 
-  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  mainWindow.webContents.on('will-navigate', (event, url) => {
-    const dev = isDev && url.startsWith(process.env.ELECTRON_START_URL || 'http://127.1:5173');
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  window.webContents.on('will-navigate', (event, url) => {
+    const dev = isDev && url.startsWith(process.env.ELECTRON_START_URL || 'http://127.0.0.1:5173');
     if (!dev) event.preventDefault();
+  });
+  window.webContents.on('did-fail-load', (_event, errorCode, errorDescription, _url, isMainFrame) => {
+    if (errorCode === -3 || !isMainFrame) return;
+    handleMainLoadFailure(window, `${errorDescription} (${errorCode})`);
+  });
+  window.webContents.on('render-process-gone', (_event, details) => {
+    handleMainLoadFailure(window, `Renderer exited: ${details.reason}`);
   });
 
   if (isDev) {
-    mainWindow.loadURL(process.env.ELECTRON_START_URL || 'http://127.1:5173');
+    void window
+      .loadURL(process.env.ELECTRON_START_URL || 'http://127.0.0.1:5173')
+      .catch((error) => handleMainLoadFailure(window, error));
   } else if (existsSync(indexFile)) {
-    mainWindow.loadFile(indexFile);
+    void window.loadFile(indexFile).catch((error) => handleMainLoadFailure(window, error));
   } else {
-    mainWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent('<h1>Wire Works CAD build missing</h1><p>Run npm run dist:local instead of launching the app from source.</p>')}`);
+    handleMainLoadFailure(window, new Error('The production build is missing.'));
   }
+
+  launchState.failSafeTimer = setTimeout(() => {
+    if (mainWindow !== window || window.isDestroyed() || launchState.revealed) return;
+    console.error('[koko startup] Renderer readiness timed out; opening the available workbench.');
+    updateSplashStatus('Opening the available workbench…');
+    revealMainWindow(window);
+  }, STARTUP_FAIL_SAFE_MS);
+  launchState.failSafeTimer.unref?.();
+}
+
+function launchWindows() {
+  clearLaunchTimers();
+  launchState = createLaunchState();
+  splashStatus = 'Opening your workbench…';
+  createSplashWindow();
+  // Both loads start together; neither load is awaited by the main process.
+  createWindow();
 }
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
@@ -227,14 +437,30 @@ if (!gotSingleInstanceLock) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.focus();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      // A second launch must not bypass the splash's readiness/minimum delay.
+      if (mainWindow.isVisible()) showMainWindow(mainWindow);
+      else revealMainWindowWhenReady(mainWindow);
+    } else if (app.isReady() && BrowserWindow.getAllWindows().length === 0) {
+      launchWindows();
     }
   });
 
+  ipcMain.on(STARTUP_PROGRESS_CHANNEL, (event, progress) => {
+    if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return;
+    if (progress && typeof progress.message === 'string') updateSplashStatus(progress.message);
+  });
+
+  ipcMain.on(STARTUP_READY_CHANNEL, (event) => {
+    const window = mainWindow;
+    if (!window || window.isDestroyed() || event.sender !== window.webContents || launchState.revealed) return;
+    launchState.rendererReady = true;
+    updateSplashStatus('Your workbench is ready');
+    revealMainWindowWhenReady(window);
+  });
+
   ipcMain.handle('app:info', () => ({
-    name: app.getName(),
+    name: 'koko wire works',
     version: app.getVersion(),
     isPackaged: app.isPackaged,
     updateState
@@ -321,7 +547,8 @@ if (!gotSingleInstanceLock) {
     session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
       callback(permission === 'clipboard-read' || permission === 'clipboard-sanitized-write');
     });
-    createWindow();
+    launchWindows();
+    // configureAutoUpdater schedules its own non-blocking check.
     configureAutoUpdater();
   });
 
@@ -330,6 +557,11 @@ if (!gotSingleInstanceLock) {
   });
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    if (BrowserWindow.getAllWindows().length === 0) {
+      launchWindows();
+    } else if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isVisible()) showMainWindow(mainWindow);
+      else revealMainWindowWhenReady(mainWindow);
+    }
   });
 }

@@ -1398,6 +1398,11 @@ export const weavePanel: PanelDefinition = {
   id: 'weave',
   region: 'inspector',
   order: 10,
-  isVisible: () => featureEnabled('weaveGenerator'),
+  // The weave inspector is a working surface, not a permanent form: it appears
+  // when the piece has a weave or the maker has selected one.
+  isVisible: (ctx) =>
+    featureEnabled('weaveGenerator') &&
+    (ctx.selectedIds.some((id) => ctx.project.objects[id]?.type === 'weave') ||
+      Object.values(ctx.project.objects).some((object) => object?.type === 'weave')),
   render: (ctx) => <WeavePanel ctx={ctx} />
 };

@@ -113,7 +113,7 @@ export function isAssistantTool(name: string): name is AssistantToolName {
 }
 
 /** The command reference of the app — the text of `list_commands`. */
-export const COMMAND_REFERENCE = `The command line of Wire Works CAD (every verb below is what the app accepts):
+export const COMMAND_REFERENCE = `The command line of koko wire works (every verb below is what the app accepts):
 
 - name <name> — rename the project
 - tol modelling|fabrication|print <mm> — set a tolerance

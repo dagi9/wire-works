@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>koko wire works</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --koko-black: #050707;
+        --koko-teal: #3fc2b2;
+        --koko-pink: #ed6e88;
+        --koko-text: #f2f5f3;
+        --koko-muted: #97a7a2;
+      }
+      * { box-sizing: border-box; }
+      html, body { height: 100%; margin: 0; }
+      body {
+        display: grid;
+        place-items: center;
+        background: var(--koko-black);
+        color: var(--koko-text);
+        font: 13px/1.5 Inter, "Segoe UI", system-ui, sans-serif;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+      .splash { display: flex; flex-direction: column; align-items: center; gap: 18px; padding: 32px; }
+      .hero {
+        width: min(560px, 74vw);
+        border-radius: 18px;
+        box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55);
+      }
+      .wordmark { display: flex; align-items: baseline; gap: 9px; font-size: 22px; letter-spacing: 0.01em; }
+      .wordmark .first { color: var(--koko-pink); font-weight: 700; }
+      .wordmark .rest { color: var(--koko-text); font-weight: 600; }
+      .status-row { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+      .activity {
+        width: 16px; height: 16px; border-radius: 50%;
+        border: 2px solid rgba(63, 194, 178, 0.25);
+        border-top-color: var(--koko-teal);
+        animation: koko-spin 0.9s linear infinite;
+      }
+      .status { color: var(--koko-muted); font-size: 12px; }
+      .tag { color: var(--koko-muted); font-size: 10px; letter-spacing: 0.18em; text-transform: uppercase; margin-top: 4px; }
+      @keyframes koko-spin { to { transform: rotate(360deg); } }
+      @media (prefers-reduced-motion: reduce) { .activity { animation-duration: 2.4s; } }
+    </style>
+  </head>
+  <body>
+    <main class="splash" aria-live="polite">
+      <img class="hero" src="./brand/koko-main-logo.png" alt="koko wire works" />
+      <div class="wordmark">koko <span>wire works</span></div>
+      <div class="status-row">
+        <span class="activity" aria-hidden="true"></span>
+        <span class="status" id="startup-status">Starting koko wire works</span>
+      </div>
+      <div class="tag">cold-connected jewellery CAD</div>
+    </main>
+    <script>
+      // The main process keeps this line current through executeJavaScript.
+      const status = document.getElementById('startup-status');
+      if (status) status.textContent = 'Starting koko wire works';
+    </script>
+  </body>
+</html>

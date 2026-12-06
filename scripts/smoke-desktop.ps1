@@ -1,6 +1,6 @@
 param()
 
-$exe = Join-Path $PSScriptRoot '..\release\win-unpacked\Wire Works CAD.exe'
+$exe = Join-Path $PSScriptRoot '..\release\win-unpacked\koko wire works.exe'
 if (-not (Test-Path $exe)) { throw "Packaged executable not found: $exe" }
 $log = Join-Path $env:TEMP 'wire-works-desktop-smoke.log'
 $errorLog = Join-Path $env:TEMP 'wire-works-desktop-smoke.err'

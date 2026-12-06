@@ -1,6 +1,6 @@
-# The workflow of Wire Works CAD
+# The workflow of koko wire works
 
-Wire Works CAD is a production assistant for a **cold-connected wire jewellery**
+koko wire works is a production assistant for a **cold-connected wire jewellery**
 maker: copper or silver wire, stones, beads, resin and bought findings. The app
 does not decide what to make — it helps the maker make one thing well, and it
 refuses to pretend that a number is measured when it is only predicted.

@@ -1,6 +1,8 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 const updateChannel = 'wire-works:update-state';
+const startupProgressChannel = 'wireworks:startup-progress';
+const startupReadyChannel = 'wireworks:startup-ready';
 
 contextBridge.exposeInMainWorld('wireworks', {
   getAppInfo: () => ipcRenderer.invoke('app:info'),
@@ -28,5 +30,13 @@ contextBridge.exposeInMainWorld('wireworks', {
     loadSettings: () => ipcRenderer.invoke('wireworks:ai-settings-load'),
     saveSettings: (payload) => ipcRenderer.invoke('wireworks:ai-settings-save', payload),
     chat: (payload) => ipcRenderer.invoke('wireworks:ai-chat', payload)
+  },
+  /**
+   * koko: the launch bridge. While the native splash is up, the renderer
+   * reports each warm-up stage and then says it is ready.
+   */
+  startup: {
+    reportProgress: (progress) => ipcRenderer.send('wireworks:startup-progress', progress),
+    reportReady: () => ipcRenderer.send('wireworks:startup-ready')
   }
 });

@@ -133,7 +133,7 @@ describe('E29 — the knowledge of the app', () => {
 describe('E29 — the system prompt', () => {
   it('says who the assistant is, the rules and the state of the app', () => {
     const prompt = buildSystemPrompt('KNOWLEDGE-TEXT', 'CONTEXT-TEXT');
-    expect(prompt).toContain('bench assistant of Wire Works CAD');
+    expect(prompt).toContain('bench assistant of koko wire works');
     expect(prompt).toContain('Millimetres and degrees');
     expect(prompt).toContain('KNOWLEDGE-TEXT');
     expect(prompt).toContain('CONTEXT-TEXT');

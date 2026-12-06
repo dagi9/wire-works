@@ -13,6 +13,7 @@ import {
 import { RECIPES, recipeById } from '../domain/recipes';
 import { isComponentObject, type BeadObject, type FindingObject, type StoneObject } from '../domain/components';
 import { loadPersistedLibrary, savePersistedLibrary } from './libraryStore';
+import { isLibraryHydrated } from './startup';
 
 /**
  * E26 — the component library and the technique toolbox.
@@ -96,11 +97,13 @@ export function LibraryPanel({ project, selectedIds, dispatchCommand }: LibraryP
     [entries, search, tag]
   );
 
-  // The library of the machine is restored once, when the panel opens.
+  // The library of the machine is restored once, when the panel opens. The
+  // launch warm-up does it first; the panel only picks up a library that was
+  // never restored (a deep link, a test or an older shell).
   useEffect(() => {
     if (restored) return;
     setRestored(true);
-    if (userEntries.length > 0) return;
+    if (userEntries.length > 0 || isLibraryHydrated()) return;
     void loadPersistedLibrary().then((saved) => {
       for (const entry of saved) {
         if (project.library?.[entry.id]) continue;
@@ -122,8 +125,11 @@ export function LibraryPanel({ project, selectedIds, dispatchCommand }: LibraryP
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [restored]);
 
-  // Every change of the document library is written to the machine.
+  // Every change of the document library is written to the machine — but only
+  // after the persisted library has been restored, so a slow desktop launch
+  // never writes an empty library over the maker's saved entries.
   useEffect(() => {
+    if (!isLibraryHydrated()) return;
     void savePersistedLibrary(userEntries);
   }, [userEntries]);
 

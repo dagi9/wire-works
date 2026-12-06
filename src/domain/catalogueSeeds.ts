@@ -95,7 +95,7 @@ export const WIRE_GAUGE_DIAMETER_MM: Readonly<Record<string, number>> = Object.f
   WIRE_GAUGE_SPECS.map((spec) => [spec.gauge, spec.diameterMm])
 );
 
-/** The gauges Wire Works offers in the built-in catalogue (the jewellery working range). */
+/** The gauges koko wire works offers in the built-in catalogue (the jewellery working range). */
 export const JEWELLERY_GAUGE_LABELS: readonly string[] = [
   '28',
   '26',

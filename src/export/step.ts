@@ -251,8 +251,8 @@ export function stepBytes(project: Project): string {
   const header = [
     'ISO-10303-21;',
     'HEADER;',
-    `FILE_DESCRIPTION((${stepString(`Wire Works CAD — ${project.name}`)}),'2;1');`,
-    `FILE_NAME(${stepString(`${project.name.replace(/\s+/g, '-').toLowerCase()}.step`)},${stepString(stamp)},(${stepString('Wire Works CAD')}),(${stepString('Wire Works')}),${stepString('Wire Works CAD')},${stepString('Wire Works CAD')},${stepString('')});`,
+    `FILE_DESCRIPTION((${stepString(`koko wire works — ${project.name}`)}),'2;1');`,
+    `FILE_NAME(${stepString(`${project.name.replace(/\s+/g, '-').toLowerCase()}.step`)},${stepString(stamp)},(${stepString('koko wire works')}),(${stepString('koko wire works')}),${stepString('koko wire works')},${stepString('koko wire works')},${stepString('')});`,
     "FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 3 1 1 1 }'));",
     'ENDSEC;',
     'DATA;'

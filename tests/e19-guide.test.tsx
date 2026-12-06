@@ -44,7 +44,7 @@ describe('HelpPanel', () => {
     const onLoadExample = vi.fn();
     render(<HelpPanel initialTab="quick-start" onClose={() => undefined} onLoadExample={onLoadExample} />);
 
-    expect(screen.getByRole('dialog', { name: 'Wire Works guide' })).toBeTruthy();
+    expect(screen.getByRole('dialog', { name: 'koko wire works guide' })).toBeTruthy();
     expect(screen.getByText('1. Give the piece a named sketch')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Next →' }));
     expect(screen.getByText('2. Draw the profile')).toBeTruthy();

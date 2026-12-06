@@ -12,11 +12,24 @@ export interface DesktopAppInfo {
   updateState: DesktopUpdateState;
 }
 
+export interface DesktopStartupProgress {
+  stage: 'starting' | 'library' | 'assistant' | 'geometry' | 'ready';
+  message: string;
+}
+
+/** Optional so a browser, an older preload, or a test double needs no startup API. */
+export interface DesktopStartupBridge {
+  reportProgress?(progress: DesktopStartupProgress): void | Promise<void>;
+  reportReady?(): void | Promise<void>;
+}
+
 export interface DesktopBridge {
   getAppInfo(): Promise<DesktopAppInfo>;
   checkForUpdates(): Promise<{ ok: boolean; message?: string }>;
   installUpdate(): Promise<{ ok: boolean; message?: string }>;
   onUpdateState(listener: (state: DesktopUpdateState) => void): () => void;
+  /** Native launch progress and the renderer's warmed-and-ready signal. */
+  startup?: DesktopStartupBridge;
   /** E26: the library of the maker, kept in the user-data folder. */
   library?: DesktopLibraryBridge;
   /** E29: the bench assistant (MiniMax). The key stays in the main process. */
@@ -64,5 +77,5 @@ declare global {
 }
 
 export function getDesktopBridge(): DesktopBridge | undefined {
-  return window.wireworks;
+  return typeof window === 'undefined' ? undefined : window.wireworks;
 }

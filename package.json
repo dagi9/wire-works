@@ -2,7 +2,7 @@
   "name": "wire-works-cad",
   "version": "1.0.0",
   "private": true,
-  "description": "Production CAD foundation for cold-connected copper wire jewellery",
+  "description": "koko wire works production CAD foundation for cold-connected copper wire jewellery",
   "author": "dagi9",
   "type": "module",
   "main": "electron/main.cjs",

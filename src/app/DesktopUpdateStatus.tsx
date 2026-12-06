@@ -38,7 +38,7 @@ export function DesktopUpdateStatus() {
           : 'Auto-update on';
 
   return (
-    <span className="desktop-update" title={state.message ?? 'Wire Works desktop updates'}>
+    <span className="desktop-update" title={state.message ?? 'koko wire works desktop updates'}>
       <span className="mono">v{appVersion ?? '…'}</span>
       <button type="button" onClick={() => void bridge.checkForUpdates()}>{statusLabel}</button>
       {ready && <button type="button" className="update-ready" onClick={() => void bridge.installUpdate()}>Restart & update</button>}

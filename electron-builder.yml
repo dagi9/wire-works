@@ -1,5 +1,5 @@
 appId: com.dagi9.wireworks
-productName: Wire Works CAD
+productName: koko wire works
 copyright: Copyright (c) 2026 dagi9
 
 files:
@@ -30,10 +30,10 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: always
   createStartMenuShortcut: true
-  shortcutName: Wire Works CAD
+  shortcutName: koko wire works
   runAfterFinish: true
   deleteAppDataOnUninstall: false
-  artifactName: Wire-Works-CAD-Setup-${version}-${arch}.${ext}
+  artifactName: koko-wire-works-Setup-${version}-${arch}.${ext}
 
 publish:
   provider: github

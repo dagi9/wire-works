@@ -1,4 +1,4 @@
-# E6 gate â€” wire-wrapped weave generator core
+# E6 gate — wire-wrapped weave generator core
 
 Status: **PASS for the 2D weave core**
 

@@ -1,4 +1,4 @@
-# Wire Works CAD — Production Build
+# koko wire works — Production Build
 
 This repository is the clean production implementation. The earlier browser prototype is preserved under `reference/prototype/` and is not part of the build.
 
@@ -36,6 +36,7 @@ This repository is the clean production implementation. The earlier browser prot
 - **Weave engine PASS** — the weave generator rebuilt as a real woven-wire-mechanics engine: base (foundation) wires plus a weaving wire with true 3D over/under, clearance and bend rules that refuse an impossible weave and say what to change, base wires that bow apart for the dive, weaving-draft notation (numbers and letters) with a live preview, a named pattern library and a seeded random generator, a parametric recipe plus a hand-made override layer (flip a crossing, drag a crossing, drag a base wire, add or remove a row or column, draw a wire on top), a dedicated Weave panel and command line, assembly instructions and a cut list, a bench-measurable prediction and a physical test that earns `ManufacturingValidated`, plus a twisted cord and a whip-stitch from the same engine: `docs/weave-techniques-gate.md`
 - **Weave smart object PASS** — a woven panel is one object in the project, like a smart object in a picture: it moves and turns as a whole (a rigid placement around its own centre — a scale would change the length of every wire, so the size stays a recipe), and *Edit contents in 3D* opens the panel in its own space where every wire can be grabbed: the gizmo moves a whole wire, yellow handles pull one spot of it. The hand-made edits are deltas in the override layer, so they survive a change of the recipe, are undone by *Reset hand edits*, keep their wire when a base wire is removed and are counted in the cut list — with the advisory that a hand-shaped wire is no longer guaranteed by the solver: `docs/weave-smart-object-gate.md`
 - **E29 PASS** — the bench assistant inside the app: **MiniMax M3.1 Flash** grounded in a knowledge base that ships with the build (ten curated documents: the workflow, the command line, the numbers of the workshop, the techniques, the smart jig and the bench, the eleven checks, the tips and tricks of the bench, the troubleshooting, the map of the app and the limits of the assistant) and retrieved per question, the live document read as context, **four tools** (`run_command`, `inspect_document`, `look_up_knowledge`, `list_commands`), a step budget, an **approval before every command** (the exact command line is shown; a dismissed command never runs), every action a **command in the log** (undoable, replayable), the API key **outside the document** (in the desktop build it stays in the main process and the model call is proxied through it), the Assistant panel (panel registry) with a wide overlay over the canvas and a settings drawer: `docs/e29-assistant-gate.md`
+- **Koko rebrand PASS** — the app is **koko wire works**: the supplied main logo (byte-identical) on a native splash that covers the real warm-up — the maker library, the assistant settings and the OpenCASCADE kernel — with live progress and a fail-safe; the workspace reorganised into task-based regions (File/Create/Export menus, a command dock, the Design/Library/Bench rail, the Inspector/Assistant tabs, the canvas tool rail, a concise footer); the Windows icon derived only from the supplied second logo. The `appId`, the IPC channels, the storage keys and the document schema are untouched, so every existing project, library and update keeps working: `docs/koko-rebrand-gate.md`
 
 Design track plan (E13–E18, Illustrator-grade freedom): `C:\Users\mahea\.opencode\plan\wire-works-design-freedom-e13-e18.md`
 
@@ -56,7 +57,7 @@ The repository is configured for an unsigned Windows x64 NSIS installer and GitH
 powershell -ExecutionPolicy Bypass -Command "npm run dist:win"
 ```
 
-The installer is emitted under `release/` together with `latest.yml`, which `electron-updater` uses to deliver updates from future releases. Installed copies check `dagi9/wire-works` on GitHub.
+The installer is emitted under `release/` together with `latest.yml`, which `electron-updater` uses to deliver updates from future releases. Installed copies check `dagi9/koko-wire-works` on GitHub.
 
 ## Commands
 
