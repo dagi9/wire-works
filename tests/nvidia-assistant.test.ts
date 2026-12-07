@@ -7,6 +7,7 @@ import {
   LEGACY_MINIMAX_BASE_URL,
   NVIDIA_BASE_URL,
   NVIDIA_MODEL,
+  cleanApiKey,
   isLegacyMiniMaxBaseUrl,
   normalizeAiSettings,
   type AiChatRequest
@@ -304,6 +305,59 @@ describe('the reason of a failed call', () => {
 
   it('falls back to the status of the answer', () => {
     expect(apiErrorMessage({}, 500)).toBe('The endpoint answered 500.');
+  });
+});
+
+describe('the key that was pasted', () => {
+  it('is cleaned: no space, no newline, no pasted Bearer', () => {
+    expect(cleanApiKey('  nvapi-abc \n')).toBe('nvapi-abc');
+    expect(cleanApiKey('Bearer nvapi-abc')).toBe('nvapi-abc');
+    expect(cleanApiKey('bearer   nvapi-abc  ')).toBe('nvapi-abc');
+    expect(cleanApiKey(undefined)).toBe('');
+  });
+
+  it('is cleaned when the settings are repaired', () => {
+    const settings = normalizeAiSettings({ apiKey: '  nvapi-abc \n' });
+    expect(settings.apiKey).toBe('nvapi-abc');
+  });
+
+  it('is cleaned before it is sent', async () => {
+    const calls: Array<[string, RequestInit]> = [];
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      calls.push([url, init]);
+      return fakeResponse(200, { choices: [{ message: { content: 'Hello.' } }] });
+    });
+    await createAiTransport().chat(request({ apiKey: '  nvapi-abc \n' }));
+    const headers = calls[0][1].headers as Record<string, string>;
+    expect(headers.Authorization).toBe('Bearer nvapi-abc');
+  });
+});
+
+describe('the catalogue of the provider', () => {
+  it('reads the models NVIDIA serves', async () => {
+    vi.stubGlobal('fetch', async () =>
+      fakeResponse(200, { data: [{ id: 'minimaxai/minimax-m3.1-flash' }, { id: 'nvidia/nemotron-3.5-lightning-30b-a3b' }] })
+    );
+    const answer = await createAiTransport().models?.({ baseUrl: NVIDIA_BASE_URL });
+    expect(answer?.ok).toBe(true);
+    expect(answer?.models).toEqual(['minimaxai/minimax-m3.1-flash', 'nvidia/nemotron-3.5-lightning-30b-a3b']);
+  });
+
+  it('is read through the local proxy in the browser build', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', async (url: string) => {
+      calls.push(url);
+      return fakeResponse(200, { data: [{ id: 'minimaxai/minimax-m3.1-flash' }] });
+    });
+    await createAiTransport().models?.({ baseUrl: NVIDIA_BASE_URL });
+    expect(calls).toEqual(['/api/nvidia/v1/models']);
+  });
+
+  it('reports the reason when the catalogue is not there', async () => {
+    vi.stubGlobal('fetch', async () => fakeResponse(500, { message: 'boom' }));
+    const answer = await createAiTransport().models?.({ baseUrl: NVIDIA_BASE_URL });
+    expect(answer?.ok).toBe(false);
+    expect(answer?.message).toBe('boom');
   });
 });
 

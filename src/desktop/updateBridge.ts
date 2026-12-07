@@ -68,6 +68,8 @@ export interface DesktopAiBridge {
   loadSettings(): Promise<DesktopAiSettingsPayload>;
   saveSettings(payload: DesktopAiSettingsPayload): Promise<DesktopAiSettingsPayload>;
   chat(payload: DesktopAiChatPayload): Promise<{ ok: boolean; data?: unknown; message?: string }>;
+  /** The catalogue of the provider (the models it serves). */
+  models?(payload: { baseUrl: string }): Promise<{ ok: boolean; data?: unknown; message?: string }>;
 }
 
 declare global {

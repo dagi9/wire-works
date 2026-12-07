@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AI_MODELS, type AiReasoningEffort, type AiSettings } from '../ai/types';
+import { createAiTransport } from '../platform/aiTransport';
 import { useAssistantStore } from './assistantStore';
 
 /**
@@ -18,10 +19,14 @@ const REASONING_EFFORTS: AiReasoningEffort[] = ['low', 'medium', 'high', 'xhigh'
  *
  * The known models of the provider, plus the model of the maker when it is
  * something else — a maker who points the assistant at another
- * OpenAI-compatible endpoint keeps their own model in the list.
+ * OpenAI-compatible endpoint keeps their own model in the list. After the
+ * key test, the catalogue of the provider joins it.
  */
-function modelOptions(current: string): string[] {
+function modelOptions(current: string, catalogue: string[] = []): string[] {
   const models = [...AI_MODELS];
+  for (const model of catalogue) {
+    if (!models.includes(model)) models.push(model);
+  }
   if (current && !models.includes(current)) models.unshift(current);
   return models;
 }
@@ -123,12 +128,35 @@ function Composer(): React.ReactElement {
   );
 }
 
+/** The result of the key test in the settings drawer. */
+interface KeyTestResult {
+  ok: boolean;
+  message: string;
+}
+
+/**
+ * Another chat model from the catalogue of the provider.
+ *
+ * The catalogue holds embedding and guard models too, which cannot answer a
+ * chat — the probe of the key test needs a model that talks.
+ */
+function chatModelFrom(catalogue: string[], exclude: string): string | undefined {
+  const skip = /(embed|retriev|clip|guard|safety|video|image|vision|ocr|code)/i;
+  const preferred = catalogue.filter((model) => model !== exclude && !skip.test(model));
+  const first = preferred.find((model) => /(nemotron|llama|kimi|deepseek|mistral)/i.test(model));
+  return first ?? preferred[0];
+}
+
 function SettingsDrawer(): React.ReactElement {
   const settings = useAssistantStore((state) => state.settings);
   const hasKey = useAssistantStore((state) => state.hasKey);
   const saveSettings = useAssistantStore((state) => state.saveSettings);
+  const transport = useAssistantStore((state) => state.transport);
   const [draft, setDraft] = useState<AiSettings>(settings);
   const [saved, setSaved] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [test, setTest] = useState<KeyTestResult | null>(null);
+  const [catalogue, setCatalogue] = useState<string[]>([]);
 
   useEffect(() => {
     setDraft(settings);
@@ -138,6 +166,76 @@ function SettingsDrawer(): React.ReactElement {
     await saveSettings(draft);
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
+  };
+
+  /**
+   * Test the key and read the catalogue of the provider.
+   *
+   * The catalogue says which models NVIDIA serves (it is public); the tiny
+   * call says whether the key is accepted. A key with a space at the end and
+   * a wrong key look the same to NVIDIA — the app tells them apart here.
+   */
+  const runTest = async () => {
+    setTesting(true);
+    setTest(null);
+    try {
+      const key = draft.apiKey.trim();
+      const active = transport ?? createAiTransport();
+      const catalogueResult = await active.models?.({ baseUrl: draft.baseUrl, apiKey: key });
+      const models = catalogueResult?.ok ? (catalogueResult.models ?? []) : [];
+      if (models.length > 0) setCatalogue(models);
+      const served = models.length === 0 || models.includes(draft.model);
+      const answer = await active.chat({
+        baseUrl: draft.baseUrl,
+        model: draft.model,
+        apiKey: key,
+        messages: [{ role: 'user', content: 'ping' }],
+        tools: [],
+        reasoningEffort: draft.reasoningEffort
+      });
+      if (answer.ok) {
+        setTest({
+          ok: true,
+          message:
+            `The key works${served ? '' : ", but the model " + draft.model + " is not in the catalogue of NVIDIA"}. ` +
+            `NVIDIA serves ${models.length} model${models.length === 1 ? '' : 's'}.`
+        });
+        return;
+      }
+      const reason = answer.message ?? 'The call failed.';
+      const hint = served
+        ? ''
+        : ` The model ${draft.model} is not in NVIDIA's catalogue - pick another one below.`;
+      // A refused key and a refused model look the same to NVIDIA. Another
+      // model from the catalogue tells them apart: if that one answers, the
+      // key is good and only this model is out of reach.
+      const alternative = chatModelFrom(models, draft.model);
+      if (alternative) {
+        const second = await active.chat({
+          baseUrl: draft.baseUrl,
+          model: alternative,
+          apiKey: key,
+          messages: [{ role: 'user', content: 'ping' }],
+          tools: [],
+          reasoningEffort: draft.reasoningEffort
+        });
+        if (second.ok) {
+          setTest({
+            ok: false,
+            message:
+              `The key works: NVIDIA refused the model ${draft.model}, but ${alternative} answered. ` +
+              'Pick that one in the list below.'
+          });
+          return;
+        }
+      }
+      setTest({ ok: false, message: `${reason}${hint}` });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setTest({ ok: false, message: `The test failed: ${message}` });
+    } finally {
+      setTesting(false);
+    }
   };
 
   return (
@@ -168,7 +266,7 @@ function SettingsDrawer(): React.ReactElement {
           value={draft.model}
           onChange={(event) => setDraft({ ...draft, model: event.target.value })}
         >
-          {modelOptions(draft.model).map((model) => (
+          {modelOptions(draft.model, catalogue).map((model) => (
             <option key={model} value={model}>
               {model}
             </option>
@@ -203,7 +301,15 @@ function SettingsDrawer(): React.ReactElement {
           Save settings
         </button>
         {saved ? <span className="assistant-settings-saved">Saved</span> : null}
+        <button type="button" onClick={() => void runTest()} disabled={testing} aria-label="Test the key">
+          {testing ? 'Testing…' : 'Test the key'}
+        </button>
       </div>
+      {test ? (
+        <p className={`assistant-settings-test${test.ok ? ' ok' : ' failed'}`} role="status">
+          {test.message}
+        </p>
+      ) : null}
       <p className="assistant-settings-note">
         The assistant talks to <strong>NVIDIA</strong> — the key comes from <span className="mono">build.nvidia.com</span>,
         where NVIDIA hosts the model free of charge for a trial account.

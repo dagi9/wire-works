@@ -414,6 +414,9 @@ kbd { background: var(--surface-raised); border: 1px solid var(--line); border-r
 .assistant-settings-check input { width: auto; }
 .assistant-settings-actions { display: flex; align-items: center; gap: 8px; }
 .assistant-settings-saved { color: #8bf0b0; font-size: 11px; }
+.assistant-settings-test { margin: 2px 0 0; font-size: 11px; line-height: 1.5; }
+.assistant-settings-test.ok { color: #8bf0b0; }
+.assistant-settings-test.failed { color: #f2a3b3; }
 .assistant-settings-note { margin: 0; color: var(--muted); font-size: 10px; }
 .assistant-host { display: block; }
 .weave-host { display: block; }

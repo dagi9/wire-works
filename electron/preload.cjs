@@ -29,7 +29,8 @@ contextBridge.exposeInMainWorld('wireworks', {
   ai: {
     loadSettings: () => ipcRenderer.invoke('wireworks:ai-settings-load'),
     saveSettings: (payload) => ipcRenderer.invoke('wireworks:ai-settings-save', payload),
-    chat: (payload) => ipcRenderer.invoke('wireworks:ai-chat', payload)
+    chat: (payload) => ipcRenderer.invoke('wireworks:ai-chat', payload),
+    models: (payload) => ipcRenderer.invoke('wireworks:ai-models', payload)
   },
   /**
    * koko: the launch bridge. While the native splash is up, the renderer

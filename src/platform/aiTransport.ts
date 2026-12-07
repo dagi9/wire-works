@@ -1,5 +1,5 @@
-import type { AiChatRequest, AiChatResponse, AiTransport } from '../ai/types';
-import { isNvidiaBaseUrl } from '../ai/types';
+import type { AiChatRequest, AiChatResponse, AiModelsRequest, AiModelsResponse, AiTransport } from '../ai/types';
+import { cleanApiKey, isNvidiaBaseUrl } from '../ai/types';
 import { getDesktopBridge } from '../desktop/updateBridge';
 
 /**
@@ -154,12 +154,17 @@ function isLocalPage(): boolean {
  * NVIDIA from the machine, which is the same path the desktop build takes
  * through the main process.
  */
-export function localProxyUrl(baseUrl: string): string | undefined {
+export function localProxyUrl(baseUrl: string, path = '/chat/completions'): string | undefined {
   if (typeof window === 'undefined') return undefined;
   if (!isNvidiaBaseUrl(baseUrl)) return undefined;
   if (!isLocalPage()) return undefined;
   const suffix = baseUrl.replace(/^https?:\/\/integrate\.api\.nvidia\.com/i, '').replace(/\/+$/, '');
-  return `${LOCAL_PROXY_PATH}${suffix}/chat/completions`;
+  return `${LOCAL_PROXY_PATH}${suffix}${path}`;
+}
+
+/** The URL of the catalogue through the local development proxy. */
+export function localProxyModelsUrl(baseUrl: string): string | undefined {
+  return localProxyUrl(baseUrl, '/models');
 }
 
 /** The call itself; a network failure answers nothing. */
@@ -180,14 +185,13 @@ function isJsonAnswer(response: Response): boolean {
 /** The transport of the browser build: a direct call to the endpoint. */
 function browserTransport(): AiTransport {
   return {
-    async chat(request: AiChatRequest): Promise<AiChatResponse> {
-      if (!request.apiKey) return { ok: false, message: 'No API key. Save the NVIDIA key in the assistant settings.' };
+    async chat(request: AiChatRequest): Promise<AiChatResponse> {      if (!request.apiKey) return { ok: false, message: 'No API key. Save the NVIDIA key in the assistant settings.' };
       const init: RequestInit = {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json',
-          Authorization: `Bearer ${request.apiKey}`
+          Authorization: `Bearer ${cleanApiKey(request.apiKey)}`
         },
         body: JSON.stringify(chatCompletionBody(request))
       };
@@ -227,6 +231,44 @@ function browserTransport(): AiTransport {
         return { ok: false, message: apiErrorMessage(payload, response.status) };
       }
       return parseChatCompletion(payload);
+    },
+
+    async models(request: AiModelsRequest): Promise<AiModelsResponse> {
+      const url = `${request.baseUrl.replace(/\/+$/, '')}/models`;
+      const init: RequestInit = {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          ...(request.apiKey ? { Authorization: `Bearer ${request.apiKey.trim()}` } : {})
+        }
+      };
+      const viaProxy = localProxyModelsUrl(request.baseUrl);
+      let response = viaProxy ? await postJson(viaProxy, init) : undefined;
+      if (response && !isJsonAnswer(response)) response = undefined;
+      if (!response) response = await postJson(url, init);
+      if (!response) {
+        return {
+          ok: false,
+          message:
+            'The catalogue of NVIDIA could not be reached. Check the connection and try again.'
+        };
+      }
+      const text = await response.text();
+      let payload: unknown;
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        payload = { error: text.slice(0, 400) };
+      }
+      if (!response.ok) {
+        return { ok: false, message: apiErrorMessage(payload, response.status) };
+      }
+      const list = (payload as { data?: Array<{ id?: unknown }> })?.data;
+      if (!Array.isArray(list)) {
+        return { ok: false, message: 'NVIDIA answered with a catalogue the app does not understand.' };
+      }
+      const models = list.map((entry) => (typeof entry?.id === 'string' ? entry.id : '')).filter(Boolean);
+      return { ok: true, models };
     }
   };
 }
@@ -252,6 +294,25 @@ function desktopTransport(): AiTransport {
       }
       if (!result?.ok) return { ok: false, message: result?.message ?? 'The desktop assistant channel failed.' };
       return parseChatCompletion(result.data);
+    },
+
+    async models(request: AiModelsRequest): Promise<AiModelsResponse> {
+      const bridge = getDesktopBridge();
+      if (!bridge?.ai?.models) return { ok: false, message: 'The desktop bridge has no catalogue channel.' };
+      let result: { ok: boolean; data?: unknown; message?: string };
+      try {
+        result = await bridge.ai.models({ baseUrl: request.baseUrl });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return { ok: false, message: `The desktop assistant channel failed: ${message}` };
+      }
+      if (!result?.ok) return { ok: false, message: result?.message ?? 'The desktop assistant channel failed.' };
+      const list = (result.data as { data?: Array<{ id?: unknown }> })?.data;
+      if (!Array.isArray(list)) {
+        return { ok: false, message: 'NVIDIA answered with a catalogue the app does not understand.' };
+      }
+      const models = list.map((entry) => (typeof entry?.id === 'string' ? entry.id : '')).filter(Boolean);
+      return { ok: true, models };
     }
   };
 }

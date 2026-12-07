@@ -149,4 +149,40 @@ describe('E29 — the assistant panel', () => {
     fireEvent.click(screen.getByLabelText('Send to the assistant'));
     await waitFor(() => expect(screen.getByText(/401/)).toBeTruthy());
   });
+
+  it('tests the key and says what NVIDIA answered', async () => {
+    useAssistantStore.getState().setTransport({
+      async chat() {
+        return { ok: false, message: 'The endpoint refused the key (403): Authorization failed.' };
+      },
+      async models() {
+        return { ok: true, models: ['minimaxai/minimax-m3.1-flash', 'nvidia/nemotron-3.5-lightning-30b-a3b'] };
+      }
+    });
+    render(<AssistantPanel />);
+    fireEvent.click(screen.getByLabelText('Assistant settings'));
+    fireEvent.click(screen.getByLabelText('Test the key'));
+    await waitFor(() => expect(screen.getByRole('status').textContent).toMatch(/refused the key \(403\)/));
+  });
+
+  it('tells a refused model apart from a refused key', async () => {
+    useAssistantStore.getState().setTransport({
+      async chat(request) {
+        const model = request.model;
+        if (model === 'minimaxai/minimax-m3.1-flash') {
+          return { ok: false, message: 'The endpoint refused the key (403): Authorization failed.' };
+        }
+        return { ok: true, reply: { content: 'pong', toolCalls: [] } };
+      },
+      async models() {
+        return { ok: true, models: ['minimaxai/minimax-m3.1-flash', 'nvidia/nemotron-3.5-lightning-30b-a3b'] };
+      }
+    });
+    render(<AssistantPanel />);
+    fireEvent.click(screen.getByLabelText('Assistant settings'));
+    fireEvent.click(screen.getByLabelText('Test the key'));
+    await waitFor(() => expect(screen.getByRole('status').textContent).toMatch(/The key works/));
+    // The catalogue of the provider joins the model list.
+    expect((screen.getByLabelText('Model') as HTMLSelectElement).options.length).toBeGreaterThan(1);
+  });
 });

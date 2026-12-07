@@ -129,6 +129,19 @@ function isNvidiaBaseUrl(baseUrl) {
   }
 }
 
+/**
+ * Clean a key that was pasted.
+ *
+ * A key that comes from a file, a mail or a terminal often carries a space
+ * or a newline at the end — and NVIDIA answers such a key with the same
+ * "Authorization failed" as a wrong one. A pasted `Bearer ` in front is
+ * removed too.
+ */
+function cleanApiKey(raw) {
+  if (typeof raw !== 'string') return '';
+  return raw.trim().replace(/^Bearer\s+/i, '').trim();
+}
+
 /** The raw reason in the answer of the endpoint, if there is one. */
 function aiErrorDetail(payload) {
   if (!payload || typeof payload !== 'object') return undefined;
@@ -202,7 +215,7 @@ function readAiSettings() {
     const parsed = readJsonFile(file);
     if (parsed) stored = parsed;
   }
-  const apiKey = typeof stored.apiKey === 'string' ? stored.apiKey.trim() : '';
+  const apiKey = typeof stored.apiKey === 'string' ? cleanApiKey(stored.apiKey) : '';
   const baseUrl = typeof stored.baseUrl === 'string' && stored.baseUrl.trim()
     ? stored.baseUrl.trim()
     : DEFAULT_AI_SETTINGS.baseUrl;
@@ -263,7 +276,7 @@ function writeAiSettings(payload) {
       : current.reasoningEffort,
     confirmActions: typeof payload?.confirmActions === 'boolean' ? payload.confirmActions : current.confirmActions
   };
-  if (typeof payload?.apiKey === 'string') next.apiKey = payload.apiKey.trim();
+  if (typeof payload?.apiKey === 'string') next.apiKey = cleanApiKey(payload.apiKey);
   // The key may just have arrived (or just have been cleared): the flag that
   // the panel shows follows the key that is really on the disk.
   next.hasKey = typeof next.apiKey === 'string' && next.apiKey.trim().length > 0;
@@ -604,6 +617,38 @@ if (!gotSingleInstanceLock) {
   // E29: the settings of the bench assistant. The key stays in this process.
   ipcMain.handle('wireworks:ai-settings-load', () => publicAiSettings(readAiSettings()));
   ipcMain.handle('wireworks:ai-settings-save', (_event, payload) => writeAiSettings(payload));
+
+  // E29: the catalogue of the provider — the models NVIDIA serves. It tells
+  // the maker whether the model of the settings still exists.
+  ipcMain.handle('wireworks:ai-models', async (_event, payload) => {
+    const settings = readAiSettings();
+    const baseUrl =
+      typeof payload?.baseUrl === 'string' && payload.baseUrl.trim() ? payload.baseUrl.trim() : settings.baseUrl;
+    const url = `${baseUrl.replace(/\/+$/, '')}/models`;
+    try {
+      const response = await globalThis.fetch(url, {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${settings.apiKey}`
+        }
+      });
+      const text = await response.text();
+      let data;
+      try {
+        data = JSON.parse(text);
+      } catch {
+        data = { error: text.slice(0, 400) };
+      }
+      if (!response.ok) {
+        return { ok: false, message: aiErrorMessage(data, response.status) };
+      }
+      return { ok: true, data };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return { ok: false, message: `The network call failed: ${message}. Check the connection and try again.` };
+    }
+  });
 
   // E29: the call to the model (NVIDIA) — proxied so that the key never
   // reaches the renderer.

@@ -73,4 +73,6 @@ powershell -ExecutionPolicy Bypass -Command "npm run dist:win"
 
 NVIDIA sends no CORS headers, so a browser page cannot call it directly — the call dies as *"Failed to fetch"*. The desktop build is unaffected: it proxies the call through the Electron main process, where the key lives. For the browser build (development), the Vite dev and preview servers forward `/api/nvidia` to NVIDIA from the machine, and the browser transport uses that path first. The key never travels with a project file in either build.
 
+**Test the key** (the settings drawer of the assistant) reads NVIDIA's catalogue of models and makes one tiny call, so a refused key, a refused model and a wrong endpoint are told apart. A key that was pasted with a space or a newline at the end is refused by NVIDIA exactly like a wrong one — the app trims the key before it is sent.
+
 Canonical units are millimetres and degrees. Fabrication tolerances are separate from modelling tolerances.

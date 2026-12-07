@@ -84,9 +84,27 @@ export interface AiChatResponse {
   message?: string;
 }
 
+/** The request for the catalogue of the provider. */
+export interface AiModelsRequest {
+  baseUrl: string;
+  /** The key of the maker. In the desktop build the main process adds it. */
+  apiKey?: string;
+}
+
+/** The catalogue of the provider: the models it serves. */
+export interface AiModelsResponse {
+  ok: boolean;
+  /** The model ids. */
+  models?: string[];
+  /** The reason when the call failed. */
+  message?: string;
+}
+
 /** The transport: the one thing that talks to the network. */
 export interface AiTransport {
   chat(request: AiChatRequest): Promise<AiChatResponse>;
+  /** The catalogue of the provider — used by the key test in the settings. */
+  models?(request: AiModelsRequest): Promise<AiModelsResponse>;
 }
 
 /** The settings of the assistant. */
@@ -149,6 +167,19 @@ export function isNvidiaBaseUrl(baseUrl: string): boolean {
 }
 
 /**
+ * Clean a key that was pasted.
+ *
+ * A key that comes from a file, a mail or a terminal often carries a space
+ * or a newline at the end — and NVIDIA answers such a key with the same
+ * "Authorization failed" as a wrong one. A pasted `Bearer ` in front is
+ * removed too, so the maker cannot shoot themselves in the foot.
+ */
+export function cleanApiKey(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.trim().replace(/^Bearer\s+/i, '').trim();
+}
+
+/**
  * Does this setup still belong to the old provider?
  *
  * Either it points at the old cloud, or it points at NVIDIA but still carries
@@ -198,7 +229,7 @@ export function normalizeAiSettings(raw: unknown): AiSettings {
     apiKey: legacy
       ? ''
       : typeof source.apiKey === 'string'
-        ? source.apiKey
+        ? cleanApiKey(source.apiKey)
         : DEFAULT_AI_SETTINGS.apiKey,
     baseUrl: legacy && isLegacyMiniMaxBaseUrl(baseUrl) ? DEFAULT_AI_SETTINGS.baseUrl : baseUrl,
     model: legacy ? DEFAULT_AI_SETTINGS.model : model,
