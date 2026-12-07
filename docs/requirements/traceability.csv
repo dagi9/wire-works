@@ -132,3 +132,6 @@ REQ-126,The launch shows the supplied main logo on a native splash that covers t
 REQ-127,The rebrand keeps the appId the IPC channels the storage keys and the document schema so no project library or update is stranded,Koko-done,unit tests,electron-builder.yml; electron/preload.cjs; package.json; tests/koko-brand.test.ts
 REQ-128,The cleanup reorganises the commands and the panels without removing a single action and every mutation stays a command,Koko-done,component tests,src/app/App.tsx; src/app/Menu.tsx; tests/koko-workspace-ui.test.tsx
 REQ-129,At narrow widths the drawer panels stay inside the workspace and never cover the command dock,Koko-done,unit tests,src/app/styles.css; tests/koko-shell-layout.test.ts
+REQ-130,The weaving controls are reachable before the project has a weave and are never buried under the other inspector sections,Koko-done,component tests,src/app/panels/weavePanel.tsx; src/app/App.tsx; tests/koko-weave-ui.test.tsx
+REQ-131,Every woven panel is listed in the design tree and selecting it brings its controls to the front,Koko-done,component tests,src/app/App.tsx; src/app/panels/weavePanel.tsx; tests/koko-weave-ui.test.tsx
+REQ-132,The interlacement of a woven panel is shown in the weaving notation with its legend,Koko-done,component tests,src/app/panels/weavePanel.tsx; tests/koko-weave-ui.test.tsx

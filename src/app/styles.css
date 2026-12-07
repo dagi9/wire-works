@@ -225,6 +225,17 @@ h3 { margin: 0 0 8px; font-size: 11px; text-transform: uppercase; letter-spacing
 .wide-action { width: 100%; }
 .policy-note div { margin-bottom: 4px; }
 
+/* The folding sections of the weaving panel. */
+.weave-new > summary {
+  cursor: pointer; list-style: none; margin: 0 0 8px;
+  font-size: 11px; text-transform: uppercase; letter-spacing: .09em;
+  color: var(--muted); font-weight: 650;
+}
+.weave-new > summary::-webkit-details-marker { display: none; }
+.weave-new > summary::before { content: "+ "; color: var(--accent); }
+.weave-new[open] > summary::before { content: "- "; }
+.weave-new > summary:hover { color: var(--text); }
+
 /* Design / library / bench tree. */
 .tree-group { display: grid; gap: 3px; margin-bottom: 6px; }
 .tree-button {
@@ -405,6 +416,7 @@ kbd { background: var(--surface-raised); border: 1px solid var(--line); border-r
 .assistant-settings-saved { color: #8bf0b0; font-size: 11px; }
 .assistant-settings-note { margin: 0; color: var(--muted); font-size: 10px; }
 .assistant-host { display: block; }
+.weave-host { display: block; }
 .assistant-overlay {
   /* The overlay floats over the canvas only: it starts below the header and
      the command dock, and it ends above the footer. */

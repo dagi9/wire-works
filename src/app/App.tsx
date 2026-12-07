@@ -45,7 +45,7 @@ registerPanel(assistantPanel);
 registerPanel(jigPanel);
 
 const Viewport3D = React.lazy(() => import('./Viewport3D').then((m) => ({ default: m.Viewport3D })));
-import type { SketchObject } from '../domain/objects';
+import type { SketchObject, WeaveObject } from '../domain/objects';
 import { requiresPhysicalTest } from '../domain/confidence';
 import { massPerMeterPrediction, minimumBendRadiusPrediction, wireCutLengthPrediction } from '../domain/wireMechanics';
 import { createExportManifest } from '../export/manifest';
@@ -79,7 +79,7 @@ export function App() {
   const [helpPanel, setHelpPanel] = useState<{ open: boolean; tab: HelpTabId }>({ open: false, tab: 'quick-start' });
   // koko workspace chrome state — UI only, never part of the document.
   const [leftArea, setLeftArea] = useState<'design' | 'library' | 'bench'>('design');
-  const [rightArea, setRightArea] = useState<'inspector' | 'assistant'>('inspector');
+  const [rightArea, setRightArea] = useState<'inspector' | 'weave' | 'assistant'>('inspector');
   const [leftPanelOpen, setLeftPanelOpen] = useState(true);
   const [rightPanelOpen, setRightPanelOpen] = useState(true);
   const viewMode = useAppStore((s) => s.viewMode);
@@ -139,6 +139,15 @@ export function App() {
       project.objectIds
         .map((id) => project.objects[id])
         .filter((object): object is ComponentObject => isComponentObject(object)),
+    [project.objects, project.objectIds]
+  );
+  // The woven panels of the project — they are listed in the design tree so a
+  // maker can always find the piece they are working on.
+  const weaveObjects = useMemo(
+    () =>
+      project.objectIds
+        .map((id) => project.objects[id])
+        .filter((object): object is WeaveObject => !!object && object.type === 'weave'),
     [project.objects, project.objectIds]
   );
   // E24: the named sections of the piece (groups).
@@ -447,8 +456,17 @@ export function App() {
   const designPanels = sidebarPanels.filter((panel) => panel.id !== 'design-health' && panel.id !== 'library' && panel.id !== 'jig');
   const libraryPanels = sidebarPanels.filter((panel) => panel.id === 'library');
   const benchPanels = sidebarPanels.filter((panel) => panel.id === 'jig');
-  const inspectorMainPanels = inspectorPanels.filter((panel) => panel.id !== 'assistant');
+  // The inspector and the assistant each own a tab of the right panel; the
+  // weave owns the third one, so the weaving controls are never buried under
+  // the other inspector sections.
+  const inspectorMainPanels = inspectorPanels.filter((panel) => panel.id !== 'assistant' && panel.id !== 'weave');
   const assistantPanel = inspectorPanels.find((panel) => panel.id === 'assistant');
+  const weaveInspectorPanel = inspectorPanels.find((panel) => panel.id === 'weave');
+  const rightAreas: { value: 'inspector' | 'weave' | 'assistant'; label: string }[] = [
+    { value: 'inspector', label: 'Inspector' },
+    ...(weaveInspectorPanel ? [{ value: 'weave' as const, label: 'Weave' }] : []),
+    { value: 'assistant', label: 'Assistant' }
+  ];
 
   return (
     <div className="app">
@@ -484,7 +502,15 @@ export function App() {
             <button onClick={() => runCommandLine(`ring finger=17 wire=${wireDiameterMm} jig=true${materialBatch ? ` material=${materialBatch.id}` : ''}`)}>Ring</button>
             <button onClick={() => runCommandLine(`pendant width=30 height=40 bail=6 corner=5 wire=${wireDiameterMm}${materialBatch ? ` material=${materialBatch.id}` : ''}`)}>Pendant</button>
             <button onClick={() => runCommandLine(`cuff wrist=60 wire=${wireDiameterMm} gapDeg=45 jig=true${materialBatch ? ` material=${materialBatch.id}` : ''}`)}>Cuff</button>
-            <button onClick={() => runCommandLine(`weave width=40 height=30 warp=8 weft=6 wire=${wireDiameterMm} base=1 weaveWire=0.8 pattern=twill2 name="Cuff weave"`)}>Weave</button>
+            <button
+              onClick={() => {
+                runCommandLine(`weave width=40 height=30 warp=8 weft=6 wire=${wireDiameterMm} base=1 weaveWire=0.8 pattern=twill2 name="Cuff weave"`);
+                // The new panel is worth looking at: open the weaving tab.
+                setRightArea('weave');
+              }}
+            >
+              Weave
+            </button>
           </Menu>
           <span className="header-divider" aria-hidden="true" />
           <button className="compact-action" onClick={undo} disabled={doc.commands.length === 0} title="Undo the last command">Undo</button>
@@ -723,6 +749,29 @@ export function App() {
                         onClick={(e) => toggleCurveSelected(component.id, e.shiftKey)}
                       >
                         {component.type} · {component.name}
+                      </button>
+                    </div>
+                  ))}
+                </section>
+                <section className="panel-section">
+                  <h3>Weaves</h3>
+                  {weaveObjects.length === 0 && (
+                    <p className="empty-note">
+                      No woven panels yet. Open the <span className="mono">Weave</span> tab on the right to weave one.
+                    </p>
+                  )}
+                  {weaveObjects.map((weave) => (
+                    <div key={weave.id} className="row">
+                      <button
+                        className={`tree-button entity ${selectedWeaveId === weave.id ? 'selected' : ''}`}
+                        title={`${weave.name} (${weave.id})`}
+                        data-weave-id={weave.id}
+                        onClick={() => {
+                          setSelectedWeave(weave.id);
+                          setRightArea('weave');
+                        }}
+                      >
+                        weave · {weave.name}
                       </button>
                     </div>
                   ))}
@@ -1039,7 +1088,12 @@ export function App() {
                   gizmoMode={gizmoMode}
                   onSelectCurve={(id, additive) => toggleCurveSelected(id, additive)}
                   onMissSelection={() => useAppStore.getState().clearSelection()}
-                  onSelectWeave={(id) => setSelectedWeave(id)}
+                  onSelectWeave={(id) => {
+                    setSelectedWeave(id);
+                    // Picking a woven panel opens its controls — unless the
+                    // maker is busy with the assistant.
+                    if (id && rightArea !== 'assistant') setRightArea('weave');
+                  }}
                   onSelectStrand={(_weaveId, strandId) => setSelectedStrand(strandId)}
                   onPlaceWeave={placeWeave}
                   onMoveStrand={moveStrandIn3d}
@@ -1059,10 +1113,7 @@ export function App() {
         {rightPanelOpen && (
         <aside className="inspector">
           <div className="panel-tabs" role="tablist" aria-label="Inspector areas">
-            {([
-              ['inspector', 'Inspector'],
-              ['assistant', 'Assistant']
-            ] as const).map(([value, label]) => (
+            {rightAreas.map(({ value, label }) => (
               <button
                 key={value}
                 type="button"
@@ -1080,6 +1131,8 @@ export function App() {
           </div>
           {rightArea === 'assistant' ? (
             <div className="inspector-body assistant-host">{assistantPanel ? renderPanel(assistantPanel) : null}</div>
+          ) : rightArea === 'weave' ? (
+            <div className="inspector-body weave-host">{weaveInspectorPanel ? renderPanel(weaveInspectorPanel) : null}</div>
           ) : (
             <div className="inspector-body">
               <section className="panel-section">

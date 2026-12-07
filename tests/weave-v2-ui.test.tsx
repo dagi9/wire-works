@@ -131,7 +131,7 @@ function panelContext(state: ReturnType<typeof resetStoreWithWeave>, dispatchCom
 }
 
 describe('weave panel', () => {
-  it('is hidden when the feature flag is off', () => {
+  it('is available whenever the weave feature is on', () => {
     initFeatures();
     const state = resetStoreWithWeave();
     expect(weavePanel.isVisible?.(panelContext(state))).toBe(true);

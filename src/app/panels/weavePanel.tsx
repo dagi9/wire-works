@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { PanelContext, PanelDefinition } from './registry';
 import type { WeaveObject } from '../../domain/objects';
 import { PATTERN_LIBRARY, findPattern, type PatternId } from '../../features/weave/engine/patterns/library';
@@ -108,32 +108,52 @@ function WeavePlanPreview({ solved }: { solved: SolvedWeave }) {
 }
 
 /** Small drawing of the interlacement: filled = base wire over. */
-function DraftPreview({ rows, cellPx = 7 }: { rows: string[]; cellPx?: number }) {
+function DraftPreview({ rows, cellPx = 10, caption = false }: { rows: string[]; cellPx?: number; caption?: boolean }) {
   if (rows.length === 0) return null;
   const width = Math.max(...rows.map((row) => row.length));
   return (
-    <svg
-      width={width * cellPx}
-      height={rows.length * cellPx}
-      viewBox={`0 0 ${width * cellPx} ${rows.length * cellPx}`}
-      data-testid="weave-draft-preview"
-      style={{ background: '#0c0e12', border: '1px solid var(--line)', borderRadius: 3 }}
-    >
-      {rows.map((row, pick) =>
-        [...row].map((state, end) => (
-          <rect
-            key={`${pick}:${end}`}
-            x={end * cellPx}
-            y={pick * cellPx}
-            width={cellPx - 0.5}
-            height={cellPx - 0.5}
-            fill={state === 'U' ? '#e8b04b' : '#243040'}
-            stroke="#0c0e12"
-            strokeWidth={0.4}
-          />
-        ))
+    <>
+      <svg
+        width={width * cellPx}
+        height={rows.length * cellPx}
+        viewBox={`0 0 ${width * cellPx} ${rows.length * cellPx}`}
+        data-testid="weave-draft-preview"
+        style={{ background: '#0c0e12', border: '1px solid var(--line)', borderRadius: 3 }}
+      >
+        {rows.map((row, pick) =>
+          [...row].map((state, end) => (
+            <g key={`${pick}:${end}`}>
+              <rect
+                x={end * cellPx}
+                y={pick * cellPx}
+                width={cellPx - 0.5}
+                height={cellPx - 0.5}
+                fill={state === 'U' ? '#e8b04b' : '#243040'}
+                stroke="#0c0e12"
+                strokeWidth={0.4}
+              />
+              {/* The letter of the cell, so the interlacement reads as the
+                  weaving notation it is: U over, D under. */}
+              <text
+                x={end * cellPx + cellPx / 2}
+                y={pick * cellPx + cellPx * 0.72}
+                textAnchor="middle"
+                fontSize={cellPx * 0.62}
+                fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                fill={state === 'U' ? '#14161b' : '#93a4b8'}
+              >
+                {state}
+              </text>
+            </g>
+          ))
+        )}
+      </svg>
+      {caption && (
+        <div style={{ color: 'var(--muted)', fontSize: 10, marginTop: 3 }}>
+          U = the base wire passes over the weaving wire, D = it dives under.
+        </div>
       )}
-    </svg>
+    </>
   );
 }
 
@@ -159,7 +179,13 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
   const { project, dispatchCommand } = ctx;
   const weaves = weavesOf(project);
   const [activeId, setActiveId] = useState<string | null>(null);
-  const active = weaves.find((weave) => weave.id === activeId) ?? weaves[0];
+  // The panel follows the selection: picking a woven panel on the canvas or in
+  // the design tree brings that panel to the front here.
+  const selectedWeaveId = useAppStore((s) => s.selectedWeaveId);
+  const active =
+    weaves.find((weave) => weave.id === selectedWeaveId) ??
+    weaves.find((weave) => weave.id === activeId) ??
+    weaves[0];
   // The "smart object" state: the contents of a weave can be opened, and one
   // of its wires can be picked for a 3D edit.
   const weaveContentsId = useAppStore((s) => s.weaveContentsId);
@@ -174,6 +200,15 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
   const [draftText, setDraftText] = useState('');
   const [technique, setTechnique] = useState<WeaveTechnique>('weave');
   const [params, setParams] = useState<WeaveRecipeParams>(DEFAULTS);
+
+  // The creation form folds away as soon as the project has a panel: the
+  // maker is working on the panel, not on the form. It is one click away.
+  const newWeaveRef = useRef<HTMLDetailsElement>(null);
+  const weaveCount = weaves.length;
+  useEffect(() => {
+    const element = newWeaveRef.current;
+    if (element) element.open = weaveCount === 0;
+  }, [weaveCount]);
 
   /** The defaults of a technique, so switching never leaves stale numbers. */
   const changeTechnique = (next: WeaveTechnique) => {
@@ -484,7 +519,10 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
               key={weave.id}
               className="mono"
               style={{ borderColor: active?.id === weave.id ? 'var(--accent)' : undefined }}
-              onClick={() => setActiveId(weave.id)}
+              onClick={() => {
+                setActiveId(weave.id);
+                setSelectedWeave(weave.id);
+              }}
             >
               {weave.name}
             </button>
@@ -493,7 +531,8 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
       )}
 
       {/* ---- new weave ---- */}
-      <div className="panel-section">
+      <details className="panel-section weave-new" ref={newWeaveRef} data-testid="weave-new">
+        <summary>New weave</summary>
         <div className="row">
           <label>Technique</label>
           <select value={technique} onChange={(e) => changeTechnique(e.target.value as WeaveTechnique)}>
@@ -647,7 +686,7 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
         <button style={{ width: '100%' }} onClick={createWeave}>
           Create {technique === 'weave' ? 'weave' : technique === 'cord' ? 'cord' : 'whip-stitch'}
         </button>
-      </div>
+      </details>
 
       {/* ---- selected weave ---- */}
       {active && activeRecipe && activeSolved && (
@@ -659,6 +698,13 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
               {WEAVE_TECHNIQUES.find((entry) => entry.id === activeTechnique)?.label ?? 'Woven panel'}
             </span>
           </div>
+          {/* The interlacement of the panel, in the weaving notation: the
+              maker can read the over/under pattern without opening anything. */}
+          {activeTechnique === 'weave' && (
+            <div style={{ margin: '6px 0 2px' }}>
+              <DraftPreview rows={activeSolved.matrix.rows} cellPx={12} caption />
+            </div>
+          )}
           <div className="row">
             <button
               style={{ flex: 1 }}
@@ -1067,9 +1113,9 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
               </div>
             </>
           )}
-          {activeTechnique === 'weave' && <DraftPreview rows={activeSolved.matrix.rows} />}
+          {/* The interlacement itself is shown at the top of the panel; here
+              the solved plan of the panel is drawn. */}
           <WeavePlanPreview solved={activeSolved.weave} />
-
           {activeTechnique === 'weave' && (
             <>
               <h3 style={{ marginTop: 10 }}>Rows and columns</h3>
@@ -1398,11 +1444,9 @@ export const weavePanel: PanelDefinition = {
   id: 'weave',
   region: 'inspector',
   order: 10,
-  // The weave inspector is a working surface, not a permanent form: it appears
-  // when the piece has a weave or the maker has selected one.
-  isVisible: (ctx) =>
-    featureEnabled('weaveGenerator') &&
-    (ctx.selectedIds.some((id) => ctx.project.objects[id]?.type === 'weave') ||
-      Object.values(ctx.project.objects).some((object) => object?.type === 'weave')),
+  // The weaving controls are a working surface of their own: they own the
+  // "Weave" tab of the right panel, so they are always reachable — a maker
+  // must be able to start a weave without having a weave first.
+  isVisible: () => featureEnabled('weaveGenerator'),
   render: (ctx) => <WeavePanel ctx={ctx} />
 };
