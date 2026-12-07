@@ -80,7 +80,7 @@ describe('E29 — the assistant panel', () => {
     render(<AssistantPanel />);
     expect(screen.getByLabelText('Message the assistant')).toBeTruthy();
     fireEvent.click(screen.getByLabelText('Assistant settings'));
-    expect(screen.getByLabelText('MiniMax API key')).toBeTruthy();
+    expect(screen.getByLabelText('NVIDIA API key')).toBeTruthy();
     expect(screen.getByLabelText('Model')).toBeTruthy();
     expect(screen.getByLabelText('Ask before every command')).toBeTruthy();
   });

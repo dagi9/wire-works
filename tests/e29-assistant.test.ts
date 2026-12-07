@@ -363,7 +363,7 @@ describe('E29 — the settings', () => {
   it('repairs a broken file', () => {
     const settings = normalizeAiSettings({ baseUrl: '  ', model: '', reasoningEffort: 'wild' });
     expect(settings.baseUrl).toBe(DEFAULT_AI_SETTINGS.baseUrl);
-    expect(settings.model).toBe('MiniMax-M3.1-Flash');
+    expect(settings.model).toBe('minimaxai/minimax-m3.1-flash');
     expect(settings.reasoningEffort).toBe(DEFAULT_AI_SETTINGS.reasoningEffort);
     expect(settings.confirmActions).toBe(true);
   });

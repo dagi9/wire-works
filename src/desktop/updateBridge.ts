@@ -32,7 +32,7 @@ export interface DesktopBridge {
   startup?: DesktopStartupBridge;
   /** E26: the library of the maker, kept in the user-data folder. */
   library?: DesktopLibraryBridge;
-  /** E29: the bench assistant (MiniMax). The key stays in the main process. */
+  /** E29: the bench assistant (NVIDIA). The key stays in the main process. */
   ai?: DesktopAiBridge;
 }
 

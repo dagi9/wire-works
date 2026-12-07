@@ -1,0 +1,315 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  AI_MODELS,
+  DEFAULT_AI_SETTINGS,
+  LEGACY_MINIMAX_BASE_URL,
+  NVIDIA_BASE_URL,
+  NVIDIA_MODEL,
+  isLegacyMiniMaxBaseUrl,
+  normalizeAiSettings,
+  type AiChatRequest
+} from '../src/ai/types';
+import { apiErrorMessage, createAiTransport } from '../src/platform/aiTransport';
+import { AiSettingsStorage } from '../src/platform/aiSettingsStorage';
+import { loadPersistedAiSettings, savePersistedAiSettings } from '../src/app/aiStore';
+import type { KeyValueStorage } from '../src/platform/config';
+
+/**
+ * The bench assistant on NVIDIA.
+ *
+ * The provider of the assistant changed from the MiniMax cloud to NVIDIA's
+ * hosted endpoint. The model, the tools, the approvals and the command log did
+ * not change — the endpoint did, together with the key that goes with it.
+ *
+ * Two things matter most here:
+ *
+ *   - the old setup moves over without dragging the old key along (a MiniMax
+ *     key is not an NVIDIA key, and it must never be sent to NVIDIA);
+ *   - the key still never travels back to the renderer.
+ */
+
+/** A memory storage that behaves like `localStorage`. */
+function memoryStorage(): KeyValueStorage & { values: Map<string, string> } {
+  const values = new Map<string, string>();
+  return {
+    values,
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => {
+      values.set(key, value);
+    },
+    removeItem: (key) => {
+      values.delete(key);
+    }
+  };
+}
+
+/** A stand-in for the answer of the endpoint (only what the transport reads). */
+function fakeResponse(status: number, payload: unknown): Response {
+  const text = typeof payload === 'string' ? payload : JSON.stringify(payload);
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    text: async () => text
+  } as unknown as Response;
+}
+
+/** A request of one turn. */
+function request(overrides: Partial<AiChatRequest> = {}): AiChatRequest {
+  return {
+    baseUrl: NVIDIA_BASE_URL,
+    model: NVIDIA_MODEL,
+    apiKey: 'nvidia-secret',
+    messages: [{ role: 'user', content: 'hello' }],
+    tools: [
+      {
+        type: 'function',
+        function: { name: 'run_command', description: 'run one command', parameters: { type: 'object', properties: {} } }
+      }
+    ],
+    reasoningEffort: 'medium',
+    ...overrides
+  };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  delete (window as unknown as Record<string, unknown>).wireworks;
+});
+
+describe('the provider is NVIDIA', () => {
+  it('points at the NVIDIA endpoint and at its model', () => {
+    expect(DEFAULT_AI_SETTINGS.baseUrl).toBe('https://integrate.api.nvidia.com/v1');
+    expect(DEFAULT_AI_SETTINGS.model).toBe('minimaxai/minimax-m3.1-flash');
+    expect(AI_MODELS).toEqual(['minimaxai/minimax-m3.1-flash']);
+  });
+
+  it('keeps the thinking depth and the approval of the maker', () => {
+    expect(DEFAULT_AI_SETTINGS.reasoningEffort).toBe('medium');
+    expect(DEFAULT_AI_SETTINGS.confirmActions).toBe(true);
+  });
+});
+
+describe('the migration from the old provider', () => {
+  it('moves a MiniMax setup over to NVIDIA', () => {
+    const settings = normalizeAiSettings({
+      baseUrl: LEGACY_MINIMAX_BASE_URL,
+      model: 'MiniMax-M3.1-Flash',
+      apiKey: 'minimax-secret',
+      reasoningEffort: 'high',
+      confirmActions: false
+    });
+    expect(settings.baseUrl).toBe(NVIDIA_BASE_URL);
+    expect(settings.model).toBe(NVIDIA_MODEL);
+    // The old key is not an NVIDIA key: it is dropped, never sent over.
+    expect(settings.apiKey).toBe('');
+    // The choices of the maker survive the move.
+    expect(settings.reasoningEffort).toBe('high');
+    expect(settings.confirmActions).toBe(false);
+  });
+
+  it('knows the old endpoint in every spelling', () => {
+    expect(isLegacyMiniMaxBaseUrl('https://api.minimax.io/v1')).toBe(true);
+    expect(isLegacyMiniMaxBaseUrl('https://api.minimax.io')).toBe(true);
+    expect(isLegacyMiniMaxBaseUrl('https://API.MINIMAX.IO/v1/')).toBe(true);
+    expect(isLegacyMiniMaxBaseUrl(NVIDIA_BASE_URL)).toBe(false);
+    expect(isLegacyMiniMaxBaseUrl('not an url')).toBe(false);
+  });
+
+  it('leaves another endpoint exactly as the maker set it', () => {
+    const settings = normalizeAiSettings({
+      baseUrl: 'https://my-own-server.example/v1',
+      model: 'my-own-model',
+      apiKey: 'secret'
+    });
+    expect(settings.baseUrl).toBe('https://my-own-server.example/v1');
+    expect(settings.model).toBe('my-own-model');
+    expect(settings.apiKey).toBe('secret');
+  });
+
+  it('repairs a half-moved setup: NVIDIA with an old model name', () => {
+    // The maker pointed the endpoint at NVIDIA but kept the old model and the
+    // old key: the model is repaired and the old key is dropped.
+    const settings = normalizeAiSettings({
+      baseUrl: NVIDIA_BASE_URL,
+      model: 'MiniMax-M3.1-Flash',
+      apiKey: 'minimax-secret'
+    });
+    expect(settings.baseUrl).toBe(NVIDIA_BASE_URL);
+    expect(settings.model).toBe(NVIDIA_MODEL);
+    expect(settings.apiKey).toBe('');
+  });
+
+  it('keeps a model that is not an old one', () => {
+    const settings = normalizeAiSettings({
+      baseUrl: NVIDIA_BASE_URL,
+      model: 'nvidia/other-model',
+      apiKey: 'nvidia-secret'
+    });
+    expect(settings.model).toBe('nvidia/other-model');
+    expect(settings.apiKey).toBe('nvidia-secret');
+  });
+
+  it('purges the old key from the browser storage', () => {
+    const storage = memoryStorage();
+    storage.setItem(
+      'wireworks.ai.v1',
+      JSON.stringify({ baseUrl: LEGACY_MINIMAX_BASE_URL, model: 'MiniMax-M3.1-Flash', apiKey: 'minimax-secret' })
+    );
+    const settings = new AiSettingsStorage(storage).load();
+    expect(settings.apiKey).toBe('');
+    expect(settings.baseUrl).toBe(NVIDIA_BASE_URL);
+    // The key is really gone from the storage, not only hidden by the reader.
+    const written = JSON.parse(storage.values.get('wireworks.ai.v1') ?? '{}');
+    expect(written.apiKey).toBe('');
+    expect(written.baseUrl).toBe(NVIDIA_BASE_URL);
+  });
+
+  it('migrates the settings file of the desktop build too', () => {
+    const source = readFileSync(resolve(process.cwd(), 'electron/main.cjs'), 'utf8');
+    expect(source).toContain('api.minimax.io');
+    expect(source).toContain('integrate.api.nvidia.com/v1');
+    expect(source).toContain('minimaxai/minimax-m3.1-flash');
+    // The old key is dropped on the way, not kept in the file.
+    expect(source).toMatch(/apiKey:\s*''/);
+    // The flag that the panel shows follows the key that is really saved.
+    expect(source).toMatch(/next\.hasKey\s*=/);
+  });
+});
+
+describe('the transport to NVIDIA', () => {
+  it('asks the endpoint for JSON and sends the model and the thinking depth', async () => {
+    const calls: Array<[string, RequestInit]> = [];
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      calls.push([url, init]);
+      return fakeResponse(200, { choices: [{ message: { content: 'Hello.' } }] });
+    });
+    const answer = await createAiTransport().chat(request({ reasoningEffort: 'high' }));
+    expect(answer.ok).toBe(true);
+    expect(answer.reply?.content).toBe('Hello.');
+    expect(calls).toHaveLength(1);
+    const [url, init] = calls[0];
+    expect(url).toBe('https://integrate.api.nvidia.com/v1/chat/completions');
+    const headers = init.headers as Record<string, string>;
+    expect(headers.Accept).toBe('application/json');
+    expect(headers.Authorization).toBe('Bearer nvidia-secret');
+    const body = JSON.parse(String(init.body));
+    expect(body.model).toBe('minimaxai/minimax-m3.1-flash');
+    expect(body.reasoning_effort).toBe('high');
+    expect(body.stream).toBe(false);
+    expect(body.tools).toHaveLength(1);
+  });
+
+  it('never calls the endpoint without a key', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const answer = await createAiTransport().chat(request({ apiKey: '' }));
+    expect(answer.ok).toBe(false);
+    expect(answer.message).toMatch(/NVIDIA key/);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('the reason of a failed call', () => {
+  it('reads the shapes the endpoint answers with', () => {
+    expect(apiErrorMessage({ error: { message: 'Invalid API key' } }, 400)).toBe('Invalid API key');
+    expect(apiErrorMessage({ error: 'model not found' }, 404)).toBe('model not found');
+    expect(apiErrorMessage({ detail: 'quota exceeded' }, 400)).toBe('quota exceeded');
+    expect(apiErrorMessage({ message: 'slow down' }, 400)).toBe('slow down');
+  });
+
+  it('names the key when the endpoint refuses it', () => {
+    expect(apiErrorMessage({}, 401)).toBe('The endpoint refused the key (401). Check the NVIDIA API key.');
+    expect(apiErrorMessage({}, 403)).toBe('The endpoint refused the key (403). Check the NVIDIA API key.');
+  });
+
+  it('carries the reason of the endpoint along', () => {
+    // The shape NVIDIA really answers with.
+    expect(apiErrorMessage({ status: 403, title: 'Forbidden', detail: 'Authorization failed' }, 403)).toBe(
+      'The endpoint refused the key (403): Authorization failed. Check the NVIDIA API key.'
+    );
+  });
+
+  it('names the rate limit', () => {
+    expect(apiErrorMessage({}, 429)).toMatch(/rate-limiting/);
+  });
+
+  it('falls back to the status of the answer', () => {
+    expect(apiErrorMessage({}, 500)).toBe('The endpoint answered 500.');
+  });
+});
+
+describe('the key stays in the main process', () => {
+  it('never comes back to the renderer', async () => {
+    (window as unknown as Record<string, unknown>).wireworks = {
+      ai: {
+        loadSettings: async () => ({
+          baseUrl: NVIDIA_BASE_URL,
+          model: NVIDIA_MODEL,
+          reasoningEffort: 'medium',
+          confirmActions: true,
+          hasKey: true
+        }),
+        saveSettings: async () => ({}),
+        chat: async () => ({ ok: true })
+      }
+    };
+    const loaded = await loadPersistedAiSettings();
+    expect(loaded.hasKey).toBe(true);
+    expect(loaded.settings.apiKey).toBe('');
+  });
+
+  it('is not carried over the bridge of the model call', async () => {
+    let seen: unknown = null;
+    (window as unknown as Record<string, unknown>).wireworks = {
+      ai: {
+        loadSettings: async () => ({}),
+        saveSettings: async () => ({}),
+        chat: async (payload: unknown) => {
+          seen = payload;
+          return { ok: true, data: { choices: [{ message: { content: 'ok' } }] } };
+        }
+      }
+    };
+    const answer = await createAiTransport().chat(request({ apiKey: 'nvidia-secret' }));
+    expect(answer.ok).toBe(true);
+    expect(JSON.stringify(seen)).not.toContain('nvidia-secret');
+  });
+
+  it('travels to the main process when the maker saves it, and is reported as saved', async () => {
+    let sent: unknown = null;
+    (window as unknown as Record<string, unknown>).wireworks = {
+      ai: {
+        loadSettings: async () => ({}),
+        saveSettings: async (payload: Record<string, unknown>) => {
+          sent = payload;
+          return { ...payload, hasKey: true };
+        },
+        chat: async () => ({ ok: true })
+      }
+    };
+    const saved = await savePersistedAiSettings({ ...DEFAULT_AI_SETTINGS, apiKey: 'nvidia-secret' });
+    expect((sent as Record<string, unknown>).apiKey).toBe('nvidia-secret');
+    expect(saved.hasKey).toBe(true);
+  });
+
+  it('never leaves the key in the settings that come back', async () => {
+    (window as unknown as Record<string, unknown>).wireworks = {
+      ai: {
+        loadSettings: async () => ({
+          baseUrl: NVIDIA_BASE_URL,
+          model: NVIDIA_MODEL,
+          reasoningEffort: 'medium',
+          confirmActions: true,
+          hasKey: true,
+          apiKey: 'nvidia-secret'
+        }),
+        saveSettings: async () => ({}),
+        chat: async () => ({ ok: true })
+      }
+    };
+    const loaded = await loadPersistedAiSettings();
+    expect(loaded.settings.apiKey).toBe('');
+  });
+});

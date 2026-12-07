@@ -13,6 +13,19 @@ import { useAssistantStore } from './assistantStore';
 
 const REASONING_EFFORTS: AiReasoningEffort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 
+/**
+ * The models the drawer offers.
+ *
+ * The known models of the provider, plus the model of the maker when it is
+ * something else — a maker who points the assistant at another
+ * OpenAI-compatible endpoint keeps their own model in the list.
+ */
+function modelOptions(current: string): string[] {
+  const models = [...AI_MODELS];
+  if (current && !models.includes(current)) models.unshift(current);
+  return models;
+}
+
 function ApprovalCard(): React.ReactElement | null {
   const approval = useAssistantStore((state) => state.approval);
   const approve = useAssistantStore((state) => state.approve);
@@ -133,8 +146,8 @@ function SettingsDrawer(): React.ReactElement {
         <span>API key</span>
         <input
           type="password"
-          aria-label="MiniMax API key"
-          placeholder={hasKey ? 'A key is saved' : 'Paste the MiniMax key'}
+          aria-label="NVIDIA API key"
+          placeholder={hasKey ? 'A key is saved' : 'Paste the NVIDIA key'}
           value={draft.apiKey}
           onChange={(event) => setDraft({ ...draft, apiKey: event.target.value })}
         />
@@ -155,7 +168,7 @@ function SettingsDrawer(): React.ReactElement {
           value={draft.model}
           onChange={(event) => setDraft({ ...draft, model: event.target.value })}
         >
-          {AI_MODELS.map((model) => (
+          {modelOptions(draft.model).map((model) => (
             <option key={model} value={model}>
               {model}
             </option>
@@ -191,6 +204,10 @@ function SettingsDrawer(): React.ReactElement {
         </button>
         {saved ? <span className="assistant-settings-saved">Saved</span> : null}
       </div>
+      <p className="assistant-settings-note">
+        The assistant talks to <strong>NVIDIA</strong> — the key comes from <span className="mono">build.nvidia.com</span>,
+        where NVIDIA hosts the model free of charge for a trial account.
+      </p>
       <p className="assistant-settings-note">
         The key stays outside the project: in the user-data folder of the desktop build, in this browser&rsquo;s
         storage otherwise. It never travels with a shared project file.

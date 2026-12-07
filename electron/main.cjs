@@ -11,11 +11,19 @@ const STARTUP_FAIL_SAFE_MS = 13_000;
 const LIBRARY_FILE = 'library.json';
 const AI_SETTINGS_FILE = 'ai-settings.json';
 const DEFAULT_AI_SETTINGS = {
-  baseUrl: 'https://api.minimax.io/v1',
-  model: 'MiniMax-M3.1-Flash',
+  baseUrl: 'https://integrate.api.nvidia.com/v1',
+  model: 'minimaxai/minimax-m3.1-flash',
   reasoningEffort: 'medium',
   confirmActions: true
 };
+// The endpoint of the old provider. A settings file that still points at it
+// is migrated to NVIDIA (the key changes with it: a MiniMax key is not an
+// NVIDIA key).
+const LEGACY_MINIMAX_HOST = 'api.minimax.io';
+const NVIDIA_HOST = 'integrate.api.nvidia.com';
+// The model names of the old provider. A setup that points at NVIDIA but
+// still carries one of them is half-moved: its key is a MiniMax key.
+const LEGACY_MINIMAX_MODELS = ['MiniMax-M3.1-Flash', 'MiniMax-M3', 'MiniMax-M4'];
 const isDev = !app.isPackaged && !!process.env.ELECTRON_START_URL;
 // Development/test hook: an isolated profile lets a second koko build run
 // beside an installed Wire Works build without touching the maker's data.
@@ -57,19 +65,32 @@ function libraryPath() {
   return path.join(app.getPath('userData'), LIBRARY_FILE);
 }
 
+/**
+ * Read a JSON file of the user-data folder.
+ *
+ * A file written by a Windows editor (Notepad writes a byte-order mark) is
+ * read as well: the mark is stripped before the JSON is parsed. Without it a
+ * hand-edited settings file would be read as empty — and the maker's key
+ * would be gone.
+ */
+function readJsonFile(file) {
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Read the library file; a missing or broken file reads as an empty library. */
 function readLibrary() {
   const file = libraryPath();
   if (!existsSync(file)) return { version: 1, entries: [] };
-  try {
-    const parsed = JSON.parse(readFileSync(file, 'utf8'));
-    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.entries)) {
-      return { version: 1, entries: [] };
-    }
-    return { version: parsed.version ?? 1, entries: parsed.entries };
-  } catch {
+  const parsed = readJsonFile(file);
+  if (!parsed || !Array.isArray(parsed.entries)) {
     return { version: 1, entries: [] };
   }
+  return { version: parsed.version ?? 1, entries: parsed.entries };
 }
 
 /** Write the library file. */
@@ -90,21 +111,103 @@ function aiSettingsPath() {
   return path.join(app.getPath('userData'), AI_SETTINGS_FILE);
 }
 
-/** Read the settings of the assistant; a missing or broken file reads as the defaults. */
+/** Does this endpoint point at the old MiniMax cloud? */
+function isLegacyMiniMaxBaseUrl(baseUrl) {
+  try {
+    return new URL(baseUrl).hostname.toLowerCase() === LEGACY_MINIMAX_HOST;
+  } catch {
+    return false;
+  }
+}
+
+/** Does this endpoint point at NVIDIA? */
+function isNvidiaBaseUrl(baseUrl) {
+  try {
+    return new URL(baseUrl).hostname.toLowerCase() === NVIDIA_HOST;
+  } catch {
+    return false;
+  }
+}
+
+/** The raw reason in the answer of the endpoint, if there is one. */
+function aiErrorDetail(payload) {
+  if (!payload || typeof payload !== 'object') return undefined;
+  const body = payload;
+  const error = body.error;
+  if (typeof error === 'string' && error.trim()) return error.trim();
+  if (error && typeof error === 'object') {
+    const message = error.message;
+    if (typeof message === 'string' && message.trim()) return message.trim();
+  }
+  for (const field of ['message', 'detail', 'title']) {
+    const value = body[field];
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return undefined;
+}
+
+/**
+ * The reason of a failed call, read out of the answer of the endpoint.
+ *
+ * The endpoint answers with several shapes: `error.message`, a plain `error`
+ * string, `message`, `detail` or `title`. When there is nothing to read, the
+ * status speaks: 401/403 mean the key, 429 means the rate limit.
+ */
+function aiErrorMessage(payload, status) {
+  const detail = aiErrorDetail(payload);
+  if (status === 401 || status === 403) {
+    const reason = detail ? `: ${detail}` : '';
+    return `The endpoint refused the key (${status})${reason}. Check the NVIDIA API key.`;
+  }
+  if (status === 429) {
+    const reason = detail ? `: ${detail}` : '';
+    return `The endpoint is rate-limiting the calls (429)${reason}. Wait a moment and try again.`;
+  }
+  return detail ?? `The endpoint answered ${status}.`;
+}
+
+/** Write the settings file; the key stays in this process and on this disk. */
+function writeAiSettingsFile(settings) {
+  const file = aiSettingsPath();
+  writeFileSync(
+    file,
+    JSON.stringify(
+      {
+        version: 1,
+        baseUrl: settings.baseUrl,
+        model: settings.model,
+        reasoningEffort: settings.reasoningEffort,
+        confirmActions: settings.confirmActions,
+        apiKey: settings.apiKey ?? ''
+      },
+      null,
+      2
+    ),
+    'utf8'
+  );
+}
+
+/**
+ * Read the settings of the assistant; a missing or broken file reads as the
+ * defaults.
+ *
+ * A file that still belongs to the old provider is migrated to NVIDIA and
+ * written back: the endpoint and the model change, and the old key is dropped
+ * — a MiniMax key is not an NVIDIA key, so it is never sent there.
+ */
 function readAiSettings() {
   const file = aiSettingsPath();
   let stored = {};
   if (existsSync(file)) {
-    try {
-      const parsed = JSON.parse(readFileSync(file, 'utf8'));
-      if (parsed && typeof parsed === 'object') stored = parsed;
-    } catch {
-      stored = {};
-    }
+    const parsed = readJsonFile(file);
+    if (parsed) stored = parsed;
   }
   const apiKey = typeof stored.apiKey === 'string' ? stored.apiKey.trim() : '';
-  return {
-    baseUrl: typeof stored.baseUrl === 'string' && stored.baseUrl.trim() ? stored.baseUrl.trim() : DEFAULT_AI_SETTINGS.baseUrl,
+  const baseUrl = typeof stored.baseUrl === 'string' && stored.baseUrl.trim()
+    ? stored.baseUrl.trim()
+    : DEFAULT_AI_SETTINGS.baseUrl;
+  const settings = {
+    baseUrl,
     model: typeof stored.model === 'string' && stored.model.trim() ? stored.model.trim() : DEFAULT_AI_SETTINGS.model,
     reasoningEffort: typeof stored.reasoningEffort === 'string' && stored.reasoningEffort.trim()
       ? stored.reasoningEffort.trim()
@@ -113,6 +216,24 @@ function readAiSettings() {
     apiKey,
     hasKey: apiKey.length > 0
   };
+  const legacy =
+    isLegacyMiniMaxBaseUrl(baseUrl) || (isNvidiaBaseUrl(baseUrl) && LEGACY_MINIMAX_MODELS.includes(settings.model));
+  if (legacy) {
+    const migrated = {
+      ...settings,
+      baseUrl: isLegacyMiniMaxBaseUrl(baseUrl) ? DEFAULT_AI_SETTINGS.baseUrl : settings.baseUrl,
+      model: DEFAULT_AI_SETTINGS.model,
+      apiKey: '',
+      hasKey: false
+    };
+    try {
+      writeAiSettingsFile(migrated);
+    } catch {
+      /* the migration must never break the app */
+    }
+    return migrated;
+  }
+  return settings;
 }
 
 /** The settings without the key — this is what the renderer may see. */
@@ -129,9 +250,13 @@ function publicAiSettings(settings) {
 /** Write the settings of the assistant; the key stays in this process. */
 function writeAiSettings(payload) {
   const current = readAiSettings();
+  const askedBaseUrl = typeof payload?.baseUrl === 'string' && payload.baseUrl.trim()
+    ? payload.baseUrl.trim()
+    : current.baseUrl;
   const next = {
     ...current,
-    baseUrl: typeof payload?.baseUrl === 'string' && payload.baseUrl.trim() ? payload.baseUrl.trim() : current.baseUrl,
+    // The old endpoint is never written back: the provider is NVIDIA now.
+    baseUrl: isLegacyMiniMaxBaseUrl(askedBaseUrl) ? DEFAULT_AI_SETTINGS.baseUrl : askedBaseUrl,
     model: typeof payload?.model === 'string' && payload.model.trim() ? payload.model.trim() : current.model,
     reasoningEffort: typeof payload?.reasoningEffort === 'string' && payload.reasoningEffort.trim()
       ? payload.reasoningEffort.trim()
@@ -139,23 +264,10 @@ function writeAiSettings(payload) {
     confirmActions: typeof payload?.confirmActions === 'boolean' ? payload.confirmActions : current.confirmActions
   };
   if (typeof payload?.apiKey === 'string') next.apiKey = payload.apiKey.trim();
-  const file = aiSettingsPath();
-  writeFileSync(
-    file,
-    JSON.stringify(
-      {
-        version: 1,
-        baseUrl: next.baseUrl,
-        model: next.model,
-        reasoningEffort: next.reasoningEffort,
-        confirmActions: next.confirmActions,
-        apiKey: next.apiKey
-      },
-      null,
-      2
-    ),
-    'utf8'
-  );
+  // The key may just have arrived (or just have been cleared): the flag that
+  // the panel shows follows the key that is really on the disk.
+  next.hasKey = typeof next.apiKey === 'string' && next.apiKey.trim().length > 0;
+  writeAiSettingsFile(next);
   return publicAiSettings(next);
 }
 
@@ -493,11 +605,12 @@ if (!gotSingleInstanceLock) {
   ipcMain.handle('wireworks:ai-settings-load', () => publicAiSettings(readAiSettings()));
   ipcMain.handle('wireworks:ai-settings-save', (_event, payload) => writeAiSettings(payload));
 
-  // E29: the call to MiniMax — proxied so that the key never reaches the renderer.
+  // E29: the call to the model (NVIDIA) — proxied so that the key never
+  // reaches the renderer.
   ipcMain.handle('wireworks:ai-chat', async (_event, payload) => {
     const settings = readAiSettings();
     if (!settings.hasKey) {
-      return { ok: false, message: 'No MiniMax API key saved in the assistant settings.' };
+      return { ok: false, message: 'No NVIDIA API key saved in the assistant settings.' };
     }
     const baseUrl =
       typeof payload?.baseUrl === 'string' && payload.baseUrl.trim() ? payload.baseUrl.trim() : settings.baseUrl;
@@ -520,6 +633,7 @@ if (!gotSingleInstanceLock) {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          Accept: 'application/json',
           Authorization: `Bearer ${settings.apiKey}`
         },
         body: JSON.stringify(body)
@@ -532,8 +646,7 @@ if (!gotSingleInstanceLock) {
         data = { error: text.slice(0, 400) };
       }
       if (!response.ok) {
-        const message = data?.error?.message ?? `The endpoint answered ${response.status}.`;
-        return { ok: false, message };
+        return { ok: false, message: aiErrorMessage(data, response.status) };
       }
       return { ok: true, data };
     } catch (error) {

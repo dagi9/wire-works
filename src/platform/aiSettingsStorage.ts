@@ -1,5 +1,5 @@
 import type { AiSettings } from '../ai/types';
-import { normalizeAiSettings } from '../ai/types';
+import { isLegacyMiniMaxBaseUrl, normalizeAiSettings } from '../ai/types';
 import type { KeyValueStorage } from './config';
 
 /**
@@ -27,7 +27,17 @@ export class AiSettingsStorage {
     const raw = this.storage.getItem(this.key);
     if (!raw) return normalizeAiSettings(undefined);
     try {
-      return normalizeAiSettings(JSON.parse(raw));
+      const parsed = JSON.parse(raw);
+      const settings = normalizeAiSettings(parsed);
+      // A setup that still points at the old provider is written back
+      // migrated: the old key is really gone from the storage, not only
+      // hidden by the reader.
+      const legacy =
+        parsed && typeof parsed === 'object' && typeof parsed.baseUrl === 'string'
+          ? isLegacyMiniMaxBaseUrl(parsed.baseUrl)
+          : false;
+      if (legacy) this.save(settings);
+      return settings;
     } catch {
       return normalizeAiSettings(undefined);
     }

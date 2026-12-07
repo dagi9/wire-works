@@ -22,7 +22,7 @@ contextBridge.exposeInMainWorld('wireworks', {
     save: (payload) => ipcRenderer.invoke('wireworks:library-save', payload)
   },
   /**
-   * E29: the bench assistant (MiniMax).
+   * E29: the bench assistant (NVIDIA).
    * The API key stays in the main process: the renderer only ever learns
    * whether a key is saved, and the model call is proxied through here.
    */

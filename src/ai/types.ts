@@ -1,10 +1,10 @@
 /**
  * E29 — the types of the bench assistant.
  *
- * The assistant talks to the MiniMax API (OpenAI-compatible chat completions)
- * and works inside the app through a small, fixed set of tools. Everything in
- * this folder is pure: the model call itself lives in `src/platform/`, so the
- * assistant can be tested without a network.
+ * The assistant talks to the **NVIDIA API** (an OpenAI-compatible chat
+ * completions endpoint) and works inside the app through a small, fixed set of
+ * tools. Everything in this folder is pure: the model call itself lives in
+ * `src/platform/`, so the assistant can be tested without a network.
  */
 
 /** The role of a message in the conversation. */
@@ -25,9 +25,10 @@ export interface AiMessage {
   /**
    * The thinking of the model.
    *
-   * The MiniMax models think out loud and return that thinking separately. The
-   * whole assistant message — the thinking included — has to go back into the
-   * history, or the chain of reasoning breaks between the tool calls.
+   * The model thinks out loud and returns that thinking separately (in
+   * `reasoning_content`). The whole assistant message — the thinking
+   * included — has to go back into the history, or the chain of reasoning
+   * breaks between the tool calls.
    */
   reasoning?: string;
   /** The tools the model asked for in this turn. */
@@ -72,7 +73,7 @@ export interface AiChatRequest {
   reasoningEffort: AiReasoningEffort;
 }
 
-/** How deep the model thinks. `MiniMax-M3.1-Flash` always thinks. */
+/** How deep the model thinks. The model always thinks; this sets how much. */
 export type AiReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 /** The answer of the model. */
@@ -102,21 +103,61 @@ export interface AiSettings {
   confirmActions: boolean;
 }
 
+/** The provider of the assistant: NVIDIA's hosted, OpenAI-compatible API. */
+export const AI_PROVIDER = 'NVIDIA';
+
+/** The endpoint of the provider. */
+export const NVIDIA_BASE_URL = 'https://integrate.api.nvidia.com/v1';
+
+/** The model of the provider (the same weights MiniMax publishes, served by NVIDIA). */
+export const NVIDIA_MODEL = 'minimaxai/minimax-m3.1-flash';
+
+/** The endpoint of the old provider. Settings that still point at it are migrated. */
+export const LEGACY_MINIMAX_BASE_URL = 'https://api.minimax.io/v1';
+
+/** The model names of the old provider. */
+export const LEGACY_MINIMAX_MODELS: readonly string[] = ['MiniMax-M3.1-Flash', 'MiniMax-M3', 'MiniMax-M4'];
+
 /** The settings the assistant starts with. */
 export const DEFAULT_AI_SETTINGS: AiSettings = {
   apiKey: '',
-  baseUrl: 'https://api.minimax.io/v1',
-  model: 'MiniMax-M3.1-Flash',
+  baseUrl: NVIDIA_BASE_URL,
+  model: NVIDIA_MODEL,
   reasoningEffort: 'medium',
   confirmActions: true
 };
 
 /** The models the assistant knows. */
-export const AI_MODELS: readonly string[] = [
-  'MiniMax-M3.1-Flash',
-  'MiniMax-M3',
-  'MiniMax-M4'
-];
+export const AI_MODELS: readonly string[] = [NVIDIA_MODEL];
+
+/** Does this endpoint point at the old MiniMax cloud? */
+export function isLegacyMiniMaxBaseUrl(baseUrl: string): boolean {
+  try {
+    return new URL(baseUrl).hostname.toLowerCase() === 'api.minimax.io';
+  } catch {
+    return false;
+  }
+}
+
+/** Does this endpoint point at NVIDIA? */
+export function isNvidiaBaseUrl(baseUrl: string): boolean {
+  try {
+    return new URL(baseUrl).hostname.toLowerCase() === 'integrate.api.nvidia.com';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Does this setup still belong to the old provider?
+ *
+ * Either it points at the old cloud, or it points at NVIDIA but still carries
+ * an old model name — a half-moved setup, whose key is a MiniMax key.
+ */
+export function isLegacyAiSetup(baseUrl: string, model: string): boolean {
+  if (isLegacyMiniMaxBaseUrl(baseUrl)) return true;
+  return isNvidiaBaseUrl(baseUrl) && LEGACY_MINIMAX_MODELS.includes(model);
+}
 
 /** The settings without the key — what the renderer may see in the desktop build. */
 export interface AiSettingsPublic {
@@ -143,14 +184,24 @@ export function settingsPublic(settings: AiSettings): AiSettingsPublic {
 export function normalizeAiSettings(raw: unknown): AiSettings {
   const source = (raw ?? {}) as Partial<AiSettings>;
   const effort = source.reasoningEffort;
+  const baseUrl =
+    typeof source.baseUrl === 'string' && source.baseUrl.trim()
+      ? source.baseUrl.trim().replace(/\/+$/, '')
+      : DEFAULT_AI_SETTINGS.baseUrl;
+  const model =
+    typeof source.model === 'string' && source.model.trim() ? source.model.trim() : DEFAULT_AI_SETTINGS.model;
+  // A setup that still belongs to the old provider moves to NVIDIA: the
+  // endpoint, the model and the key all change. A MiniMax key is not an NVIDIA
+  // key, so the old one is dropped here instead of being sent to NVIDIA.
+  const legacy = isLegacyAiSetup(baseUrl, model);
   return {
-    apiKey: typeof source.apiKey === 'string' ? source.apiKey : DEFAULT_AI_SETTINGS.apiKey,
-    baseUrl:
-      typeof source.baseUrl === 'string' && source.baseUrl.trim()
-        ? source.baseUrl.trim().replace(/\/+$/, '')
-        : DEFAULT_AI_SETTINGS.baseUrl,
-    model:
-      typeof source.model === 'string' && source.model.trim() ? source.model.trim() : DEFAULT_AI_SETTINGS.model,
+    apiKey: legacy
+      ? ''
+      : typeof source.apiKey === 'string'
+        ? source.apiKey
+        : DEFAULT_AI_SETTINGS.apiKey,
+    baseUrl: legacy && isLegacyMiniMaxBaseUrl(baseUrl) ? DEFAULT_AI_SETTINGS.baseUrl : baseUrl,
+    model: legacy ? DEFAULT_AI_SETTINGS.model : model,
     reasoningEffort:
       effort === 'low' || effort === 'medium' || effort === 'high' || effort === 'xhigh' || effort === 'max'
         ? effort

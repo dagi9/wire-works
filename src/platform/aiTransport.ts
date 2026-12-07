@@ -2,10 +2,11 @@ import type { AiChatRequest, AiChatResponse, AiTransport } from '../ai/types';
 import { getDesktopBridge } from '../desktop/updateBridge';
 
 /**
- * E29 — the transport to MiniMax.
+ * E29 — the transport to the model.
  *
  * The API is OpenAI-compatible: `POST {baseUrl}/chat/completions` with the
- * model, the messages, the tools and `reasoning_effort`.
+ * model, the messages, the tools and `reasoning_effort`. The provider is
+ * NVIDIA's hosted endpoint (`https://integrate.api.nvidia.com/v1`).
  *
  * The desktop build proxies the call through the Electron main process: the
  * key stays there (it is added as the `Authorization` header in the main
@@ -71,6 +72,43 @@ export function parseChatCompletion(payload: unknown): AiChatResponse {
   };
 }
 
+/** The raw reason in the answer of the endpoint, if there is one. */
+function errorDetail(payload: unknown): string | undefined {
+  if (!payload || typeof payload !== 'object') return undefined;
+  const body = payload as Record<string, any>;
+  const error = body.error;
+  if (typeof error === 'string' && error.trim()) return error.trim();
+  if (error && typeof error === 'object') {
+    const message = (error as Record<string, unknown>).message;
+    if (typeof message === 'string' && message.trim()) return message.trim();
+  }
+  for (const field of ['message', 'detail', 'title']) {
+    const value = body[field];
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return undefined;
+}
+
+/**
+ * The reason of a failed call, read out of the answer of the endpoint.
+ *
+ * The endpoint answers with several shapes: `error.message`, a plain `error`
+ * string, `message`, `detail` or `title`. When there is nothing to read, the
+ * status speaks: 401/403 mean the key, 429 means the rate limit.
+ */
+export function apiErrorMessage(payload: unknown, status: number): string {
+  const detail = errorDetail(payload);
+  if (status === 401 || status === 403) {
+    const reason = detail ? `: ${detail}` : '';
+    return `The endpoint refused the key (${status})${reason}. Check the NVIDIA API key.`;
+  }
+  if (status === 429) {
+    const reason = detail ? `: ${detail}` : '';
+    return `The endpoint is rate-limiting the calls (429)${reason}. Wait a moment and try again.`;
+  }
+  return detail ?? `The endpoint answered ${status}.`;
+}
+
 /** The body of the request of the endpoint. */
 export function chatCompletionBody(request: AiChatRequest): Record<string, unknown> {
   return {
@@ -101,7 +139,7 @@ export function chatCompletionBody(request: AiChatRequest): Record<string, unkno
 function browserTransport(): AiTransport {
   return {
     async chat(request: AiChatRequest): Promise<AiChatResponse> {
-      if (!request.apiKey) return { ok: false, message: 'No API key. Save the MiniMax key in the assistant settings.' };
+      if (!request.apiKey) return { ok: false, message: 'No API key. Save the NVIDIA key in the assistant settings.' };
       const url = `${request.baseUrl.replace(/\/+$/, '')}/chat/completions`;
       let response: Response;
       try {
@@ -109,6 +147,7 @@ function browserTransport(): AiTransport {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
+            Accept: 'application/json',
             Authorization: `Bearer ${request.apiKey}`
           },
           body: JSON.stringify(chatCompletionBody(request))
@@ -125,9 +164,7 @@ function browserTransport(): AiTransport {
         payload = { error: text.slice(0, 400) };
       }
       if (!response.ok) {
-        const body = payload as { error?: { message?: string } };
-        const message = body?.error?.message ?? `The endpoint answered ${response.status}.`;
-        return { ok: false, message };
+        return { ok: false, message: apiErrorMessage(payload, response.status) };
       }
       return parseChatCompletion(payload);
     }

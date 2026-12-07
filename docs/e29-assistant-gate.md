@@ -1,12 +1,34 @@
 # E29 gate — The bench assistant inside the app
 
-Status: **PASS.** The app now carries a bench assistant: MiniMax M3.1 Flash, wired into the maker's own window. It knows the app (a curated knowledge base that ships with the build), it reads the live document, and it can act — but only through the app's own command line, always in the command log, always undoable.
+Status: **PASS.** The app now carries a bench assistant: MiniMax M3.1 Flash served by **NVIDIA**, wired into the maker's own window. It knows the app (a curated knowledge base that ships with the build), it reads the live document, and it can act — but only through the app's own command line, always in the command log, always undoable.
+
+## The provider
+
+The assistant talks to **NVIDIA's hosted API** (`https://integrate.api.nvidia.com/v1`), which serves the model `minimaxai/minimax-m3.1-flash`. The endpoint is OpenAI-compatible, so the agent loop, the four tools, the approvals and the command log did not change — only the provider did. NVIDIA's access is free of charge for a trial account (`build.nvidia.com`), subject to the account limits and the model terms; the app ships no weights, no data leaves the machine except the prompt of the turn.
+
+A setup that still points at the old MiniMax cloud (`api.minimax.io`) is migrated when the settings are read: the endpoint and the model become NVIDIA's, and the old key is dropped — a MiniMax key is not an NVIDIA key, so it is never sent to NVIDIA. The maker's thinking depth and the approval flag survive the move. The migration happens in the desktop build on the settings file itself (the old key is really deleted from the disk) and in the browser build in `localStorage`; an endpoint the maker set themselves is never touched.
+
+## Evidence of the move to NVIDIA
+
+```text
+npm run typecheck  -> clean
+npx vitest run     -> Test Files 70 passed (70)  Tests 928 passed (928)
+                       (+ tests/nvidia-assistant.test.ts, 18 tests)
+npx vite build     -> built in 1m 14s
+node --check       -> electron/main.cjs ok, electron/preload.cjs ok
+```
+
+- `tests/nvidia-assistant.test.ts` (18) — the provider (the endpoint, the model, the thinking depth, the approval); the migration (a MiniMax setup moves over, the old key is dropped, the choices of the maker survive, another endpoint is left alone, **a half-moved setup is repaired**, **the old key is purged from the browser storage**); the transport (the URL, the `Accept: application/json` header, the model and the thinking depth in the body, **no call without a key**); the reason of a failed call (the shapes NVIDIA answers with, the key, the rate limit); and the privacy of the key (it never comes back to the renderer and never travels over the bridge of the model call).
+- **Native Electron** (isolated user-data folder, a settings file written by a Windows editor with a byte-order mark): the launch migrated the file to `https://integrate.api.nvidia.com/v1` / `minimaxai/minimax-m3.1-flash`, dropped the old key and kept `reasoningEffort: high` and `confirmActions: false`. A half-moved file (NVIDIA endpoint, old model name) had its model repaired and its old key dropped; a clean NVIDIA file was left untouched, key included.
+- **Live call through the desktop proxy** (a deliberately wrong key): NVIDIA answered `403 {"title":"Forbidden","detail":"Authorization failed"}` and the app reported *"The endpoint refused the key (403): Authorization failed. Check the NVIDIA API key."*
+- **The key flow in the native app**: the maker opens the Assistant, the settings drawer, pastes the key and saves — the panel answers *"Saved"*, the *no key* badge disappears and the key lands in `ai-settings.json` of the user-data folder (never in the renderer).
+- **Browser** (the production build, zero console errors): the settings drawer shows *NVIDIA API key*, the endpoint `https://integrate.api.nvidia.com/v1` and the model `minimaxai/minimax-m3.1-flash`.
 
 ## What "trained" means here
 
 The maker has no forum, so the app carries its own teacher. **No model weights are trained**: the assistant is grounded in a knowledge base that ships inside the build — ten curated documents (`src/ai/knowledge/*.md`) about the workflow, the command line, the numbers of the workshop, the techniques of the toolbox, the smart jig and the bench, the makeability rules, the tips and tricks of the bench, the troubleshooting, the map of the app and the limits of the assistant.
 
-The retrieval is a keyword score over the chunks of those documents (`src/ai/knowledge.ts`, `searchKnowledge`). The chunks that answer the question are put into the system prompt. The model is the maker's own MiniMax account — the app ships no weights, no data leaves the machine except the prompt of the turn.
+The retrieval is a keyword score over the chunks of those documents (`src/ai/knowledge.ts`, `searchKnowledge`). The chunks that answer the question are put into the system prompt. The model is the maker's own NVIDIA account — the app ships no weights, no data leaves the machine except the prompt of the turn.
 
 ## What shipped
 
@@ -17,7 +39,7 @@ The retrieval is a keyword score over the chunks of those documents (`src/ai/kno
 
 ### The assistant
 
-- **The types** (`src/ai/types.ts`): the messages, the tool definitions, the request and the answer of the endpoint, the transport, the settings — `MiniMax-M3.1-Flash` is the default model, the endpoint is `https://api.minimax.io/v1`, and the reasoning effort is one of `low | medium | high | xhigh | max`.
+- **The types** (`src/ai/types.ts`): the messages, the tool definitions, the request and the answer of the endpoint, the transport, the settings — `minimaxai/minimax-m3.1-flash` is the default model, the endpoint is `https://integrate.api.nvidia.com/v1`, and the reasoning effort is one of `low | medium | high | xhigh | max`.
 - **The context** (`src/ai/context.ts`): the live state of the document as plain lines — the project, the tolerances, the sketches (and the picture under them), the named sections, the parts, the jigs, the findings of the design-health pass, the selection and the last commands. It is rebuilt for every turn, so the assistant always reads the piece as it is *now*.
 - **The prompt** (`src/ai/prompt.ts`): the role, the seven rules that never bend (millimetres and degrees, command-only mutations, the reach is the tool list, advisory mode, preview until proven, the metal decides, ask before you act), the retrieved knowledge and the live state. It is built as text, so it can be read in a test and shown to the maker.
 - **The tools** (`src/ai/tools.ts`): **four**, and nothing else —
@@ -78,6 +100,7 @@ Browser verification on the running production build (`vite preview`, Chrome, **
 - **`measure reject` could never be run.** The command line parses `measure …` before `measure reject …`, so the rejection of a measurement fell into the measurement parser and was refused with *"measure requires batch=…"*. The rejection verb is now parsed first (`src/app/commandLine.ts`), so the assistant — and the maker — can reject a measurement. The test that lists every verb of the command line caught it.
 - **The `fixture` verb was documented wrongly.** The knowledge and the command reference said `fixture <name> <materialId> [type=…]`; the parser reads the second token as the **type** (`mandrel`, `angle-bend`, `coil`, `pull-through`, `surface`, `other`). Both documents now carry the real syntax.
 - **The error of a turn was shown twice** in the panel (once in the transcript, once in the error strip). The strip only appears when the transcript does not already carry the failure.
+- **A settings file written by a Windows editor was read as empty.** Notepad and other Windows editors write UTF-8 with a byte-order mark, and `JSON.parse` refuses such a file: the app fell back to the defaults and the maker's key looked as if it had never been saved. The reader now strips the mark before it parses (`readJsonFile` in `electron/main.cjs`) — the library file is read the same way.
 
 ## Deviations from the plan
 
