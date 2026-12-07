@@ -11,7 +11,7 @@ import {
   normalizeAiSettings,
   type AiChatRequest
 } from '../src/ai/types';
-import { apiErrorMessage, createAiTransport } from '../src/platform/aiTransport';
+import { apiErrorMessage, createAiTransport, localProxyUrl } from '../src/platform/aiTransport';
 import { AiSettingsStorage } from '../src/platform/aiSettingsStorage';
 import { loadPersistedAiSettings, savePersistedAiSettings } from '../src/app/aiStore';
 import type { KeyValueStorage } from '../src/platform/config';
@@ -51,6 +51,7 @@ function fakeResponse(status: number, payload: unknown): Response {
   return {
     ok: status >= 200 && status < 300,
     status,
+    headers: new Headers({ 'content-type': 'application/json' }),
     text: async () => text
   } as unknown as Response;
 }
@@ -189,8 +190,7 @@ describe('the transport to NVIDIA', () => {
     expect(answer.ok).toBe(true);
     expect(answer.reply?.content).toBe('Hello.');
     expect(calls).toHaveLength(1);
-    const [url, init] = calls[0];
-    expect(url).toBe('https://integrate.api.nvidia.com/v1/chat/completions');
+    const [, init] = calls[0];
     const headers = init.headers as Record<string, string>;
     expect(headers.Accept).toBe('application/json');
     expect(headers.Authorization).toBe('Bearer nvidia-secret');
@@ -208,6 +208,73 @@ describe('the transport to NVIDIA', () => {
     expect(answer.ok).toBe(false);
     expect(answer.message).toMatch(/NVIDIA key/);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('the browser build and the local proxy', () => {
+  it('builds the proxy path for the endpoint of the provider', () => {
+    expect(localProxyUrl(NVIDIA_BASE_URL)).toBe('/api/nvidia/v1/chat/completions');
+    expect(localProxyUrl('https://integrate.api.nvidia.com')).toBe('/api/nvidia/chat/completions');
+    // Another endpoint has no proxy: it is called directly.
+    expect(localProxyUrl('https://my-own-server.example/v1')).toBeUndefined();
+  });
+
+  it('goes through the local proxy, because NVIDIA does not answer a browser', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', async (url: string) => {
+      calls.push(url);
+      return fakeResponse(200, { choices: [{ message: { content: 'Hello.' } }] });
+    });
+    const answer = await createAiTransport().chat(request());
+    expect(answer.ok).toBe(true);
+    expect(answer.reply?.content).toBe('Hello.');
+    // The proxy first: the browser never talks to NVIDIA directly.
+    expect(calls).toEqual(['/api/nvidia/v1/chat/completions']);
+  });
+
+  it('falls back to the direct call when the proxy is not there', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', async (url: string) => {
+      calls.push(url);
+      if (url.startsWith('/api/nvidia')) throw new TypeError('Failed to fetch');
+      return fakeResponse(200, { choices: [{ message: { content: 'Direct.' } }] });
+    });
+    const answer = await createAiTransport().chat(request());
+    expect(answer.ok).toBe(true);
+    expect(calls).toEqual(['/api/nvidia/v1/chat/completions', 'https://integrate.api.nvidia.com/v1/chat/completions']);
+  });
+
+  it('does not mistake the index of a static server for the answer of the endpoint', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', async (url: string) => {
+      calls.push(url);
+      if (url.startsWith('/api/nvidia')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'text/html' }),
+          text: async () => '<!doctype html><title>koko</title>'
+        } as unknown as Response;
+      }
+      return fakeResponse(200, { choices: [{ message: { content: 'Direct.' } }] });
+    });
+    const answer = await createAiTransport().chat(request());
+    expect(answer.ok).toBe(true);
+    expect(calls).toHaveLength(2);
+  });
+
+  it('reports the real reason of NVIDIA, not the CORS wall', async () => {
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url.startsWith('/api/nvidia')) {
+        return fakeResponse(403, { status: 403, title: 'Forbidden', detail: 'Authorization failed' });
+      }
+      throw new TypeError('Failed to fetch');
+    });
+    const answer = await createAiTransport().chat(request());
+    expect(answer.ok).toBe(false);
+    expect(answer.message).toBe(
+      'The endpoint refused the key (403): Authorization failed. Check the NVIDIA API key.'
+    );
   });
 });
 

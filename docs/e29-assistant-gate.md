@@ -12,15 +12,16 @@ A setup that still points at the old MiniMax cloud (`api.minimax.io`) is migrate
 
 ```text
 npm run typecheck  -> clean
-npx vitest run     -> Test Files 70 passed (70)  Tests 928 passed (928)
-                       (+ tests/nvidia-assistant.test.ts, 18 tests)
+npx vitest run     -> Test Files 70 passed (70)  Tests 933 passed (933)
+                       (+ tests/nvidia-assistant.test.ts, 25 tests)
 npx vite build     -> built in 1m 14s
 node --check       -> electron/main.cjs ok, electron/preload.cjs ok
 ```
 
-- `tests/nvidia-assistant.test.ts` (18) — the provider (the endpoint, the model, the thinking depth, the approval); the migration (a MiniMax setup moves over, the old key is dropped, the choices of the maker survive, another endpoint is left alone, **a half-moved setup is repaired**, **the old key is purged from the browser storage**); the transport (the URL, the `Accept: application/json` header, the model and the thinking depth in the body, **no call without a key**); the reason of a failed call (the shapes NVIDIA answers with, the key, the rate limit); and the privacy of the key (it never comes back to the renderer and never travels over the bridge of the model call).
+- `tests/nvidia-assistant.test.ts` (25) — the provider (the endpoint, the model, the thinking depth, the approval); the migration (a MiniMax setup moves over, the old key is dropped, the choices of the maker survive, another endpoint is left alone, **a half-moved setup is repaired**, **the old key is purged from the browser storage**); the transport (the URL, the `Accept: application/json` header, the model and the thinking depth in the body, **no call without a key**); the browser build and the local proxy (the proxy path, the proxy first, the fall back to the direct call, **the index of a static server is not mistaken for the answer of the endpoint**); the reason of a failed call (the shapes NVIDIA answers with, the key, the rate limit); and the privacy of the key (it never comes back to the renderer and never travels over the bridge of the model call).
 - **Native Electron** (isolated user-data folder, a settings file written by a Windows editor with a byte-order mark): the launch migrated the file to `https://integrate.api.nvidia.com/v1` / `minimaxai/minimax-m3.1-flash`, dropped the old key and kept `reasoningEffort: high` and `confirmActions: false`. A half-moved file (NVIDIA endpoint, old model name) had its model repaired and its old key dropped; a clean NVIDIA file was left untouched, key included.
 - **Live call through the desktop proxy** (a deliberately wrong key): NVIDIA answered `403 {"title":"Forbidden","detail":"Authorization failed"}` and the app reported *"The endpoint refused the key (403): Authorization failed. Check the NVIDIA API key."*
+- **The browser build** (the production build behind the preview server): the first attempt showed *"The network call failed: Failed to fetch"* — NVIDIA's preflight carries no CORS header, so the browser refused the call. With the local proxy (`/api/nvidia`) the same turn reaches NVIDIA and reports *"The endpoint refused the key (403): Authorization failed. Check the NVIDIA API key."* — the real reason instead of the wall.
 - **The key flow in the native app**: the maker opens the Assistant, the settings drawer, pastes the key and saves — the panel answers *"Saved"*, the *no key* badge disappears and the key lands in `ai-settings.json` of the user-data folder (never in the renderer).
 - **Browser** (the production build, zero console errors): the settings drawer shows *NVIDIA API key*, the endpoint `https://integrate.api.nvidia.com/v1` and the model `minimaxai/minimax-m3.1-flash`.
 
@@ -56,6 +57,7 @@ The retrieval is a keyword score over the chunks of those documents (`src/ai/kno
 - **The settings** (`src/platform/aiSettingsStorage.ts`, `src/app/aiStore.ts`): the key, the endpoint, the model, the thinking depth and the approval flag. **The key never enters the document** — a project file is shared, and a shared project file carries no private key.
 - **The transport** (`src/platform/aiTransport.ts`): the request body of the OpenAI-compatible endpoint (`model`, `messages`, `tools`, `tool_choice`, `reasoning_effort`, `temperature: 1`, `top_p: 0.95`, `stream: false`) and the answer (`content`, `reasoning_content`, `tool_calls`).
 - **The desktop bridge** (`electron/main.cjs`, `electron/preload.cjs`, `src/desktop/updateBridge.ts`): in the desktop build the settings live in `ai-settings.json` in the user-data folder, and **the key never comes back to the renderer** — the load returns `hasKey`, and the model call is proxied through the main process, which adds the `Authorization` header. The browser build falls back to `localStorage` and a direct `fetch`.
+- **The browser build and CORS**: NVIDIA sends no `Access-Control-Allow-Origin` header, so a browser page cannot call it — the call ends in *"Failed to fetch"* before it leaves the machine. The development server and the preview server therefore forward `/api/nvidia` to NVIDIA (`vite.config.ts`), and the browser transport uses that path first; the direct call stays as the fallback. The desktop build needs none of this: its call goes through the main process, which is not bound by CORS.
 
 ### The interface
 

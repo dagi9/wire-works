@@ -1,4 +1,5 @@
 import type { AiChatRequest, AiChatResponse, AiTransport } from '../ai/types';
+import { isNvidiaBaseUrl } from '../ai/types';
 import { getDesktopBridge } from '../desktop/updateBridge';
 
 /**
@@ -135,26 +136,85 @@ export function chatCompletionBody(request: AiChatRequest): Record<string, unkno
   };
 }
 
+/** The path of the local development proxy; the Vite server forwards it to NVIDIA. */
+export const LOCAL_PROXY_PATH = '/api/nvidia';
+
+/** Is the page served from this machine? */
+function isLocalPage(): boolean {
+  if (typeof window === 'undefined') return false;
+  const host = window.location.hostname;
+  return host === 'localhost' || host === '127.0.0.1' || host === '::1';
+}
+
+/**
+ * The URL of the local development proxy for an endpoint of the provider.
+ *
+ * NVIDIA sends no CORS headers, so a browser page cannot call it directly.
+ * The development server (and the preview server) forwards `/api/nvidia` to
+ * NVIDIA from the machine, which is the same path the desktop build takes
+ * through the main process.
+ */
+export function localProxyUrl(baseUrl: string): string | undefined {
+  if (typeof window === 'undefined') return undefined;
+  if (!isNvidiaBaseUrl(baseUrl)) return undefined;
+  if (!isLocalPage()) return undefined;
+  const suffix = baseUrl.replace(/^https?:\/\/integrate\.api\.nvidia\.com/i, '').replace(/\/+$/, '');
+  return `${LOCAL_PROXY_PATH}${suffix}/chat/completions`;
+}
+
+/** The call itself; a network failure answers nothing. */
+async function postJson(url: string, init: RequestInit): Promise<Response | undefined> {
+  try {
+    return await fetch(url, init);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Is this the answer of the endpoint (and not the index of a static server)? */
+function isJsonAnswer(response: Response): boolean {
+  const contentType = response.headers.get('content-type') ?? '';
+  return contentType.includes('json');
+}
+
 /** The transport of the browser build: a direct call to the endpoint. */
 function browserTransport(): AiTransport {
   return {
     async chat(request: AiChatRequest): Promise<AiChatResponse> {
       if (!request.apiKey) return { ok: false, message: 'No API key. Save the NVIDIA key in the assistant settings.' };
+      const init: RequestInit = {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Authorization: `Bearer ${request.apiKey}`
+        },
+        body: JSON.stringify(chatCompletionBody(request))
+      };
       const url = `${request.baseUrl.replace(/\/+$/, '')}/chat/completions`;
-      let response: Response;
-      try {
-        response = await fetch(url, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-            Authorization: `Bearer ${request.apiKey}`
-          },
-          body: JSON.stringify(chatCompletionBody(request))
-        });
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        return { ok: false, message: `The network call failed: ${message}` };
+      // NVIDIA sends no CORS headers, so a browser page cannot call it
+      // directly. The local development server (and the preview server)
+      // forwards `/api/nvidia` to NVIDIA from the machine - the same way the
+      // desktop build proxies the call through the main process.
+      const viaProxy = localProxyUrl(request.baseUrl);
+      let response = viaProxy ? await postJson(viaProxy, init) : undefined;
+      if (response && !isJsonAnswer(response)) response = undefined;
+      if (!response) response = await postJson(url, init);
+      if (!response) {
+        if (viaProxy) {
+          return {
+            ok: false,
+            message:
+              'The network call failed: the answer never arrived. ' +
+              'Check the connection and try again.'
+          };
+        }
+        return {
+          ok: false,
+          message:
+            'NVIDIA does not answer a browser page. ' +
+            'Use the desktop build of koko wire works - it proxies the call and keeps the key in the main process.'
+        };
       }
       const text = await response.text();
       let payload: unknown;

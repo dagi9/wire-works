@@ -69,4 +69,8 @@ powershell -ExecutionPolicy Bypass -Command "npm run dev"
 powershell -ExecutionPolicy Bypass -Command "npm run dist:win"
 ```
 
+### The assistant in the browser build
+
+NVIDIA sends no CORS headers, so a browser page cannot call it directly — the call dies as *"Failed to fetch"*. The desktop build is unaffected: it proxies the call through the Electron main process, where the key lives. For the browser build (development), the Vite dev and preview servers forward `/api/nvidia` to NVIDIA from the machine, and the browser transport uses that path first. The key never travels with a project file in either build.
+
 Canonical units are millimetres and degrees. Fabrication tolerances are separate from modelling tolerances.

@@ -40,6 +40,7 @@
 | The assistant says it has no key | Save the NVIDIA API key in the assistant's settings (the key comes from `build.nvidia.com`). In the desktop build it stays in the user-data folder; in the browser build it stays in `localStorage`. |
 | The assistant answers with a 401 | The key is wrong or belongs to another provider — NVIDIA and the old MiniMax account use different keys. Paste the NVIDIA key again. |
 | The assistant answers with a 404 | The model name is not on NVIDIA any more. Set the model back to `minimaxai/minimax-m3.1-flash`. |
+| The assistant answers "Failed to fetch" | NVIDIA does not answer a browser page (no CORS headers). Use the desktop build — it proxies the call and keeps the key in the main process. In the browser build the local development server forwards the call instead. |
 | The assistant cannot answer | The model call failed — the message in the panel names the reason (the key, the network, the endpoint). |
 | The assistant proposes a command I do not want | Dismiss it. Nothing runs until it is approved, and every command that ran can be undone like any other change. |
 | The assistant gives a number without its confidence | Ask it for the source. Every number in the app carries a label: `Exact`, `Measured`, `Interpolated`, `Extrapolated`, `Heuristic`, `Unavailable`. |

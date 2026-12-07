@@ -651,7 +651,10 @@ if (!gotSingleInstanceLock) {
       return { ok: true, data };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      return { ok: false, message: `The network call failed: ${message}` };
+      return {
+        ok: false,
+        message: `The network call failed: ${message}. The answer from NVIDIA never arrived - check the connection and try again.`
+      };
     }
   });
 
