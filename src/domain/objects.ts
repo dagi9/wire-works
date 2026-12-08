@@ -135,6 +135,14 @@ export interface WeaveMetrics {
   coilPitchMm?: number;
   /** Whip-stitch: number of coils. */
   turns?: number;
+  /** Woven shape: length around the outline the base wires are bent into. */
+  outlineLengthMm?: number;
+  /** Woven shape: distance between two neighbouring weaving wires along the outline. */
+  stationPitchMm?: number;
+  /** Woven shape: height of the stack of base wires. */
+  stackHeightMm?: number;
+  /** Woven shape: width of the bundle, across the nested rings. */
+  bundleWidthMm?: number;
 }
 
 export interface WeaveObject {

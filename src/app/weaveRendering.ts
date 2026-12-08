@@ -13,6 +13,7 @@ import {
   strandKeyForRef,
   strandKeyMap
 } from '../features/weave/engine/recipe';
+import { shapeStations } from '../features/weave/engine/geometry/shapeWeave';
 
 /**
  * Turns weave objects into renderable geometry.
@@ -54,6 +55,17 @@ export interface RenderedWeaveCrossing {
   warpOver: boolean;
 }
 
+/** A station of a woven shape: a place along the outline where a weaving wire may cross. */
+export interface RenderedWeaveStation {
+  index: number;
+  /** True when a weaving wire is woven at this station. */
+  enabled: boolean;
+  /** The point in the weave's own space. */
+  localPoint: Vec3;
+  /** The point in the parent scene (the placement is applied). */
+  point: Vec3;
+}
+
 export interface RenderedWeave {
   id: string;
   name: string;
@@ -65,6 +77,8 @@ export interface RenderedWeave {
   placement?: WeavePlacement;
   /** The centre of the weave in its own space — the pivot of the placement. */
   pivot: Vec3;
+  /** The stations of a woven shape; empty for the other techniques. */
+  stations: RenderedWeaveStation[];
 }
 
 /** Sample a path roughly every 2 mm so the renderer gets a smooth curve. */
@@ -142,7 +156,8 @@ function legacyWeave(weave: WeaveObject): RenderedWeave {
     })),
     diagnostics: solved.diagnostics,
     placement,
-    pivot
+    pivot,
+    stations: []
   };
 }
 
@@ -175,6 +190,22 @@ function modernWeave(weave: WeaveObject): RenderedWeave {
     zMm: 0,
     warpOver: crossing.over === 'warp'
   }));
+  // A woven shape has stations along its outline: the places where the maker
+  // can switch a weaving wire on or off.
+  const stations: RenderedWeaveStation[] =
+    recipe?.params.technique === 'shape' && recipe.params.outline
+      ? shapeStations(recipe.params.outline, recipe.params.pickCount, overrides.stationOff ?? []).map(
+          (station) => {
+            const localPoint: Vec3 = { x: station.point.x, y: station.point.y, z: 0 };
+            return {
+              index: station.index,
+              enabled: station.enabled,
+              localPoint,
+              point: applyPlacementToPoints([localPoint], placement, pivot)[0]
+            };
+          }
+        )
+      : [];
   return {
     id: weave.id,
     name: weave.name,
@@ -183,7 +214,8 @@ function modernWeave(weave: WeaveObject): RenderedWeave {
     crossings,
     diagnostics: weave.diagnostics ?? [],
     placement,
-    pivot
+    pivot,
+    stations
   };
 }
 

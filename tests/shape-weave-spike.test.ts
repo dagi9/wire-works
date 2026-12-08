@@ -1,5 +1,6 @@
 import { deflateSync, crc32 as nodeCrc32 } from 'node:zlib';
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { solveShapeWeave } from '../src/features/weave/engine/geometry/shapeWeave';
@@ -178,7 +179,14 @@ function plainWeave(stations: number, baseWires: number): InterlaceMatrix {
   return { pickCount: stations, endCount: baseWires, rows };
 }
 
-const OUT_DIR = process.env.SHAPE_WEAVE_SPIKE_DIR ?? join(process.cwd(), 'tmp-shape-weave');
+/**
+ * Where the pictures go.
+ *
+ * The spike is a look-at-the-geometry harness: it draws the bundle and the
+ * nested rings so they can be read as pictures. The pictures land outside the
+ * repository, so running the tests never leaves anything behind.
+ */
+const OUT_DIR = process.env.SHAPE_WEAVE_SPIKE_DIR ?? join(tmpdir(), 'koko-shape-weave');
 
 describe('shape weave — geometry spike', () => {
   it('draws the threaded bundle and the nested rings', () => {
@@ -221,7 +229,10 @@ describe('shape weave — geometry spike', () => {
         pickLengths: crossing.strands.filter((s) => s.role === 'weft').map((s) => Number(s.lengthMm.toFixed(3)))
       }
     };
-    console.log(JSON.stringify(report, null, 2));
+    writeFileSync(join(OUT_DIR, 'report.json'), JSON.stringify(report, null, 2));
+    console.log(
+      `shape weave spike: ${report.threading.strands} strands, ${report.threading.crossings} crossings, pictures in ${OUT_DIR}`
+    );
     expect(threading.strands.length).toBeGreaterThan(0);
   });
 });

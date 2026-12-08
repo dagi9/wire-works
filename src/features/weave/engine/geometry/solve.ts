@@ -2,6 +2,7 @@ import type { CellState, InterlaceMatrix } from '../matrix/types';
 import { cellAt } from '../matrix/types';
 import { checkMatrix, type WeaveDiagnostic, type WeaveRuleOptions } from '../matrix/rules';
 import type { WeaveTechnique } from '../techniques';
+import type { ShapeWeaveMode } from '../techniques';
 import {
   bendFactorOf,
   BEND_ERROR_FACTOR,
@@ -124,6 +125,8 @@ export interface SolvedWeave {
   stackHeightMm?: number;
   /** Shape weave: width of the bundle across the nested rings. */
   bundleWidthMm?: number;
+  /** Shape weave: how the weaving wire crosses the base wires. */
+  shapeMode?: ShapeWeaveMode;
   /** Shape weave: the stations along the outline, for the markers on the canvas. */
   stations?: ShapeStation[];
 }

@@ -193,6 +193,8 @@ export type WeaveOverridePatch =
   | { kind: 'setStation'; station: number; enabled: boolean }
   /** Shape weave: gives a base wire a loop or a wave. */
   | { kind: 'shapeWire'; op: WeaveWireShapeOp }
+  /** Shape weave: takes the loop or the wave out of a base wire again. */
+  | { kind: 'clearWireShape'; end: number; shape: 'loop' | 'wave' }
   /** Shape weave: replaces a base wire with a path the maker drew. */
   | { kind: 'replaceWirePath'; end: number; path: Path3D };
 
@@ -287,6 +289,12 @@ export function applyOverridePatch(overrides: WeaveOverrides, patch: WeaveOverri
         ),
         op
       ];
+      break;
+    }
+    case 'clearWireShape': {
+      next.wireShapeOps = (next.wireShapeOps ?? []).filter(
+        (existing) => !(existing.end === patch.end && existing.kind === patch.shape)
+      );
       break;
     }
     case 'replaceWirePath': {

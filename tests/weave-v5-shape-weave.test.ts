@@ -214,4 +214,24 @@ describe('weave — shape', () => {
       expect(closest).toBeGreaterThan(WEAVE - 0.05);
     }
   });
+
+  it('advises a stack that really does reach the bend it asks for', () => {
+    const tight = solveShapeWeave(plainWeave(12, 3), { ...PARAMS, mode: 'threading', stackPitchMm: 2 });
+    const advice = tight.diagnostics.find((diagnostic) => diagnostic.fix?.includes('Open the stack'));
+    expect(advice).toBeTruthy();
+    const advised = Number(/at least ([\d.]+) mm/.exec(advice!.fix!)![1]);
+    const opened = solveShapeWeave(plainWeave(12, 3), { ...PARAMS, mode: 'threading', stackPitchMm: advised });
+    expect(opened.transitionBendFactor).toBeGreaterThanOrEqual(BEND);
+    expect(opened.diagnostics.some((diagnostic) => diagnostic.severity === 'error')).toBe(false);
+  });
+
+  it('advises rings that really do reach the bend it asks for', () => {
+    const tight = solveShapeWeave(plainWeave(12, 3), { ...PARAMS, mode: 'crossing', nestStepMm: 1 });
+    const advice = tight.diagnostics.find((diagnostic) => diagnostic.fix?.includes('Open the rings'));
+    expect(advice).toBeTruthy();
+    const advised = Number(/at least ([\d.]+) mm/.exec(advice!.fix!)![1]);
+    const opened = solveShapeWeave(plainWeave(12, 3), { ...PARAMS, mode: 'crossing', nestStepMm: advised });
+    expect(opened.transitionBendFactor).toBeGreaterThanOrEqual(BEND);
+    expect(opened.diagnostics.some((diagnostic) => diagnostic.severity === 'error')).toBe(false);
+  });
 });

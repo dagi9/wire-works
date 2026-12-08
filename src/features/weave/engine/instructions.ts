@@ -37,6 +37,9 @@ const round = (value: number, decimals = 2): number => {
 function roleLabels(technique: string): { base: string; weft: string } {
   if (technique === 'cord') return { base: 'Core wire', weft: 'Cord strand' };
   if (technique === 'whip') return { base: 'Core wire', weft: 'Whipping wire' };
+  if (technique === 'shape') {
+    return { base: 'Base wire (bent into the outline)', weft: 'Weaving wire (one per station)' };
+  }
   return { base: 'Base (foundation) wire', weft: 'Weaving wire' };
 }
 
@@ -157,10 +160,83 @@ function whipAssemblySteps(weave: SolvedWeave): WeaveAssemblyStep[] {
   return steps;
 }
 
+/** The bench steps for weaving a shape. */
+function shapeAssemblySteps(weave: SolvedWeave): WeaveAssemblyStep[] {
+  const cutList = weaveCutList(weave);
+  const base = cutList.find((entry) => entry.role === 'base');
+  const weft = cutList.find((entry) => entry.role === 'weft');
+  const crossing = weave.shapeMode === 'crossing';
+  const stations = weave.strands.filter((strand) => strand.role === 'weft').length;
+  const hoops = weave.strands.filter((strand) => strand.role === 'base').length;
+  const steps: WeaveAssemblyStep[] = [];
+  let step = 1;
+
+  if (base) {
+    steps.push({
+      step: step++,
+      title: 'Cut the base wires',
+      detail: `Cut ${base.count} base wire${base.count === 1 ? '' : 's'} of Ø${base.wireDiameterMm} mm, each ${base.lengthMm.toFixed(1)} mm long — the length of the outline.${base.count > 1 ? ` Every one of them is bent into the same shape, so cut them all to the same length.` : ''}`
+    });
+  }
+  if (weft) {
+    steps.push({
+      step: step++,
+      title: 'Cut the weaving wires',
+      detail: `Cut ${weft.count} weaving wire${weft.count === 1 ? '' : 's'} of Ø${weft.wireDiameterMm} mm, each ${weft.lengthMm.toFixed(1)} mm long. There is one per station, and the tails are already included.`
+    });
+  }
+  steps.push({
+    step: step++,
+    title: crossing ? 'Bend the rings' : 'Bend the hoops',
+    detail: crossing
+      ? `Bend each base wire into the outline and set it on a round former ${(weave.bundleWidthMm ?? 0).toFixed(1)} mm wide in total: the wires are nested rings, each one outside the last.`
+      : `Bend each base wire into the outline and close it into a hoop. The hoops are stacked on top of each other, ${(weave.stackHeightMm ?? 0).toFixed(1)} mm tall.`,
+    warning: 'Work the bends around a former, not around a corner: the wire keeps its shape only if the bend is spread out.'
+  });
+  steps.push({
+    step: step++,
+    title: 'Stack the base wires',
+    detail: `Lay the ${hoops} base wire${hoops === 1 ? '' : 's'} one on top of the other and pin them at the rim so they cannot roll. They sit ${((weave.baseGapMm ?? 0) + (base?.wireDiameterMm ?? 0)).toFixed(2)} mm apart — the weaving wire has to be able to slip over the rim, so leave that gap open.`,
+    warning:
+      (weave.transitionBendFactor ?? 0) < 1.5
+        ? 'This bend is tight. Open the stack or use a thinner weaving wire.'
+        : undefined
+  });
+  steps.push({
+    step: step++,
+    title: crossing ? 'Spiral the weaving wires' : 'Thread the weaving wires',
+    detail: crossing
+      ? `Work the weaving wires outwards across the rings: at every ring the wire passes under it where the cell is filled and over it where the cell is open. The draft is read ring by ring.`
+      : `Work the weaving wires through the stack: at every hoop the wire passes inside it where the cell is filled and outside it where the cell is open. The wire changes sides in the gap between two hoops, so the gap has to stay open.`,
+    warning: 'Never pull the weaving wire hard against the base wires: the wire kinks if it is bent too sharply.'
+  });
+  steps.push({
+    step: step++,
+    title: 'Keep the stations even',
+    detail: `The ${stations} weaving wires sit ${(weave.stationPitchMm ?? 0).toFixed(2)} mm apart along the outline. Push each one down to the outline before the next, so the stations stay the same distance apart all the way round.`
+  });
+  steps.push({
+    step: step++,
+    title: 'Watch the bend',
+    detail: `Every time the weaving wire changes side it bends to a ${(weave.transitionRadiusMm ?? 0).toFixed(2)} mm radius (${(weave.transitionBendFactor ?? 0).toFixed(2)}× the wire diameter). If the stack does not open far enough the wire will crease — spread the hoops by hand before pulling the pick through.`,
+    warning:
+      (weave.transitionBendFactor ?? 0) < 1.5
+        ? 'This bend is tight. Use a thinner weaving wire or leave more room between the base wires.'
+        : undefined
+  });
+  steps.push({
+    step: step++,
+    title: 'Finish and trim',
+    detail: 'Twist the tails of the last weaving wire around the bundle, pull the shape flat against the outline and trim the tails. Leave a little slack in the tails until the wire has relaxed.'
+  });
+  return steps;
+}
+
 /** The bench steps for weaving the panel. */
 export function weaveAssemblySteps(weave: SolvedWeave): WeaveAssemblyStep[] {
   if (weave.technique === 'cord') return cordAssemblySteps(weave);
   if (weave.technique === 'whip') return whipAssemblySteps(weave);
+  if (weave.technique === 'shape') return shapeAssemblySteps(weave);
 
   const cutList = weaveCutList(weave);
   const base = cutList.find((entry) => entry.role === 'base');

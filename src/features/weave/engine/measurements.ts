@@ -22,7 +22,11 @@ export type WeaveMeasurementKind =
   | 'cordDiameterMm'
   | 'layLengthMm'
   | 'coilDiameterMm'
-  | 'coilPitchMm';
+  | 'coilPitchMm'
+  | 'outlineLengthMm'
+  | 'stationPitchMm'
+  | 'stackHeightMm'
+  | 'bundleWidthMm';
 
 export interface WeaveMeasurementDef {
   kind: WeaveMeasurementKind;
@@ -33,6 +37,8 @@ export interface WeaveMeasurementDef {
   how: string;
   /** The technique the quantity belongs to; a woven panel when it is not set. */
   technique?: WeaveTechnique;
+  /** Other techniques the quantity is measured on as well. */
+  also?: readonly WeaveTechnique[];
 }
 
 export const WEAVE_MEASUREMENTS: readonly WeaveMeasurementDef[] = [
@@ -58,13 +64,15 @@ export const WEAVE_MEASUREMENTS: readonly WeaveMeasurementDef[] = [
     kind: 'basePitchMm',
     label: 'Distance between two neighbouring base wires',
     unit: 'mm',
-    how: 'Measure the centre-to-centre distance of two base wires between two dives, where they lie next to each other.'
+    how: 'Measure the centre-to-centre distance of two base wires between two dives, where they lie next to each other.',
+    also: ['shape']
   },
   {
     kind: 'weftLengthMm',
     label: 'Length of one weaving wire, tip to tip',
     unit: 'mm',
-    how: 'Weave a single pick and measure the wire from tip to tip before trimming the tails; it must reach around both edge base wires.'
+    how: 'Weave a single pick and measure the wire from tip to tip before trimming the tails; it must reach around both edge base wires.',
+    also: ['shape']
   },
   {
     kind: 'cordDiameterMm',
@@ -93,12 +101,50 @@ export const WEAVE_MEASUREMENTS: readonly WeaveMeasurementDef[] = [
     unit: 'mm',
     how: 'Measure the centre-to-centre distance of two neighbouring coils of the whipping wire.',
     technique: 'whip'
+  },
+  {
+    kind: 'outlineLengthMm',
+    label: 'Length around the outline',
+    unit: 'mm',
+    how: 'Lay the bent base wire on a flat bench and measure it from end to end along its length, following the bends.',
+    technique: 'shape'
+  },
+  {
+    kind: 'stationPitchMm',
+    label: 'Distance between two neighbouring weaving wires',
+    unit: 'mm',
+    how: 'Measure along the outline the centre-to-centre distance of two adjacent weaving wires over several stations and divide by the number of gaps.',
+    technique: 'shape'
+  },
+  {
+    kind: 'stackHeightMm',
+    label: 'Height of the stack of base wires',
+    unit: 'mm',
+    how: 'Stand the bundle on edge and measure the height of the stack with calipers, from the underside of the lowest hoop to the top of the highest one.',
+    technique: 'shape'
+  },
+  {
+    kind: 'bundleWidthMm',
+    label: 'Width across the bundle',
+    unit: 'mm',
+    how: 'Measure across the bundle, from the innermost ring to the outermost one, with the rings nested as they are on screen.',
+    technique: 'shape'
   }
 ];
 
-/** The measurements that belong to a technique. */
+/**
+ * The measurements that belong to a technique.
+ *
+ * The quantities that are the technique's own come first; the ones it shares
+ * with another technique (the length of a weaving wire, the distance between
+ * two base wires) follow them.
+ */
 export function measurementsForTechnique(technique: WeaveTechnique): WeaveMeasurementDef[] {
-  return WEAVE_MEASUREMENTS.filter((entry) => (entry.technique ?? 'weave') === technique);
+  const own = WEAVE_MEASUREMENTS.filter((entry) => (entry.technique ?? 'weave') === technique);
+  const shared = WEAVE_MEASUREMENTS.filter(
+    (entry) => (entry.technique ?? 'weave') !== technique && entry.also?.includes(technique)
+  );
+  return [...own, ...shared];
 }
 
 /** The catalogue entry of a measurement kind. */

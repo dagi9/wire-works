@@ -31,5 +31,14 @@ export function weaveMetrics(recipe: WeaveRecipe, solved: { weave: SolvedWeave }
     metrics.coilPitchMm = solved.weave.coilPitchMm ?? solved.weave.pickSpacingMm;
     metrics.turns = solved.weave.turns;
   }
+  if (solved.weave.technique === 'shape') {
+    // A woven shape is measured around its outline and across its stack, so
+    // the length of the panel is the length of the outline.
+    metrics.outlineLengthMm = solved.weave.outlineLengthMm;
+    metrics.stationPitchMm = solved.weave.stationPitchMm;
+    metrics.stackHeightMm = solved.weave.stackHeightMm;
+    metrics.bundleWidthMm = solved.weave.bundleWidthMm;
+    metrics.panelLengthMm = solved.weave.outlineLengthMm ?? recipe.params.widthMm;
+  }
   return metrics;
 }

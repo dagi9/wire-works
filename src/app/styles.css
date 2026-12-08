@@ -207,6 +207,10 @@ button.active { border-color: var(--accent); color: var(--accent); }
 .weave-cell-warp { fill: #e8b04b; }
 .weave-cell-weft { fill: #b8c6d1; }
 .weave-cell:hover { stroke: var(--pink); stroke-width: 1.6; }
+.weave-station { stroke: #050707; stroke-width: 1; cursor: pointer; vector-effect: non-scaling-stroke; }
+.weave-station-on { fill: #35c4dc; }
+.weave-station-off { fill: none; stroke: #35c4dc; stroke-dasharray: 2 2; }
+.weave-station:hover { stroke: var(--pink); stroke-width: 1.8; }
 .viewport .placeholder { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); }
 .viewport-3d { position: absolute; inset: 0; }
 

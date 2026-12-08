@@ -109,6 +109,30 @@ function pickWeaveCrossing(
   return best ? { weaveId: best.weaveId, pick: best.pick, end: best.end } : null;
 }
 
+/** The station of a woven shape under the pointer, if any. */
+function pickWeaveStation(
+  weaves: RenderedWeave[],
+  world: Vec2,
+  toleranceMm: number
+): { weaveId: string; station: number; enabled: boolean } | null {
+  let best: { weaveId: string; station: number; enabled: boolean; distance: number } | null = null;
+  for (const weave of weaves) {
+    for (const station of weave.stations) {
+      const distance = Math.hypot(station.point.x - world.x, station.point.y - world.y);
+      if (distance > toleranceMm) continue;
+      if (!best || distance < best.distance) {
+        best = {
+          weaveId: weave.id,
+          station: station.index,
+          enabled: station.enabled,
+          distance
+        };
+      }
+    }
+  }
+  return best ? { weaveId: best.weaveId, station: best.station, enabled: best.enabled } : null;
+}
+
 /** The base wire of a weave under the pointer, if any. */
 function pickWeaveBaseWire(
   weaves: RenderedWeave[],
@@ -642,6 +666,18 @@ export function SketchView({
       toggleCurveSelected(componentHit.id, e.shiftKey);
       return;
     }
+    const stationHit = pickWeaveStation(weaves, world, HIT_PX / view.scale);
+    if (stationHit) {
+      // A click on a station switches its weaving wire on or off.
+      dispatchCommand({
+        type: 'weave.setOverride',
+        projectId,
+        weaveId: stationHit.weaveId,
+        patch: { kind: 'setStation', station: stationHit.station, enabled: !stationHit.enabled },
+        at: new Date().toISOString()
+      } as never);
+      return;
+    }
     const crossingHit = pickWeaveCrossing(weaves, world, HIT_PX / view.scale);
     if (crossingHit) {
       // Dragging a crossing moves it; a click without movement flips it.
@@ -1120,15 +1156,31 @@ export function SketchView({
                       pointerEvents="none"
                     />
                   ))}
-              {weave.crossings.map((crossing) => (
+              {/* A woven shape has its stations on the outline; its crossings
+                  all sit on top of one another, so they are not drawn. */}
+              {weave.stations.length === 0 &&
+                weave.crossings.map((crossing) => (
+                  <circle
+                    key={crossing.id}
+                    cx={crossing.xMm}
+                    cy={-crossing.yMm}
+                    r={3.4 * u}
+                    className={crossing.warpOver ? 'weave-cell weave-cell-warp' : 'weave-cell weave-cell-weft'}
+                    data-weave-cell={`${weave.id}:${crossing.pickIndex}:${crossing.endIndex}`}
+                    data-over={crossing.warpOver ? 'warp' : 'weft'}
+                  />
+                ))}
+              {/* The stations of a woven shape: the places where the maker
+                  switches a weaving wire on or off. */}
+              {weave.stations.map((station) => (
                 <circle
-                  key={crossing.id}
-                  cx={crossing.xMm}
-                  cy={-crossing.yMm}
-                  r={3.4 * u}
-                  className={crossing.warpOver ? 'weave-cell weave-cell-warp' : 'weave-cell weave-cell-weft'}
-                  data-weave-cell={`${weave.id}:${crossing.pickIndex}:${crossing.endIndex}`}
-                  data-over={crossing.warpOver ? 'warp' : 'weft'}
+                  key={`station_${station.index}`}
+                  cx={station.point.x}
+                  cy={-station.point.y}
+                  r={3.2 * u}
+                  className={station.enabled ? 'weave-station weave-station-on' : 'weave-station weave-station-off'}
+                  data-weave-station={`${weave.id}:${station.index}`}
+                  data-enabled={station.enabled ? 'true' : 'false'}
                 />
               ))}
             </g>

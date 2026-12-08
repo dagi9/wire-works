@@ -226,7 +226,7 @@ export function solveShapeWeave(
       fix:
         mode === 'threading'
           ? `Open the stack to at least ${stackPitchForBend(stackPitch, clearanceOptions).toFixed(2)} mm.`
-          : `Open the rings to at least ${nestStepForBend(nestStep, clearanceOptions).toFixed(2)} mm.`
+          : `Open the rings to at least ${nestStepForBend(nestStep, stackPitch, clearanceOptions).toFixed(2)} mm.`
     });
   } else if (bend < BEND_WARN_FACTOR - EPS) {
     diagnostics.push({
@@ -236,7 +236,7 @@ export function solveShapeWeave(
       fix:
         mode === 'threading'
           ? `Open the stack to at least ${stackPitchForBend(stackPitch, clearanceOptions).toFixed(2)} mm for a comfortable ${params.bendFactor.toFixed(1)}× bend.`
-          : `Open the rings to at least ${nestStepForBend(nestStep, clearanceOptions).toFixed(2)} mm for a comfortable ${params.bendFactor.toFixed(1)}× bend.`
+          : `Open the rings to at least ${nestStepForBend(nestStep, stackPitch, clearanceOptions).toFixed(2)} mm for a comfortable ${params.bendFactor.toFixed(1)}× bend.`
     });
   } else if (bend < params.bendFactor - EPS) {
     diagnostics.push({
@@ -246,7 +246,7 @@ export function solveShapeWeave(
       fix:
         mode === 'threading'
           ? `Open the stack to at least ${stackPitchForBend(stackPitch, clearanceOptions).toFixed(2)} mm for the full ${params.bendFactor.toFixed(1)}× bend.`
-          : `Open the rings to at least ${nestStepForBend(nestStep, clearanceOptions).toFixed(2)} mm for the full ${params.bendFactor.toFixed(1)}× bend.`
+          : `Open the rings to at least ${nestStepForBend(nestStep, stackPitch, clearanceOptions).toFixed(2)} mm for the full ${params.bendFactor.toFixed(1)}× bend.`
     });
   }
 
@@ -415,22 +415,7 @@ export function solveShapeWeave(
   }
 
   // ---- the stations on the outline --------------------------------------
-  const stationList: ShapeStation[] = [];
-  for (let station = 0; station < matrix.pickCount; station++) {
-    const ordinal = stations.indexOf(station);
-    const enabled = ordinal >= 0;
-    const arcLengthMm = enabled
-      ? (ordinal + 0.5) * stationPitch
-      : (station + 0.5) * (outline.lengthMm / matrix.pickCount);
-    const at = pointAtArcLength(outline, arcLengthMm);
-    stationList.push({
-      index: station,
-      enabled,
-      arcLengthMm,
-      point: at.point,
-      normal: at.normal
-    });
-  }
+  const stationList = shapeStations(params.outline, matrix.pickCount, options.offStations ?? []);
 
   const stackHeightMm = (endCount - 1) * stackPitch + params.baseWireMm;
   return {
@@ -449,8 +434,45 @@ export function solveShapeWeave(
     stationPitchMm: stationPitch,
     stackHeightMm,
     bundleWidthMm: mode === 'crossing' ? (endCount - 1) * nestStep + params.baseWireMm : undefined,
+    shapeMode: mode,
     stations: stationList
   };
+}
+
+/**
+ * The stations of a shape weave: the places along the outline where a
+ * weaving wire may cross the stack.
+ *
+ * A station that is switched off leaves a bare stretch of outline; the
+ * remaining weaving wires close up and divide the outline evenly again, the
+ * way the panel re-spaces its picks.
+ */
+export function shapeStations(
+  outline: ShapeOutline,
+  pickCount: number,
+  offStations: number[] = []
+): ShapeStation[] {
+  const polyline = sampleOutline(outline);
+  const off = new Set(offStations);
+  const enabled: number[] = [];
+  for (let station = 0; station < pickCount; station++) if (!off.has(station)) enabled.push(station);
+  const count = Math.max(1, pickCount);
+  const pitch = enabled.length > 0 ? polyline.lengthMm / enabled.length : polyline.lengthMm / count;
+  const list: ShapeStation[] = [];
+  for (let station = 0; station < pickCount; station++) {
+    const ordinal = enabled.indexOf(station);
+    const isOn = ordinal >= 0;
+    const arcLengthMm = isOn ? (ordinal + 0.5) * pitch : (station + 0.5) * (polyline.lengthMm / count);
+    const at = pointAtArcLength(polyline, arcLengthMm);
+    list.push({
+      index: station,
+      enabled: isOn,
+      arcLengthMm,
+      point: at.point,
+      normal: at.normal
+    });
+  }
+  return list;
 }
 
 /** The stack distance that reaches the target bend radius. */
@@ -458,7 +480,23 @@ function stackPitchForBend(current: number, options: WireClearanceOptions): numb
   return Math.max(current, requiredCentreDistance(options));
 }
 
-/** The ring distance that reaches the target bend radius. */
-function nestStepForBend(current: number, options: WireClearanceOptions): number {
-  return Math.max(current, requiredCentreDistance(options));
+/**
+ * The ring distance that reaches the target bend radius.
+ *
+ * In the crossing mode the lane is radial and the step across it is the
+ * height difference of two rings, so the bend depends on the stack pitch as
+ * well: the step up and the step down both have to fit, and the ring
+ * distance has to answer the tighter of the two.
+ */
+function nestStepForBend(current: number, stackPitch: number, options: WireClearanceOptions): number {
+  const h = contactOffset(options);
+  const limit = options.bendFactor * options.weaveWireMm;
+  const steps = [Math.abs(stackPitch - 2 * h), stackPitch + 2 * h];
+  let required = 0;
+  for (const step of steps) {
+    if (step <= EPS) continue;
+    // R = (d² + Δ²) / (4·Δ) reaches the limit when d² = 4·Δ·limit − Δ².
+    required = Math.max(required, Math.sqrt(Math.max(0, 4 * step * limit - step * step)));
+  }
+  return Math.max(current, required);
 }
