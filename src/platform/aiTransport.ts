@@ -1,6 +1,9 @@
 import type { AiChatRequest, AiChatResponse, AiModelsRequest, AiModelsResponse, AiTransport } from '../ai/types';
 import { cleanApiKey, isNvidiaBaseUrl } from '../ai/types';
+import { chatBodies, chatCompletionBody, isExtraFieldRejection } from '../ai/providerModels';
 import { getDesktopBridge } from '../desktop/updateBridge';
+
+export { chatBodies, chatCompletionBody, isExtraFieldRejection };
 
 /**
  * E29 — the transport to the model.
@@ -110,31 +113,7 @@ export function apiErrorMessage(payload: unknown, status: number): string {
   return detail ?? `The endpoint answered ${status}.`;
 }
 
-/** The body of the request of the endpoint. */
-export function chatCompletionBody(request: AiChatRequest): Record<string, unknown> {
-  return {
-    model: request.model,
-    messages: request.messages.map((message) => {
-      const out: Record<string, unknown> = { role: message.role, content: message.content };
-      if (message.reasoning) out.reasoning_content = message.reasoning;
-      if (message.toolCalls?.length) {
-        out.tool_calls = message.toolCalls.map((call) => ({
-          id: call.id,
-          type: 'function',
-          function: { name: call.name, arguments: call.arguments }
-        }));
-      }
-      if (message.toolCallId) out.tool_call_id = message.toolCallId;
-      return out;
-    }),
-    tools: request.tools,
-    tool_choice: 'auto',
-    reasoning_effort: request.reasoningEffort,
-    temperature: 1,
-    top_p: 0.95,
-    stream: false
-  };
-}
+/** The body of the request of the endpoint lives in `src/ai/providerModels.ts`. */
 
 /** The path of the local development proxy; the Vite server forwards it to NVIDIA. */
 export const LOCAL_PROXY_PATH = '/api/nvidia';
@@ -182,55 +161,70 @@ function isJsonAnswer(response: Response): boolean {
   return contentType.includes('json');
 }
 
+/**
+ * One call to the endpoint.
+ *
+ * The answer is the raw body of the endpoint (parsed) and the status — the
+ * caller decides what to do with a refused body.
+ */
+async function callChat(
+  url: string,
+  viaProxy: string | undefined,
+  headers: Record<string, string>,
+  body: Record<string, unknown>
+): Promise<{ response?: Response; payload?: unknown; failure?: string }> {
+  const init: RequestInit = { method: 'POST', headers, body: JSON.stringify(body) };
+  let response = viaProxy ? await postJson(viaProxy, init) : undefined;
+  if (response && !isJsonAnswer(response)) response = undefined;
+  if (!response) response = await postJson(url, init);
+  if (!response) {
+    return {
+      failure: viaProxy
+        ? 'The network call failed: the answer never arrived. Check the connection and try again.'
+        : 'NVIDIA does not answer a browser page. ' +
+          'Use the desktop build of koko wire works - it proxies the call and keeps the key in the main process.'
+    };
+  }
+  const text = await response.text();
+  let payload: unknown;
+  try {
+    payload = JSON.parse(text);
+  } catch {
+    payload = { error: text.slice(0, 400) };
+  }
+  return { response, payload };
+}
+
 /** The transport of the browser build: a direct call to the endpoint. */
 function browserTransport(): AiTransport {
   return {
-    async chat(request: AiChatRequest): Promise<AiChatResponse> {      if (!request.apiKey) return { ok: false, message: 'No API key. Save the NVIDIA key in the assistant settings.' };
-      const init: RequestInit = {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          Authorization: `Bearer ${cleanApiKey(request.apiKey)}`
-        },
-        body: JSON.stringify(chatCompletionBody(request))
-      };
+    async chat(request: AiChatRequest): Promise<AiChatResponse> {
+      if (!request.apiKey) return { ok: false, message: 'No API key. Save the NVIDIA key in the assistant settings.' };
       const url = `${request.baseUrl.replace(/\/+$/, '')}/chat/completions`;
       // NVIDIA sends no CORS headers, so a browser page cannot call it
       // directly. The local development server (and the preview server)
       // forwards `/api/nvidia` to NVIDIA from the machine - the same way the
       // desktop build proxies the call through the main process.
       const viaProxy = localProxyUrl(request.baseUrl);
-      let response = viaProxy ? await postJson(viaProxy, init) : undefined;
-      if (response && !isJsonAnswer(response)) response = undefined;
-      if (!response) response = await postJson(url, init);
-      if (!response) {
-        if (viaProxy) {
-          return {
-            ok: false,
-            message:
-              'The network call failed: the answer never arrived. ' +
-              'Check the connection and try again.'
-          };
-        }
-        return {
-          ok: false,
-          message:
-            'NVIDIA does not answer a browser page. ' +
-            'Use the desktop build of koko wire works - it proxies the call and keeps the key in the main process.'
-        };
+      const headers = {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Authorization: `Bearer ${cleanApiKey(request.apiKey)}`
+      };
+      // The bodies to try: the one in the shape of the model, and — when the
+      // endpoint refuses a field — the plainer ones.
+      const bodies = chatBodies(request);
+      let attempt: Awaited<ReturnType<typeof callChat>> = { failure: 'The call failed.' };
+      for (const body of bodies) {
+        attempt = await callChat(url, viaProxy, headers, body);
+        if (!attempt.response) break;
+        if (attempt.response.ok || !isExtraFieldRejection(attempt.payload)) break;
       }
-      const text = await response.text();
-      let payload: unknown;
-      try {
-        payload = JSON.parse(text);
-      } catch {
-        payload = { error: text.slice(0, 400) };
+      if (!attempt.response) return { ok: false, message: attempt.failure ?? 'The call failed.' };
+      if (!attempt.response.ok) {
+        return { ok: false, message: apiErrorMessage(attempt.payload, attempt.response.status) };
       }
-      if (!response.ok) {
-        return { ok: false, message: apiErrorMessage(payload, response.status) };
-      }
-      return parseChatCompletion(payload);
+      return parseChatCompletion(attempt.payload);
     },
 
     async models(request: AiModelsRequest): Promise<AiModelsResponse> {
@@ -279,18 +273,24 @@ function desktopTransport(): AiTransport {
     async chat(request: AiChatRequest): Promise<AiChatResponse> {
       const bridge = getDesktopBridge();
       if (!bridge?.ai) return { ok: false, message: 'The desktop bridge has no assistant channel.' };
-      let result: { ok: boolean; data?: unknown; message?: string };
-      try {
-        result = await bridge.ai.chat({
-          baseUrl: request.baseUrl,
-          model: request.model,
-          messages: request.messages,
-          tools: request.tools,
-          reasoningEffort: request.reasoningEffort
-        });
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        return { ok: false, message: `The desktop assistant channel failed: ${message}` };
+      const ai = bridge.ai;
+      // The body is built here, in the shape of the model; the main process
+      // only adds the key and sends it on.
+      const ask = async (body: Record<string, unknown>) => {
+        try {
+          return await ai.chat({ body });
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          return { ok: false, message: `The desktop assistant channel failed: ${message}` };
+        }
+      };
+      // The bodies to try: the one in the shape of the model, and — when the
+      // endpoint refuses a field — the plainer ones.
+      const bodies = chatBodies(request);
+      let result = await ask(bodies[0]);
+      for (const body of bodies.slice(1)) {
+        if (result.ok || !isExtraFieldRejection(result.data)) break;
+        result = await ask(body);
       }
       if (!result?.ok) return { ok: false, message: result?.message ?? 'The desktop assistant channel failed.' };
       return parseChatCompletion(result.data);

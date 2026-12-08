@@ -56,11 +56,8 @@ export interface DesktopAiSettingsPayload {
 
 /** The call to the model as it travels over the bridge (no key: it is added in the main process). */
 export interface DesktopAiChatPayload {
-  baseUrl: string;
-  model: string;
-  messages: unknown[];
-  tools: unknown[];
-  reasoningEffort: string;
+  /** The body of the call, in the shape of the model. */
+  body: Record<string, unknown>;
 }
 
 /** The desktop side of the assistant. */

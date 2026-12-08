@@ -12,7 +12,8 @@ import {
   normalizeAiSettings,
   type AiChatRequest
 } from '../src/ai/types';
-import { apiErrorMessage, createAiTransport, localProxyUrl } from '../src/platform/aiTransport';
+import { apiErrorMessage, chatBodies, chatCompletionBody, createAiTransport, isExtraFieldRejection, localProxyUrl } from '../src/platform/aiTransport';
+import { takesReasoningEffort, takesTools } from '../src/ai/providerModels';
 import { AiSettingsStorage } from '../src/platform/aiSettingsStorage';
 import { loadPersistedAiSettings, savePersistedAiSettings } from '../src/app/aiStore';
 import type { KeyValueStorage } from '../src/platform/config';
@@ -181,7 +182,7 @@ describe('the migration from the old provider', () => {
 });
 
 describe('the transport to NVIDIA', () => {
-  it('asks the endpoint for JSON and sends the model and the thinking depth', async () => {
+  it('asks the endpoint for JSON and sends the model in the shape it takes', async () => {
     const calls: Array<[string, RequestInit]> = [];
     vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
       calls.push([url, init]);
@@ -197,7 +198,11 @@ describe('the transport to NVIDIA', () => {
     expect(headers.Authorization).toBe('Bearer nvidia-secret');
     const body = JSON.parse(String(init.body));
     expect(body.model).toBe('minimaxai/minimax-m3.1-flash');
-    expect(body.reasoning_effort).toBe('high');
+    // NVIDIA checks the body against the schema of the model, and that
+    // schema says `additionalProperties: false`.
+    expect(body.reasoning_effort).toBeUndefined();
+    expect(body.tool_choice).toBeUndefined();
+    expect(body.top_p).toBe(0.95);
     expect(body.stream).toBe(false);
     expect(body.tools).toHaveLength(1);
   });
@@ -209,6 +214,115 @@ describe('the transport to NVIDIA', () => {
     expect(answer.ok).toBe(false);
     expect(answer.message).toMatch(/NVIDIA key/);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('the body of the call', () => {
+  it('sends the model of NVIDIA only the fields it takes', () => {
+    // The schema of minimaxai/minimax-m3.1-flash (NVIDIA's reference):
+    // messages, model, tools, max_tokens, seed, stream, stream_options,
+    // temperature, top_p - and `additionalProperties: false`.
+    const body = chatCompletionBody(request({ reasoningEffort: 'high' }));
+    expect(Object.keys(body).sort()).toEqual(['messages', 'model', 'stream', 'temperature', 'tools', 'top_p']);
+  });
+
+  it('gives the thinking depth to a model that takes one', () => {
+    // The schema of moonshotai/kimi-k3.1-pro takes `reasoning_effort`
+    // (low, medium, high, max) in place of `top_p`.
+    const body = chatCompletionBody(request({ model: 'moonshotai/kimi-k3.1-pro', reasoningEffort: 'high' }));
+    expect(body.reasoning_effort).toBe('high');
+    expect(body.top_p).toBeUndefined();
+    expect(body.tool_choice).toBeUndefined();
+  });
+
+  it('takes the nearest thinking depth the model knows', () => {
+    const body = chatCompletionBody(request({ model: 'moonshotai/kimi-k3.1-pro', reasoningEffort: 'xhigh' }));
+    expect(body.reasoning_effort).toBe('max');
+  });
+
+  it('never gives a model a depth it does not know', () => {
+    // The schema of nvidia/nemotron-3-ultra-550b-a55b knows none, medium
+    // and high - never "low", and never "none".
+    const body = chatCompletionBody(request({ model: 'nvidia/nemotron-3-ultra-550b-a55b', reasoningEffort: 'low' }));
+    expect(body.reasoning_effort).toBe('medium');
+    const other = chatCompletionBody(
+      request({ model: 'nvidia/nemotron-3-ultra-550b-a55b', reasoningEffort: 'xhigh' })
+    );
+    expect(other.reasoning_effort).toBe('high');
+  });
+
+  it('leaves the tools away from a model that takes none', () => {
+    // The schema of nvidia/nemotron-3.5-lightning-30b-a3b has no `tools`.
+    const body = chatCompletionBody(request({ model: 'nvidia/nemotron-3.5-lightning-30b-a3b' }));
+    expect(body.tools).toBeUndefined();
+    expect(body.top_p).toBe(0.95);
+    expect(takesTools(NVIDIA_BASE_URL, 'nvidia/nemotron-3.5-lightning-30b-a3b')).toBe(false);
+    expect(takesTools(NVIDIA_BASE_URL, 'minimaxai/minimax-m3.1-flash')).toBe(true);
+  });
+
+  it('keeps the whole body for another endpoint', () => {
+    const body = chatCompletionBody(
+      request({ baseUrl: 'https://my-own-server.example/v1', reasoningEffort: 'xhigh' })
+    );
+    expect(body.reasoning_effort).toBe('xhigh');
+    expect(body.tool_choice).toBe('auto');
+    expect(body.top_p).toBe(0.95);
+  });
+
+  it('tells when a model takes no thinking depth', () => {
+    expect(takesReasoningEffort(NVIDIA_BASE_URL, 'minimaxai/minimax-m3.1-flash')).toBe(false);
+    expect(takesReasoningEffort(NVIDIA_BASE_URL, 'moonshotai/kimi-k3.1-pro')).toBe(true);
+  });
+
+  it('has a plainer body to fall back on', () => {
+    const bodies = chatBodies(request({ model: 'minimaxai/minimax-m3.1-flash' }));
+    expect(bodies).toHaveLength(3);
+    expect(Object.keys(bodies[1]).sort()).toEqual(['messages', 'model', 'stream', 'temperature', 'tools']);
+    expect(Object.keys(bodies[2]).sort()).toEqual(['messages', 'model', 'stream', 'temperature']);
+  });
+});
+
+describe('the endpoint refuses a field of the body', () => {
+  const refusal = {
+    detail: [
+      {
+        type: 'extra_forbidden',
+        loc: ['body', 'reasoning_effort'],
+        msg: 'Extra inputs are not permitted'
+      }
+    ]
+  };
+
+  it('is read out of the answer of the endpoint', () => {
+    expect(isExtraFieldRejection(refusal)).toBe(true);
+    expect(isExtraFieldRejection({ detail: 'Authorization failed' })).toBe(false);
+    expect(isExtraFieldRejection({ status: 403, title: 'Forbidden' })).toBe(false);
+  });
+
+  it('tries again with a plainer body', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)));
+      if (bodies.length < 3) return fakeResponse(400, refusal);
+      return fakeResponse(200, { choices: [{ message: { content: 'Hello.' } }] });
+    });
+    const answer = await createAiTransport().chat(request({ model: 'some/unknown-model' }));
+    expect(answer.ok).toBe(true);
+    expect(answer.reply?.content).toBe('Hello.');
+    expect(bodies).toHaveLength(3);
+    expect(bodies[0].reasoning_effort).toBe('medium');
+    expect(bodies[1].reasoning_effort).toBeUndefined();
+    expect(bodies[1].tool_choice).toBeUndefined();
+    expect(bodies[1].top_p).toBeUndefined();
+    expect(bodies[2].tools).toBeUndefined();
+    expect(bodies[2].model).toBe('some/unknown-model');
+  });
+
+  it('keeps the reason when every body is refused', async () => {
+    vi.stubGlobal('fetch', async () => fakeResponse(400, refusal));
+    const answer = await createAiTransport().chat(request({ model: 'some/unknown-model' }));
+    expect(answer.ok).toBe(false);
+    expect(answer.message).toBeTruthy();
   });
 });
 

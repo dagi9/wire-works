@@ -657,22 +657,22 @@ if (!gotSingleInstanceLock) {
     if (!settings.hasKey) {
       return { ok: false, message: 'No NVIDIA API key saved in the assistant settings.' };
     }
-    const baseUrl =
-      typeof payload?.baseUrl === 'string' && payload.baseUrl.trim() ? payload.baseUrl.trim() : settings.baseUrl;
+    // The endpoint comes from the settings on disk, never from the renderer:
+    // the key must not travel to another host than the one the maker chose.
+    const baseUrl = settings.baseUrl;
     const url = `${baseUrl.replace(/\/+$/, '')}/chat/completions`;
-    const body = {
-      model: typeof payload?.model === 'string' && payload.model.trim() ? payload.model.trim() : settings.model,
-      messages: Array.isArray(payload?.messages) ? payload.messages : [],
-      tools: Array.isArray(payload?.tools) ? payload.tools : [],
-      tool_choice: 'auto',
-      reasoning_effort:
-        typeof payload?.reasoningEffort === 'string' && payload.reasoningEffort.trim()
-          ? payload.reasoningEffort.trim()
-          : settings.reasoningEffort,
-      temperature: 1,
-      top_p: 0.95,
-      stream: false
-    };
+    // The body is built by the renderer in the shape of the model; the main
+    // process only checks that it is a body and adds the key.
+    const body = payload?.body;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return { ok: false, message: 'The call to the model had no body.' };
+    }
+    if (typeof body.model !== 'string' || !body.model.trim()) {
+      return { ok: false, message: 'The call to the model had no model.' };
+    }
+    if (!Array.isArray(body.messages)) {
+      return { ok: false, message: 'The call to the model had no messages.' };
+    }
     try {
       const response = await globalThis.fetch(url, {
         method: 'POST',
@@ -691,7 +691,10 @@ if (!gotSingleInstanceLock) {
         data = { error: text.slice(0, 400) };
       }
       if (!response.ok) {
-        return { ok: false, message: aiErrorMessage(data, response.status) };
+        // The raw answer travels back too: the renderer reads it to see
+        // whether the endpoint refused a field of the body (and tries again
+        // with the plain one).
+        return { ok: false, message: aiErrorMessage(data, response.status), data };
       }
       return { ok: true, data };
     } catch (error) {

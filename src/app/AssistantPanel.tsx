@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AI_MODELS, type AiReasoningEffort, type AiSettings } from '../ai/types';
+import { takesReasoningEffort, takesTools } from '../ai/providerModels';
 import { createAiTransport } from '../platform/aiTransport';
 import { useAssistantStore } from './assistantStore';
 
@@ -287,6 +288,16 @@ function SettingsDrawer(): React.ReactElement {
           ))}
         </select>
       </label>
+      {takesReasoningEffort(draft.baseUrl, draft.model) ? null : (
+        <p className="assistant-settings-note">
+          This model does not take a thinking depth — it thinks by itself and the answer carries the thinking.
+        </p>
+      )}
+      {takesTools(draft.baseUrl, draft.model) ? null : (
+        <p className="assistant-settings-note">
+          This model takes no tools — it can talk, but it cannot run the commands of the app.
+        </p>
+      )}
       <label className="assistant-settings-check">
         <input
           type="checkbox"

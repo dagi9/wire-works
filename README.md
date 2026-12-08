@@ -75,4 +75,10 @@ NVIDIA sends no CORS headers, so a browser page cannot call it directly — the 
 
 **Test the key** (the settings drawer of the assistant) reads NVIDIA's catalogue of models and makes one tiny call, so a refused key, a refused model and a wrong endpoint are told apart. A key that was pasted with a space or a newline at the end is refused by NVIDIA exactly like a wrong one — the app trims the key before it is sent.
 
+### The body of the call, in the shape of the model
+
+NVIDIA checks the body against the schema of the model, and most of those schemas say `additionalProperties: false` — a field the model does not know is refused. The models are not alike: `minimaxai/minimax-m3.1-flash` takes no `reasoning_effort` and no `tool_choice`, `moonshotai/kimi-k3.1-pro` takes a `reasoning_effort` but no `top_p`, and `nvidia/nemotron-3.5-lightning-30b-a3b` takes no `tools` at all.
+
+The app therefore sends each model only the fields its schema declares (`src/ai/providerModels.ts`, read from the reference of NVIDIA), clamps the thinking depth to the depths the model knows, and tells the maker in the settings drawer when a model takes no depth or no tools. A model NVIDIA adds later is not in the table: the call then carries the whole body, and when the endpoint refuses a field the app tries again with a plainer body — so a new model works before the table knows it.
+
 Canonical units are millimetres and degrees. Fabrication tolerances are separate from modelling tolerances.
