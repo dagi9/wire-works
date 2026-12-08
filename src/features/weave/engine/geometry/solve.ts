@@ -116,6 +116,33 @@ export interface SolvedWeave {
   turns?: number;
   /** Whip-stitch: length of the whipped section. */
   whippedLengthMm?: number;
+  /** Shape weave: the length of the outline the base wires are bent into. */
+  outlineLengthMm?: number;
+  /** Shape weave: distance between two neighbouring weaving wires along the outline. */
+  stationPitchMm?: number;
+  /** Shape weave: height of the stack of base wires. */
+  stackHeightMm?: number;
+  /** Shape weave: width of the bundle across the nested rings. */
+  bundleWidthMm?: number;
+  /** Shape weave: the stations along the outline, for the markers on the canvas. */
+  stations?: ShapeStation[];
+}
+
+/**
+ * A station of a shape weave: a place along the outline where a weaving wire
+ * may cross the stack of base wires.
+ */
+export interface ShapeStation {
+  /** The station number in the recipe. */
+  index: number;
+  /** True when a weaving wire is woven at this station. */
+  enabled: boolean;
+  /** The place along the outline, in millimetres from its start. */
+  arcLengthMm: number;
+  /** The point on the outline, in the outline's plane. */
+  point: { x: number; y: number };
+  /** The outward normal of the outline there. */
+  normal: { x: number; y: number };
 }
 
 export interface WeaveDisplacement {

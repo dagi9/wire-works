@@ -9,7 +9,9 @@ import { checkMatrix, type WeaveDiagnostic, type WeaveRuleOptions } from './matr
 import { mapWeaveToCylinder } from './geometry/cylinder';
 import { solveCord } from './geometry/cord';
 import { solveWhip } from './geometry/whip';
-import { CORD_DEFAULTS, WHIP_DEFAULTS, type WeaveTechnique } from './techniques';
+import { solveShapeWeave } from './geometry/shapeWeave';
+import type { ShapeOutline } from './geometry/outline';
+import { CORD_DEFAULTS, SHAPE_DEFAULTS, WHIP_DEFAULTS, type WeaveTechnique, type ShapeWeaveMode } from './techniques';
 import {
   solveWeave,
   type SolvedStrand,
@@ -20,8 +22,10 @@ import {
 import type { Path3D } from './geometry/path3d';
 import {
   applyStrandEdit,
+  applyWireShape,
   strandEditIdentity,
-  type WeaveStrandEdit
+  type WeaveStrandEdit,
+  type WeaveWireShape
 } from './geometry/strandEdit';
 
 /** Where the interlacement comes from. */
@@ -75,6 +79,16 @@ export interface WeaveRecipeParams {
   turns?: number;
   /** Whip-stitch: length of the core beyond the whipped section. */
   coreTailMm?: number;
+  /** Shape weave: how the weaving wire crosses the base wires. */
+  shapeMode?: ShapeWeaveMode;
+  /** Shape weave: distance between two neighbouring base wires, across the stack. */
+  stackPitchMm?: number;
+  /** Shape weave: distance between two neighbouring base wires, outwards from the outline. */
+  nestStepMm?: number;
+  /** Shape weave: the shape the base wires are bent into. */
+  outline?: ShapeOutline;
+  /** Shape weave: follow the sketch when the outline is rebuilt. */
+  followSketch?: boolean;
 }
 
 export const DEFAULT_RECIPE_PARAMS: WeaveRecipeParams = {
@@ -137,7 +151,22 @@ export interface WeaveOverrides {
    * parameter change keeps the maker's hand shape.
    */
   strandEdits?: WeaveStrandEdit[];
+  /**
+   * Shape weave: the stations with no weaving wire.
+   *
+   * The list is one-sided: a station that is in it is off, a station that is
+   * not in it is on. The remaining weaving wires close up and divide the
+   * outline evenly again, the way the panel re-spaces its picks.
+   */
+  stationOff?: number[];
+  /** Shape weave: the hand-made shape of the base wires — a loop, a wave. */
+  wireShapeOps?: WeaveWireShapeOp[];
+  /** Shape weave: a base wire replaced by a path the maker drew, keyed `base:<end>`. */
+  wirePaths?: Record<string, Path3D>;
 }
+
+/** A hand-made shape given to one base wire of a shape weave. */
+export type WeaveWireShapeOp = WeaveWireShape & { end: number };
 
 /** One hand-made change to the override layer. */
 export type WeaveOverridePatch =
@@ -159,7 +188,13 @@ export type WeaveOverridePatch =
       dyMm: number;
       dzMm: number;
       falloffMm?: number;
-    };
+    }
+  /** Shape weave: switches a station on or off. */
+  | { kind: 'setStation'; station: number; enabled: boolean }
+  /** Shape weave: gives a base wire a loop or a wave. */
+  | { kind: 'shapeWire'; op: WeaveWireShapeOp }
+  /** Shape weave: replaces a base wire with a path the maker drew. */
+  | { kind: 'replaceWirePath'; end: number; path: Path3D };
 
 /** Apply one hand-made change and return the new override layer. */
 export function applyOverridePatch(overrides: WeaveOverrides, patch: WeaveOverridePatch): WeaveOverrides {
@@ -173,7 +208,10 @@ export function applyOverridePatch(overrides: WeaveOverrides, patch: WeaveOverri
     removedEnds: overrides.removedEnds ? [...overrides.removedEnds] : undefined,
     addedPicks: overrides.addedPicks ? [...overrides.addedPicks] : undefined,
     addedEnds: overrides.addedEnds ? [...overrides.addedEnds] : undefined,
-    strandEdits: overrides.strandEdits ? [...overrides.strandEdits] : undefined
+    strandEdits: overrides.strandEdits ? [...overrides.strandEdits] : undefined,
+    stationOff: overrides.stationOff ? [...overrides.stationOff] : undefined,
+    wireShapeOps: overrides.wireShapeOps ? [...overrides.wireShapeOps] : undefined,
+    wirePaths: overrides.wirePaths ? { ...overrides.wirePaths } : undefined
   };
   switch (patch.kind) {
     case 'flipCell':
@@ -233,6 +271,28 @@ export function applyOverridePatch(overrides: WeaveOverrides, patch: WeaveOverri
       ];
       break;
     }
+    case 'setStation': {
+      const off = new Set(next.stationOff ?? []);
+      if (patch.enabled) off.delete(patch.station);
+      else off.add(patch.station);
+      next.stationOff = [...off].sort((a, b) => a - b);
+      break;
+    }
+    case 'shapeWire': {
+      const op = patch.op;
+      // One shape of one kind per wire: a new one replaces the old.
+      next.wireShapeOps = [
+        ...(next.wireShapeOps ?? []).filter(
+          (existing) => !(existing.end === op.end && existing.kind === op.kind)
+        ),
+        op
+      ];
+      break;
+    }
+    case 'replaceWirePath': {
+      next.wirePaths = { ...next.wirePaths, [`base:${patch.end}`]: patch.path };
+      break;
+    }
   }
   return next;
 }
@@ -263,8 +323,29 @@ export function buildRecipe(source: WeaveSource, params: WeaveRecipeParams): Wea
   return { source, params, matrix, draft: draftFromMatrix(matrix) };
 }
 
-/** Apply the structural overrides (flipped cells, removed and added rows and columns). */
-export function matrixWithOverrides(recipe: WeaveRecipe, overrides: WeaveOverrides): InterlaceMatrix {
+/** What the override layer is allowed to change about the interlacement. */
+export interface MatrixOverrideOptions {
+  /**
+   * Whether the picks (the rows of the interlacement) can be removed and
+   * added. The panel can; a shape weave switches its stations off instead,
+   * because its rows travel with the stations along the outline.
+   */
+  rows?: boolean;
+}
+
+/**
+ * Apply the structural overrides (flipped cells, removed and added rows and columns).
+ *
+ * The rows and the columns are two separate things: the columns are the base
+ * wires, which every technique has, and the rows are the picks, which only a
+ * woven panel can remove and add.
+ */
+export function matrixWithOverrides(
+  recipe: WeaveRecipe,
+  overrides: WeaveOverrides,
+  options: MatrixOverrideOptions = {}
+): InterlaceMatrix {
+  const rows = options.rows ?? true;
   let matrix = cloneMatrix(recipe.matrix);
   for (const [key, state] of Object.entries(overrides.cells ?? {})) {
     const [pickText, endText] = key.split(':');
@@ -274,7 +355,7 @@ export function matrixWithOverrides(recipe: WeaveRecipe, overrides: WeaveOverrid
     if (pick < 0 || pick >= matrix.pickCount || end < 0 || end >= matrix.endCount) continue;
     matrix = setCell(matrix, pick, end, state);
   }
-  const removedPicks = new Set(overrides.removedPicks ?? []);
+  const removedPicks = new Set(rows ? overrides.removedPicks ?? [] : []);
   const removedEnds = new Set(overrides.removedEnds ?? []);
   if (removedPicks.size > 0 || removedEnds.size > 0) {
     const keptPicks: number[] = [];
@@ -293,7 +374,7 @@ export function matrixWithOverrides(recipe: WeaveRecipe, overrides: WeaveOverrid
     const rows = matrix.rows.map((row, pick) => row.slice(0, added.index) + column[pick] + row.slice(added.index));
     matrix = { ...matrix, endCount: matrix.endCount + 1, rows };
   }
-  for (const added of overrides.addedPicks ?? []) {
+  for (const added of (rows ? overrides.addedPicks ?? [] : [])) {
     const row = added.row.slice(0, matrix.endCount).padEnd(matrix.endCount, 'D');
     const index = Math.max(0, Math.min(matrix.pickCount, added.index));
     const rows = [...matrix.rows.slice(0, index), row, ...matrix.rows.slice(index)];
@@ -328,6 +409,7 @@ export function solveRecipe(recipe: WeaveRecipe, overrides: WeaveOverrides = emp
   const technique = recipe.params.technique ?? 'weave';
   if (technique === 'cord') return solveCordRecipe(recipe, overrides);
   if (technique === 'whip') return solveWhipRecipe(recipe, overrides);
+  if (technique === 'shape') return solveShapeRecipe(recipe, overrides);
 
   const matrix = matrixWithOverrides(recipe, overrides);
   const params: WeaveGeometryParams = {
@@ -372,6 +454,33 @@ export interface StrandRef {
 export function strandKeyMap(recipe: WeaveRecipe, overrides: WeaveOverrides): Map<string, StrandRef> {
   const map = new Map<string, StrandRef>();
   const technique = recipe.params.technique ?? 'weave';
+  if (technique === 'shape') {
+    // The base wires are the same as in the panel: a wire removed by hand
+    // does not make the next one move.
+    const removedEnds = new Set(overrides.removedEnds ?? []);
+    const ends: string[] = [];
+    for (let end = 0; end < recipe.params.endCount; end++) {
+      if (removedEnds.has(end)) continue;
+      ends.push(`base:${end}`);
+    }
+    (overrides.addedEnds ?? []).forEach((added, ordinal) => {
+      const at = Math.max(0, Math.min(ends.length, added.index));
+      ends.splice(at, 0, `baseAdded:${ordinal}`);
+    });
+    ends.forEach((key, index) => map.set(key, { role: 'base', index }));
+
+    // The weaving wires are numbered by their station, not by their order:
+    // a station that is switched off has no wire, but the stations after it
+    // keep their numbers.
+    const off = new Set(overrides.stationOff ?? []);
+    let ordinal = 0;
+    for (let station = 0; station < recipe.params.pickCount; station++) {
+      if (off.has(station)) continue;
+      map.set(`weft:${station}`, { role: 'weft', index: ordinal });
+      ordinal++;
+    }
+    return map;
+  }
   if (technique !== 'weave') {
     // A cord and a whip-stitch have no rows and columns to remove.
     map.set('base:0', { role: 'base', index: 0 });
@@ -496,9 +605,112 @@ function withAdditions(weave: SolvedWeave, overrides: WeaveOverrides): SolvedWea
   return { ...weave, strands };
 }
 
-/** Solve a twisted cord. */
-function solveCordRecipe(recipe: WeaveRecipe, overrides: WeaveOverrides): SolvedRecipe {
+/**
+ * Solve a woven shape.
+ *
+ * The shape weave is the panel weave with the rectangle taken away: the base
+ * wires are bent into the outline and stacked into a bundle, and a weaving
+ * wire crosses that bundle at every station.
+ *
+ * The order of the hand-made changes is the order the maker made them:
+ * the shape is solved, the loops and waves are put into the base wires, a
+ * base wire that was replaced by a drawn path takes its place, and the 3D
+ * edits are applied on top of all of it — so a wire that was replaced can
+ * still be pulled.
+ */
+function solveShapeRecipe(recipe: WeaveRecipe, overrides: WeaveOverrides): SolvedRecipe {
   const params = recipe.params;
+  const outline = params.outline;
+  if (!outline || outline.segments.length === 0) {
+    throw new Error('A woven shape needs an outline to bend the base wires into');
+  }
+  // The rows of the interlacement travel with their station, so a shape
+  // weave never removes a pick — it switches the station off instead.
+  const matrix = matrixWithOverrides(recipe, overrides, { rows: false });
+  const offStations = (overrides.stationOff ?? []).filter(
+    (station) => station >= 0 && station < matrix.pickCount
+  );
+
+  const solved = solveShapeWeave(
+    matrix,
+    {
+      outline,
+      mode: params.shapeMode ?? 'threading',
+      baseWireMm: params.baseWireMm,
+      weaveWireMm: params.weaveWireMm,
+      bendFactor: params.bendFactor,
+      clearanceMm: params.clearanceMm,
+      tailMm: params.tailMm,
+      stackPitchMm: params.stackPitchMm,
+      nestStepMm: params.nestStepMm
+    },
+    { offStations }
+  );
+
+  const shaped = applyWireShapes(solved, overrides);
+  const replaced = applyWirePaths(shaped, overrides);
+  const weave = applyStrandEdits(withAdditions(replaced, overrides), recipe, overrides);
+
+  return {
+    weave,
+    matrix,
+    diagnostics: weave.diagnostics
+  };
+}
+
+/** Puts the hand-made loops and waves into the base wires. */
+function applyWireShapes(weave: SolvedWeave, overrides: WeaveOverrides): SolvedWeave {
+  const ops = overrides.wireShapeOps ?? [];
+  if (ops.length === 0) return weave;
+  const strands = weave.strands.map((strand) => ({ ...strand }));
+  let shaped = 0;
+  for (const op of ops) {
+    const target = strands.find((strand) => strand.role === 'base' && strand.index === op.end);
+    if (!target) continue;
+    target.path = applyWireShape(target.path, op);
+    target.lengthMm = target.path.lengthMm;
+    target.handShaped = true;
+    shaped++;
+  }
+  if (shaped === 0) return weave;
+  const diagnostics = [...weave.diagnostics];
+  diagnostics.push({
+    severity: 'info',
+    code: 'hand-shaped-strand',
+    message: `${shaped} base wire${shaped === 1 ? ' was' : 's were'} shaped by hand: the bend rules of the solver no longer guarantee ${shaped === 1 ? 'it' : 'they'} can be formed.`
+  });
+  return { ...weave, strands, diagnostics };
+}
+
+/** Replaces the base wires the maker drew themselves. */
+function applyWirePaths(weave: SolvedWeave, overrides: WeaveOverrides): SolvedWeave {
+  const paths = overrides.wirePaths ?? {};
+  const entries = Object.entries(paths);
+  if (entries.length === 0) return weave;
+  const strands = weave.strands.map((strand) => ({ ...strand }));
+  let replaced = 0;
+  for (const [key, path] of entries) {
+    const end = Number(key.replace(/^base:/, ''));
+    if (!Number.isInteger(end)) continue;
+    const target = strands.find((strand) => strand.role === 'base' && strand.index === end);
+    if (!target) continue;
+    target.path = path;
+    target.lengthMm = path.lengthMm;
+    target.handShaped = true;
+    replaced++;
+  }
+  if (replaced === 0) return weave;
+  const diagnostics = [...weave.diagnostics];
+  diagnostics.push({
+    severity: 'info',
+    code: 'hand-shaped-strand',
+    message: `${replaced} base wire${replaced === 1 ? ' was' : 's were'} replaced by a drawn path: the bend rules of the solver no longer guarantee ${replaced === 1 ? 'it' : 'they'} can be formed.`
+  });
+  return { ...weave, strands, diagnostics };
+}
+
+/** Solve a twisted cord. */
+function solveCordRecipe(recipe: WeaveRecipe, overrides: WeaveOverrides): SolvedRecipe {  const params = recipe.params;
   const solved = solveCord({
     strandCount: params.strandCount ?? CORD_DEFAULTS.strandCount,
     strandWireMm: params.strandWireMm ?? CORD_DEFAULTS.strandWireMm,
@@ -595,6 +807,7 @@ export function strandRecords(weave: SolvedWeave): WeaveStrandRecord[] {
 export function techniqueDefaults(technique: WeaveTechnique): Partial<WeaveRecipeParams> {
   if (technique === 'cord') return { ...CORD_DEFAULTS };
   if (technique === 'whip') return { ...WHIP_DEFAULTS };
+  if (technique === 'shape') return { ...SHAPE_DEFAULTS };
   return {};
 }
 

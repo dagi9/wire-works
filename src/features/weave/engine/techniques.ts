@@ -7,7 +7,7 @@
  * the override layer, the cut list and the physical test, so they live in the
  * same document object and in the same panel.
  */
-export type WeaveTechnique = 'weave' | 'cord' | 'whip';
+export type WeaveTechnique = 'weave' | 'shape' | 'cord' | 'whip';
 
 export interface TechniqueInfo {
   id: WeaveTechnique;
@@ -32,6 +32,11 @@ export const WEAVE_TECHNIQUES: readonly TechniqueInfo[] = [
     id: 'whip',
     label: 'Whip-stitch',
     hint: 'A wire coiled around a core, like a whipped bundle.'
+  },
+  {
+    id: 'shape',
+    label: 'Woven shape',
+    hint: 'Base wires bent into a shape, bound by a weaving wire that crosses them.'
   }
 ];
 
@@ -63,4 +68,21 @@ export const WHIP_DEFAULTS = {
   turns: 12,
   coreTailMm: 10,
   tailMm: 8
+};
+
+/**
+ * How a shape weave threads its weaving wire through the bundle.
+ *
+ * `threading` — the weaving wire climbs through the stack of hoops and passes
+ * inside or outside each of them.
+ *
+ * `crossing` — the base wires are nested rings and the weaving wire spirals
+ * outwards across them, passing under or over each ring.
+ */
+export type ShapeWeaveMode = 'threading' | 'crossing';
+
+/** Defaults of a woven shape. */
+export const SHAPE_DEFAULTS = {
+  shapeMode: 'threading' as ShapeWeaveMode,
+  followSketch: false
 };

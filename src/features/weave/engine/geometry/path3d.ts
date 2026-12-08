@@ -73,6 +73,10 @@ export function normalize3(a: Vec3): Vec3 {
   return scale3(a, 1 / len);
 }
 
+export function dot3(a: Vec3, b: Vec3): number {
+  return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
 export function distance3(a: Vec3, b: Vec3): number {
   return length3(sub3(a, b));
 }

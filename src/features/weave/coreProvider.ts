@@ -38,6 +38,7 @@ export function defaultWeaveName(
 ): string {
   if (technique === 'cord') return `Cord ${params.strandCount ?? CORD_DEFAULTS.strandCount}×${params.lengthMm ?? CORD_DEFAULTS.lengthMm} mm`;
   if (technique === 'whip') return `Whip ${params.turns ?? WHIP_DEFAULTS.turns} turns`;
+  if (technique === 'shape') return 'Woven shape';
   return `Weave ${params.widthMm}x${params.heightMm} mm`;
 }
 
@@ -61,8 +62,19 @@ export function buildWeaveObject(
   const strands: WeaveStrandRecord[] = strandRecords(solved.weave);
   const technique = recipe.params.technique ?? 'weave';
   // A cord and a whip-stitch are measured along their axis, not across a panel.
-  const along = technique === 'weave' ? recipe.params.widthMm : (recipe.params.lengthMm ?? recipe.params.widthMm);
-  const across = technique === 'weave' ? recipe.params.heightMm : solved.weave.actualHeightMm;
+  // A woven shape is measured around its outline and across its stack.
+  const along =
+    technique === 'weave'
+      ? recipe.params.widthMm
+      : technique === 'shape'
+        ? (solved.weave.outlineLengthMm ?? recipe.params.widthMm)
+        : (recipe.params.lengthMm ?? recipe.params.widthMm);
+  const across =
+    technique === 'weave'
+      ? recipe.params.heightMm
+      : technique === 'shape'
+        ? (solved.weave.stackHeightMm ?? solved.weave.actualHeightMm)
+        : solved.weave.actualHeightMm;
   const strandDiameter =
     technique === 'cord'
       ? (recipe.params.strandWireMm ?? CORD_DEFAULTS.strandWireMm)
@@ -95,7 +107,7 @@ export function buildWeaveObject(
 export const coreWeaveProvider: WeaveProvider = {
   id: 'core',
   label: 'The built-in weave engine',
-  techniques: ['weave', 'cord', 'whip'],
+  techniques: ['weave', 'shape', 'cord', 'whip'],
 
   generate(request: WeaveProviderRequest): WeaveProviderResult {
     if (request.version === 1) {

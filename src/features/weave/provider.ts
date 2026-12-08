@@ -18,7 +18,7 @@ import type { WeaveOverrides, WeaveRecipe, WeaveRecipeParams } from './engine/re
  */
 
 /** The techniques a provider can build. */
-export type WeaveTechnique = 'weave' | 'cord' | 'whip';
+export type WeaveTechnique = 'weave' | 'shape' | 'cord' | 'whip';
 
 /** Where the interlacement comes from. */
 export type WeaveSource =

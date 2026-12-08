@@ -22,9 +22,11 @@ import {
   type WeaveStrandRecord
 } from '../features/weave/engine/recipe';
 import { findPattern, type PatternId } from '../features/weave/engine/patterns/library';
+import type { ShapeOutline } from '../features/weave/engine/geometry/outline';
 import type { WeavePlacement } from '../features/weave/engine/geometry/placement';
 import { predictWeaveMeasurement, weaveMeasurementDef, type WeaveMeasurementKind } from '../features/weave/engine/measurements';
-import { CORD_DEFAULTS, WHIP_DEFAULTS, type WeaveTechnique } from '../features/weave/engine/techniques';
+import { CORD_DEFAULTS, SHAPE_DEFAULTS, WHIP_DEFAULTS, type ShapeWeaveMode, type WeaveTechnique } from '../features/weave/engine/techniques';
+import { circleOutline, outlineFromSketch } from '../app/shapeOutline';
 import type { WeaveDraft } from '../features/weave/engine/draft/types';
 import type { CellState } from '../features/weave/engine/matrix/types';
 import { resolveWeaveProvider } from '../features/weave/registry';
@@ -418,6 +420,20 @@ export type Command =
       turns?: number;
       /** Whip-stitch: length of the core beyond the whipped section. */
       coreTailMm?: number;
+      /** Shape weave: the sketch the outline is taken from. */
+      sketchId?: ObjectId;
+      /** Shape weave: the curves of the sketch the outline is made of. */
+      curveIds?: string[];
+      /** Shape weave: the outline itself, when it is given directly. */
+      outline?: ShapeOutline;
+      /** Shape weave: how the weaving wire crosses the base wires. */
+      shapeMode?: ShapeWeaveMode;
+      /** Shape weave: distance between two neighbouring base wires, across the stack. */
+      stackPitchMm?: number;
+      /** Shape weave: distance between two neighbouring base wires, outwards from the outline. */
+      nestStepMm?: number;
+      /** Shape weave: follow the sketch when the outline is rebuilt. */
+      followSketch?: boolean;
       at: string;
     }
   | {
@@ -1073,6 +1089,13 @@ function validateRecipeParams(params: WeaveRecipeParams): void {
     if (!Number.isInteger(params.endCount) || params.endCount < 1) throw new Error('Weave needs at least one base wire');
     if (!Number.isInteger(params.pickCount) || params.pickCount < 1) throw new Error('Weave needs at least one pick');
     if (!(params.baseWireMm > 0) || !(params.weaveWireMm > 0)) throw new Error('Wire diameters must be positive');
+  } else if (technique === 'shape') {
+    if (!Number.isInteger(params.endCount) || params.endCount < 1) throw new Error('A woven shape needs at least one base wire');
+    if (!Number.isInteger(params.pickCount) || params.pickCount < 1) throw new Error('A woven shape needs at least one station');
+    if (!(params.baseWireMm > 0) || !(params.weaveWireMm > 0)) throw new Error('Wire diameters must be positive');
+    if (!params.outline || params.outline.segments.length === 0) throw new Error('A woven shape needs an outline');
+    if (params.stackPitchMm !== undefined && !(params.stackPitchMm > 0)) throw new Error('The stack pitch must be positive');
+    if (params.nestStepMm !== undefined && !(params.nestStepMm > 0)) throw new Error('The nest step must be positive');
   } else if (!(params.lengthMm && params.lengthMm > 0)) {
     throw new Error('The length must be positive');
   }
@@ -1104,7 +1127,43 @@ function validateRecipeParams(params: WeaveRecipeParams): void {
 function defaultWeaveName(technique: WeaveTechnique, params: WeaveRecipeParams): string {
   if (technique === 'cord') return `Cord ${params.strandCount ?? CORD_DEFAULTS.strandCount}×${params.lengthMm ?? CORD_DEFAULTS.lengthMm} mm`;
   if (technique === 'whip') return `Whip ${params.turns ?? WHIP_DEFAULTS.turns} turns`;
+  if (technique === 'shape') return 'Woven shape';
   return `Weave ${params.widthMm}x${params.heightMm} mm`;
+}
+
+/**
+ * The outline a shape weave bends its base wires into.
+ *
+ * The outline can be given directly, taken from a sketch, or — when nothing
+ * is asked for — be a plain circle, so that a woven shape works out of the
+ * box and the maker shapes it afterwards.
+ */
+function resolveShapeOutline(
+  project: Project,
+  source: { outline?: ShapeOutline; sketchId?: ObjectId; curveIds?: string[] }
+): ShapeOutline {
+  if (source.outline && source.outline.segments.length > 0) return source.outline;
+  if (source.sketchId) {
+    const sketch = project.objects[source.sketchId];
+    if (!sketch || sketch.type !== 'sketch') throw new Error(`Unknown sketch: ${source.sketchId}`);
+    return outlineFromSketch(sketch, source.curveIds);
+  }
+  return circleOutline(20);
+}
+
+/**
+ * The outline of a shape weave that follows its sketch.
+ *
+ * A shape weave keeps a snapshot of the shape it was made from, so that the
+ * piece does not change under the maker's feet. When the maker asks it to
+ * follow the sketch, the outline is read from the sketch again before the
+ * piece is rebuilt.
+ */
+function followSketchOutline(project: Project, outline: ShapeOutline | undefined): ShapeOutline | undefined {
+  if (!outline?.sketchId) return outline;
+  const sketch = project.objects[outline.sketchId];
+  if (!sketch || sketch.type !== 'sketch') return outline;
+  return outlineFromSketch(sketch, outline.curveIds);
 }
 
 /**
@@ -2046,6 +2105,17 @@ function applyCommandInner(project: Project, command: Command): Project {
             params.lengthMm = command.lengthMm ?? (command.turns ?? WHIP_DEFAULTS.turns) * (command.pitchMm ?? WHIP_DEFAULTS.pitchMm);
             params.tailMm = command.tailMm ?? WHIP_DEFAULTS.tailMm;
           }
+          if (technique === 'shape') {
+            params.shapeMode = command.shapeMode ?? SHAPE_DEFAULTS.shapeMode;
+            params.stackPitchMm = command.stackPitchMm;
+            params.nestStepMm = command.nestStepMm;
+            params.followSketch = command.followSketch ?? SHAPE_DEFAULTS.followSketch;
+            params.outline = resolveShapeOutline(project, {
+              outline: command.outline,
+              sketchId: command.sketchId,
+              curveIds: command.curveIds
+            });
+          }
         }
         validateRecipeParams(params);
         // E28: the weaving goes through the provider contract. The core does
@@ -2103,6 +2173,11 @@ function applyCommandInner(project: Project, command: Command): Project {
       const technique = params.technique ?? 'weave';
       if (technique !== (current.params.technique ?? 'weave')) {
         Object.assign(params, techniqueDefaults(technique));
+      }
+      // A shape weave that follows its sketch reads the shape again before it
+      // is rebuilt, so the piece keeps up with the drawing.
+      if (technique === 'shape' && params.followSketch) {
+        params.outline = followSketchOutline(project, params.outline ?? current.params.outline);
       }
       validateRecipeParams(params);
       const source = command.source ?? current.source;

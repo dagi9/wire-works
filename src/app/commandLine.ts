@@ -7,6 +7,8 @@ import { RECIPES, recipeById } from '../domain/recipes';
 import { findPattern, patternIds, type PatternId } from '../features/weave/engine/patterns/library';
 import { parseDraft } from '../features/weave/engine/draft/parse';
 import type { WeaveDraft } from '../features/weave/engine/draft/types';
+import type { ShapeOutline } from '../features/weave/engine/geometry/outline';
+import { circleOutline, outlineFromShape } from './shapeOutline';
 import { fitSpline } from './stroke/fitSpline';
 
 export type ParseResult =
@@ -1224,6 +1226,7 @@ const WEAVE_PARAM_KEYS: Record<string, string> = {
   picks: 'pickCount',
   base: 'baseWireMm',
   weavewire: 'weaveWireMm',
+  weave: 'weaveWireMm',
   bend: 'bendFactor',
   clearance: 'clearanceMm',
   tail: 'tailMm',
@@ -1236,11 +1239,16 @@ const WEAVE_PARAM_KEYS: Record<string, string> = {
   whipwire: 'whipWireMm',
   pitch: 'pitchMm',
   turns: 'turns',
-  coretail: 'coreTailMm'
+  coretail: 'coreTailMm',
+  stackpitch: 'stackPitchMm',
+  neststep: 'nestStepMm'
 };
 
 /** The techniques the command line can build. */
-const WEAVE_TECHNIQUE_IDS = new Set(['weave', 'cord', 'whip']);
+const WEAVE_TECHNIQUE_IDS = new Set(['weave', 'shape', 'cord', 'whip']);
+
+/** The shapes a woven shape can be cut from on the command line. */
+const WEAVE_SHAPE_IDS = new Set(['circle', 'rect', 'polygon', 'star']);
 
 type WeaveCliResult = { ok: true; command: any } | { ok: false; error: string };
 
@@ -1256,7 +1264,9 @@ function parseWeaveGenerate(rest: string): WeaveCliResult {
     ? (['width', 'height', 'warp', 'weft', 'wire'] as const)
     : technique === 'cord'
       ? (['length', 'wire'] as const)
-      : (['wire', 'pitch', 'turns'] as const);
+      : technique === 'shape'
+        ? ([] as const)
+        : (['wire', 'pitch', 'turns'] as const);
   for (const key of required) {
     if (kv.values[key] === undefined) return { ok: false, error: `weave requires ${key}=...` };
   }
@@ -1281,7 +1291,20 @@ function parseWeaveGenerate(rest: string): WeaveCliResult {
     'pitch',
     'turns',
     'coretail',
-    'technique'
+    'technique',
+    'mode',
+    'stackpitch',
+    'neststep',
+    'follow',
+    'shape',
+    'r',
+    'w',
+    'h',
+    'sides',
+    'points',
+    'rinner',
+    'bases',
+    'stations'
   ];
   const wantsV2 = v2Keys.some((key) => kv.values[key] !== undefined) || !['plain', 'twill2'].includes(pattern);
   if (wantsV2) {
@@ -1300,6 +1323,7 @@ function parseWeaveGenerate(rest: string): WeaveCliResult {
     for (const key of [
       'base',
       'weavewire',
+      'weave',
       'bend',
       'clearance',
       'tail',
@@ -1313,7 +1337,15 @@ function parseWeaveGenerate(rest: string): WeaveCliResult {
       'whipwire',
       'pitch',
       'turns',
-      'coretail'
+      'coretail',
+      'stackpitch',
+      'neststep',
+      'r',
+      'w',
+      'h',
+      'sides',
+      'points',
+      'rinner'
     ]) {
       if (kv.values[key] === undefined) continue;
       const value = Number(kv.values[key]);
@@ -1322,6 +1354,40 @@ function parseWeaveGenerate(rest: string): WeaveCliResult {
     }
     const bow = kv.values.bow === undefined ? undefined : kv.values.bow.toLowerCase() === 'true';
     const layDirection = kv.values.laydirection === undefined ? undefined : kv.values.laydirection.toLowerCase() === 'left' ? -1 : 1;
+    const mode = kv.values.mode?.toLowerCase();
+    if (mode !== undefined && mode !== 'threading' && mode !== 'crossing') {
+      return { ok: false, error: 'weave parameter mode must be threading or crossing' };
+    }
+    const follow = kv.values.follow === undefined ? undefined : kv.values.follow.toLowerCase() === 'true';
+    let outline: ShapeOutline | undefined;
+    if (technique === 'shape') {
+      const shape = (kv.values.shape ?? 'circle').toLowerCase();
+      if (!WEAVE_SHAPE_IDS.has(shape)) {
+        return { ok: false, error: `Unknown shape: ${kv.values.shape}. Known: ${[...WEAVE_SHAPE_IDS].join(', ')}` };
+      }
+      const radius = numbers.r ?? 20;
+      try {
+        outline =
+          shape === 'circle'
+            ? circleOutline(radius)
+            : shape === 'rect'
+              ? outlineFromShape('rect', { cx: 0, cy: 0, w: numbers.w ?? radius * 2, h: numbers.h ?? radius * 2 })
+              : shape === 'polygon'
+                ? outlineFromShape('polygon', { cx: 0, cy: 0, r: radius, sides: numbers.sides ?? 6 })
+                : outlineFromShape('star', {
+                    cx: 0,
+                    cy: 0,
+                    r: radius,
+                    rInner: numbers.rinner ?? radius / 2,
+                    points: numbers.points ?? 5
+                  });
+      } catch (error) {
+        return { ok: false, error: `Bad shape: ${error instanceof Error ? error.message : String(error)}` };
+      }
+    }
+    const wireDiameter = Number(kv.values.wire ?? numbers.base ?? 1);
+    const baseWire = numbers.base ?? wireDiameter;
+    const weaveWire = numbers.weavewire ?? numbers.weave ?? (technique === 'shape' ? wireDiameter * 0.8 : wireDiameter);
     return {
       ok: true,
       command: {
@@ -1330,12 +1396,12 @@ function parseWeaveGenerate(rest: string): WeaveCliResult {
         name: kv.values.name,
         widthMm: Number(kv.values.width ?? 0) || (numbers.length ?? 0),
         heightMm: Number(kv.values.height ?? 0) || (numbers.length ?? 0),
-        warpCount: Number(kv.values.warp ?? 0) || (numbers.strands ?? 1),
-        weftCount: Number(kv.values.weft ?? 0) || (numbers.turns ?? 1),
-        wireDiameterMm: Number(kv.values.wire),
+        warpCount: Number(kv.values.warp ?? kv.values.bases ?? 0) || (numbers.strands ?? (technique === 'shape' ? 3 : 1)),
+        weftCount: Number(kv.values.weft ?? kv.values.stations ?? 0) || (numbers.turns ?? (technique === 'shape' ? 20 : 1)),
+        wireDiameterMm: wireDiameter,
         pattern: pattern as PatternId,
-        baseWireMm: numbers.base,
-        weaveWireMm: numbers.weavewire,
+        baseWireMm: baseWire,
+        weaveWireMm: weaveWire,
         bendFactor: numbers.bend,
         clearanceMm: numbers.clearance,
         tailMm: numbers.tail,
@@ -1343,7 +1409,7 @@ function parseWeaveGenerate(rest: string): WeaveCliResult {
         seed: numbers.seed,
         allowBow: bow,
         draft,
-        technique: technique as 'weave' | 'cord' | 'whip',
+        technique: technique as 'weave' | 'shape' | 'cord' | 'whip',
         strandCount: numbers.strands,
         strandWireMm: numbers.strandwire ?? (technique === 'cord' ? Number(kv.values.wire) : undefined),
         coreWireMm: numbers.core,
@@ -1353,7 +1419,12 @@ function parseWeaveGenerate(rest: string): WeaveCliResult {
         whipWireMm: numbers.whipwire ?? (technique === 'whip' ? Number(kv.values.wire) : undefined),
         pitchMm: numbers.pitch,
         turns: numbers.turns,
-        coreTailMm: numbers.coretail
+        coreTailMm: numbers.coretail,
+        shapeMode: mode as 'threading' | 'crossing' | undefined,
+        stackPitchMm: numbers.stackpitch,
+        nestStepMm: numbers.neststep,
+        followSketch: follow,
+        outline
       }
     };
   }
@@ -1430,6 +1501,18 @@ function parseWeaveParam(args: string): WeaveCliResult {
     }
     if (key === 'laydirection') {
       changes.layDirection = raw.toLowerCase() === 'left' ? -1 : 1;
+      continue;
+    }
+    if (key === 'mode') {
+      const mode = raw.toLowerCase();
+      if (mode !== 'threading' && mode !== 'crossing') {
+        return { ok: false, error: 'weave parameter mode must be threading or crossing' };
+      }
+      changes.shapeMode = mode;
+      continue;
+    }
+    if (key === 'follow') {
+      changes.followSketch = raw.toLowerCase() === 'true';
       continue;
     }
     return { ok: false, error: `Unknown weave parameter: ${key}` };
@@ -1533,12 +1616,37 @@ function parseWeaveEdit(args: string): WeaveCliResult {
     patch = { kind: 'removeEnd', end };
   } else if (kv.values.removepath !== undefined) {
     patch = { kind: 'removePath', additionId: kv.values.removepath };
+  } else if (kv.values.station !== undefined) {
+    const station = index(kv.values.station);
+    if (station === null) return { ok: false, error: 'weave edit station expects a station number' };
+    const enabled = kv.values.on === undefined ? true : kv.values.on.toLowerCase() === 'true';
+    patch = { kind: 'setStation', station, enabled };
+  } else if (kv.values.loop !== undefined || kv.values.wave !== undefined) {
+    const end = index(kv.values.wire ?? '0');
+    if (end === null) return { ok: false, error: 'weave edit loop needs wire=<base wire number>' };
+    if (kv.values.loop !== undefined) {
+      const radius = Number(kv.values.loop);
+      if (!Number.isFinite(radius) || radius <= 0) {
+        return { ok: false, error: 'weave edit loop needs a radius in mm — e.g. loop=2' };
+      }
+      const at = kv.values.at === undefined ? 0.25 : Number(kv.values.at);
+      if (!Number.isFinite(at)) return { ok: false, error: 'weave edit loop needs at=<0..1>' };
+      patch = { kind: 'shapeWire', op: { end, kind: 'loop', t: at, radiusMm: radius } };
+    } else {
+      const amplitude = Number(kv.values.wave);
+      if (!Number.isFinite(amplitude)) return { ok: false, error: 'weave edit wave needs an amplitude in mm — e.g. wave=1.5' };
+      const span = kv.values.span === undefined ? 20 : Number(kv.values.span);
+      if (!Number.isFinite(span) || span <= 0) return { ok: false, error: 'weave edit wave needs span=… in mm' };
+      const at = kv.values.at === undefined ? 0.25 : Number(kv.values.at);
+      if (!Number.isFinite(at)) return { ok: false, error: 'weave edit wave needs at=<0..1>' };
+      patch = { kind: 'shapeWire', op: { end, kind: 'wave', t: at, amplitudeMm: amplitude, spanMm: span } };
+    }
   }
   if (!patch) {
     return {
       ok: false,
       error:
-        'weave edit expects one of flip=, move=, base=, addpick=, addend=, removepick=, removeend=, removepath=, strand='
+        'weave edit expects one of flip=, move=, base=, addpick=, addend=, removepick=, removeend=, removepath=, station=, loop=, wave=, strand='
     };
   }
   return { ok: true, command: { type: 'weave.setOverride', weaveId, patch } };
