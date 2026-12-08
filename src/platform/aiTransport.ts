@@ -155,7 +155,7 @@ async function postJson(url: string, init: RequestInit): Promise<Response | unde
   }
 }
 
-/** Is this the answer of the endpoint (and not the index of a static server)? */
+/** Is this the answer of the endpoint (and not the index of a static server or an error page)? */
 function isJsonAnswer(response: Response): boolean {
   const contentType = response.headers.get('content-type') ?? '';
   return contentType.includes('json');
@@ -175,12 +175,19 @@ async function callChat(
 ): Promise<{ response?: Response; payload?: unknown; failure?: string }> {
   const init: RequestInit = { method: 'POST', headers, body: JSON.stringify(body) };
   let response = viaProxy ? await postJson(viaProxy, init) : undefined;
-  if (response && !isJsonAnswer(response)) response = undefined;
+  let proxyReturnedNonJson = false;
+  if (response && !isJsonAnswer(response)) {
+    proxyReturnedNonJson = true;
+    response = undefined;
+  }
   if (!response) response = await postJson(url, init);
   if (!response) {
     return {
       failure: viaProxy
-        ? 'The network call failed: the answer never arrived. Check the connection and try again.'
+        ? (proxyReturnedNonJson
+            ? 'The local development proxy returned an unexpected response (not JSON). ' +
+              'Is the preview server running on the same port?'
+            : 'The network call failed: the answer never arrived. Check the connection and try again.')
         : 'NVIDIA does not answer a browser page. ' +
           'Use the desktop build of koko wire works - it proxies the call and keeps the key in the main process.'
     };
