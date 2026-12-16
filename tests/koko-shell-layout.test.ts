@@ -1,11 +1,11 @@
-import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { readSourceText } from './source-text';
 
 const APP_DIR = resolve(process.cwd(), 'src/app');
-const ENTRY = readFileSync(resolve(APP_DIR, 'styles.css'), 'utf8');
+const ENTRY = readSourceText(resolve(APP_DIR, 'styles.css'));
 const IMPORTS = [...ENTRY.matchAll(/@import\s+['"]([^'"]+)['"]/g)].map((match) => match[1]);
-const CSS = IMPORTS.map((file) => readFileSync(resolve(APP_DIR, file), 'utf8')).join('\n');
+const CSS = IMPORTS.map((file) => readSourceText(resolve(APP_DIR, file))).join('\n');
 
 function rule(selector: string): string {
   const pattern = new RegExp(`(^|\\})\\s*${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\{([^}]*)\\}`, 'm');

@@ -7,10 +7,11 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { HelpPanel } from '../src/app/HelpPanel';
 import { ASSISTANT_ROLE } from '../src/ai/prompt';
+import { readSourceText } from './source-text';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const readBytes = (path: string) => readFileSync(resolve(ROOT, path));
-const readText = (path: string) => readBytes(path).toString('utf8');
+const readText = (path: string) => readSourceText(resolve(ROOT, path));
 const sha256 = (path: string) => createHash('sha256').update(readBytes(path)).digest('hex').toUpperCase();
 
 afterEach(() => cleanup());

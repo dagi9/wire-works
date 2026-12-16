@@ -1,12 +1,13 @@
-import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { normalizeSourceText, readSourceText } from './source-text';
 
 const APP_DIR = resolve(process.cwd(), 'src/app');
-const ENTRY = readFileSync(resolve(APP_DIR, 'styles.css'), 'utf8');
+const ENTRY = readSourceText(resolve(APP_DIR, 'styles.css'));
 const IMPORTS = [...ENTRY.matchAll(/@import\s+['"]([^'"]+)['"]/g)].map((match) => match[1]);
 const STYLE_FILES = ['tokens.css', 'base.css', 'components.css', 'shell.css'];
-const CSS = STYLE_FILES.map((file) => readFileSync(resolve(APP_DIR, 'styles', file), 'utf8')).join('\n');
+const EXPECTED_ENTRY = "@import './styles/tokens.css';\n@import './styles/base.css';\n@import './styles/components.css';\n@import './styles/shell.css';";
+const CSS = STYLE_FILES.map((file) => readSourceText(resolve(APP_DIR, 'styles', file))).join('\n');
 
 function declarations(css: string): Map<string, string> {
   const values = new Map<string, string>();
@@ -35,10 +36,14 @@ function contrast(foreground: string, background: string): number {
 }
 
 describe('koko visual foundation', () => {
+  it('normalises CRLF source text without masking content changes', () => {
+    const crlfEntry = EXPECTED_ENTRY.replace(/\n/g, '\r\n');
+    expect(normalizeSourceText(crlfEntry)).toBe(EXPECTED_ENTRY);
+    expect(normalizeSourceText(crlfEntry.replace('./styles/shell.css', './styles/changed.css'))).not.toBe(EXPECTED_ENTRY);
+  });
+
   it('keeps styles.css as the single ordered entry point', () => {
-    expect(ENTRY.trim()).toBe(
-      "@import './styles/tokens.css';\n@import './styles/base.css';\n@import './styles/components.css';\n@import './styles/shell.css';"
-    );
+    expect(ENTRY.trim()).toBe(EXPECTED_ENTRY);
     expect(IMPORTS).toEqual(['./styles/tokens.css', './styles/base.css', './styles/components.css', './styles/shell.css']);
   });
 
@@ -117,13 +122,13 @@ describe('koko visual foundation', () => {
   });
 
   it('keeps Weave selected states on the selection token', () => {
-    const weave = readFileSync(resolve(APP_DIR, 'panels/weavePanel.tsx'), 'utf8');
+    const weave = readSourceText(resolve(APP_DIR, 'panels/weavePanel.tsx'));
     expect(weave).not.toContain('var(--accent)');
     expect(weave).toContain('var(--color-selection)');
   });
 
   it('styles the protected splash wordmark with its actual markup', () => {
-    const splash = readFileSync(resolve(process.cwd(), 'public/splash.html'), 'utf8');
+    const splash = readSourceText(resolve(process.cwd(), 'public/splash.html'));
     expect(splash).toContain('koko <span>wire works</span>');
     expect(splash).toContain('aria-live="polite"');
     expect(splash).toContain('.wordmark span');
@@ -132,7 +137,7 @@ describe('koko visual foundation', () => {
   });
 
   it('keeps viewport colors and handle boundaries on semantic tokens', () => {
-    const viewport = readFileSync(resolve(APP_DIR, 'Viewport3D.tsx'), 'utf8');
+    const viewport = readSourceText(resolve(APP_DIR, 'Viewport3D.tsx'));
     expect(viewport).toContain("read('--color-canvas')");
     expect(viewport).toContain("read('--color-grid-major')");
     expect(viewport).toContain("read('--color-grid-minor')");

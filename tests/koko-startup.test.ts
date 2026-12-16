@@ -1,7 +1,7 @@
-import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApplicationWarmup } from '../src/app/startup';
+import { readSourceText } from './source-text';
 import type { DesktopBridge, DesktopStartupBridge } from '../src/desktop/updateBridge';
 
 const warmupMocks = vi.hoisted(() => ({
@@ -115,7 +115,7 @@ describe('koko native startup warmup', () => {
 
 describe('koko splash document', () => {
   it('uses only the supplied local hero artwork and exposes a live status', () => {
-    const source = readFileSync(resolve(process.cwd(), 'public/splash.html'), 'utf8');
+    const source = readSourceText(resolve(process.cwd(), 'public/splash.html'));
     expect(source).toContain('src="./brand/koko-main-logo.png"');
     expect(source).toContain('koko <span>wire works</span>');
     expect(source).toContain('aria-live="polite"');
@@ -124,7 +124,7 @@ describe('koko splash document', () => {
 });
 
 describe('koko native splash status', () => {
-  const source = readFileSync(resolve(process.cwd(), 'electron/main.cjs'), 'utf8');
+  const source = readSourceText(resolve(process.cwd(), 'electron/main.cjs'));
   // Comments explain the pitfall; only the code is under test.
   const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
 
