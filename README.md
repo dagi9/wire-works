@@ -58,7 +58,7 @@ The repository is configured for an unsigned Windows x64 NSIS installer and GitH
 powershell -ExecutionPolicy Bypass -Command "npm run dist:win"
 ```
 
-The installer is emitted under `release/` together with `latest.yml`, which `electron-updater` uses to deliver updates from future releases. Installed copies check `dagi9/koko-wire-works` on GitHub.
+The installer is emitted under `release/` together with `latest.yml`, which `electron-updater` uses to deliver updates from future releases. Installed copies check `dagi9/wire-works` on GitHub.
 
 ## Commands
 

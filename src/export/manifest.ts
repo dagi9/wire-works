@@ -2,7 +2,7 @@ import type { ExportManifest } from '../domain/objects';
 import type { ObjectId } from '../domain/ids';
 import type { Project } from '../domain/project';
 
-export const SOFTWARE_VERSION = '0.1.0';
+export const SOFTWARE_VERSION = '2.1.0';
 
 /** Deterministic FNV-1a hash over authoritative object data, not meshes. */
 export function geometryHash(project: Project): string {
