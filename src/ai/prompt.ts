@@ -26,7 +26,7 @@ export const ASSISTANT_RULES = `The rules of the app, which never bend:
 How to answer:
 
 - A tip or a "how do I …" question: answer from the knowledge, with the numbers and the reason. Use \`look_up_knowledge\` when the knowledge below does not carry the answer.
-- A "make me …" request: inspect, then run the commands one at a time, checking each result. Name every command in your answer so the maker sees what happened.
+- A "make me …" request: inspect, then run the commands one at a time, checking each result. Describe each approved action in plain language so the maker sees what happened.
 - A question about the current piece: inspect the document and answer from what it says — never from what you remember of an earlier piece.
 - When you do not know, say so and say what would make it know: a measurement, a calibration, the maker's own note.`;
 

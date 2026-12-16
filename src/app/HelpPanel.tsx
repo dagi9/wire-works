@@ -1,34 +1,32 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { HELP_SECTIONS, SHORTCUT_ROWS, type GuideEntry, type HelpTabId } from './helpContent';
+import { createPortal } from 'react-dom';
+import { HELP_SECTIONS, SHORTCUT_ROWS, type GuideAction, type GuideEntry, type HelpTabId } from './helpContent';
 
 export interface HelpPanelProps {
   initialTab?: HelpTabId;
   onClose: () => void;
-  onLoadExample: (command: string) => void;
+  onGuideAction: (action: GuideAction) => void;
 }
 
 const entryMatches = (entry: GuideEntry, query: string) => {
-  const haystack = [entry.id, entry.title, entry.body, ...(entry.bullets ?? []), ...(entry.commands?.map((command) => command.command) ?? [])]
+  const haystack = [entry.id, entry.title, entry.body, ...(entry.bullets ?? []), ...(entry.actions?.map((action) => action.label) ?? [])]
     .join(' ')
     .toLowerCase();
   return query.split(/\s+/).filter(Boolean).every((token) => haystack.includes(token));
 };
 
-function CommandButtons({ entry, onLoadExample }: { entry: GuideEntry; onLoadExample: (command: string) => void }) {
-  if (!entry.commands?.length) return null;
+function ActionButtons({ entry, onGuideAction }: { entry: GuideEntry; onGuideAction: (action: GuideAction) => void }) {
+  if (!entry.actions?.length) return null;
   return (
-    <div className="help-commands" aria-label={`Commands for ${entry.title}`}>
-      {entry.commands.map((item) => (
-        <div key={item.command} className="help-command">
-          <code>{item.command}</code>
-          <button type="button" onClick={() => onLoadExample(item.command)}>Load example</button>
-        </div>
+    <div className="help-actions" aria-label={`Actions for ${entry.title}`}>
+      {entry.actions.map((action) => (
+        <button key={`${action.target}-${action.label}`} type="button" onClick={() => onGuideAction(action)}>Try it: {action.label}</button>
       ))}
     </div>
   );
 }
 
-function EntryCard({ entry, onLoadExample }: { entry: GuideEntry; onLoadExample: (command: string) => void }) {
+function EntryCard({ entry, onGuideAction }: { entry: GuideEntry; onGuideAction: (action: GuideAction) => void }) {
   return (
     <article className="help-entry">
       <h3>{entry.title}</h3>
@@ -39,22 +37,94 @@ function EntryCard({ entry, onLoadExample }: { entry: GuideEntry; onLoadExample:
         </ul>
       )}
       {entry.warning && <div className="help-warning"><strong>Before you commit:</strong> {entry.warning}</div>}
-      <CommandButtons entry={entry} onLoadExample={onLoadExample} />
+      <ActionButtons entry={entry} onGuideAction={onGuideAction} />
     </article>
   );
 }
 
-export function HelpPanel({ initialTab = 'quick-start', onClose, onLoadExample }: HelpPanelProps) {
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])'
+].join(',');
+
+function focusableElements(container: HTMLElement): HTMLElement[] {
+  return [...container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)].filter(
+    (element) => !element.hasAttribute('hidden') && element.getAttribute('aria-hidden') !== 'true'
+  );
+}
+
+function useOverlayFocusTrap(containerRef: React.RefObject<HTMLElement | null>, onClose: () => void): void {
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusFirst = () => {
+      const items = focusableElements(container);
+      (items[0] ?? container).focus();
+    };
+    focusFirst();
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        closeRef.current();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const items = focusableElements(container);
+      if (items.length === 0) {
+        event.preventDefault();
+        container.focus();
+        return;
+      }
+      const first = items[0];
+      const last = items[items.length - 1];
+      const active = document.activeElement;
+      if (!container.contains(active)) {
+        event.preventDefault();
+        first.focus();
+      } else if (event.shiftKey && active === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown, true);
+      if (previous?.isConnected) previous.focus();
+    };
+  }, [containerRef]);
+}
+
+function WorkspaceOverlay({ children }: { children: React.ReactNode }): React.ReactElement {
+  const host = typeof document === 'undefined'
+    ? null
+    : document.getElementById('workspace-overlay-host') ?? document.querySelector('.workspace');
+  return host ? <>{createPortal(children, host)}</> : <>{children}</>;
+}
+
+export function HelpPanel({ initialTab = 'quick-start', onClose, onGuideAction }: HelpPanelProps) {
   const [activeTab, setActiveTab] = useState<HelpTabId>(initialTab);
   const [query, setQuery] = useState('');
   const [quickStep, setQuickStep] = useState(0);
   const closeRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
   const normalizedQuery = query.trim().toLowerCase();
 
-  useEffect(() => {
-    closeRef.current?.focus();
-  }, []);
+  useOverlayFocusTrap(overlayRef, onClose);
 
   const searchResults = useMemo(() => {
     if (!normalizedQuery) return [];
@@ -72,8 +142,8 @@ export function HelpPanel({ initialTab = 'quick-start', onClose, onLoadExample }
   const quickStart = HELP_SECTIONS.find((section) => section.id === 'quick-start')!;
   const activeQuickStep = quickStart.entries[Math.min(quickStep, quickStart.entries.length - 1)];
 
-  const load = (command: string) => {
-    onLoadExample(command);
+  const triggerAction = (action: GuideAction) => {
+    onGuideAction(action);
   };
 
   const renderSearch = () => (
@@ -85,7 +155,7 @@ export function HelpPanel({ initialTab = 'quick-start', onClose, onLoadExample }
         searchResults.map(({ section, entry }) => (
           <section key={`${section}-${entry.id}`}>
             <div className="help-result-section">{section}</div>
-            <EntryCard entry={entry} onLoadExample={load} />
+            <EntryCard entry={entry} onGuideAction={triggerAction} />
           </section>
         ))
       )}
@@ -129,7 +199,7 @@ export function HelpPanel({ initialTab = 'quick-start', onClose, onLoadExample }
           </button>
         ))}
       </div>
-      <EntryCard entry={activeQuickStep} onLoadExample={load} />
+      <EntryCard entry={activeQuickStep} onGuideAction={triggerAction} />
       <div className="help-step-controls">
         <button type="button" onClick={() => setQuickStep((step) => Math.max(0, step - 1))} disabled={quickStep === 0}>← Back</button>
         <span>{quickStep + 1} of {quickStart.entries.length}</span>
@@ -139,54 +209,56 @@ export function HelpPanel({ initialTab = 'quick-start', onClose, onLoadExample }
           <button type="button" className="primary" onClick={onClose}>Finish</button>
         )}
       </div>
-      <p className="help-small">Example commands are loaded into the command line, never run automatically. Review them, then press Run.</p>
+      <p className="help-small">Try it opens the matching form or panel with example values. Nothing changes until you confirm the form.</p>
     </div>
   );
 
   return (
-    <div className="help-overlay" role="dialog" aria-modal="true" aria-label="koko wire works guide" onClick={onClose}>
-      <div className="help-panel" onClick={(event) => event.stopPropagation()}>
-        <div className="help-head">
-          <div>
-            <div className="help-kicker">Embedded guide</div>
-            <h2>Learn koko wire works in five minutes</h2>
+    <WorkspaceOverlay>
+      <div ref={overlayRef} className="help-overlay" role="dialog" aria-modal="true" aria-label="koko wire works guide" onClick={onClose} tabIndex={-1}>
+        <div className="help-panel" onClick={(event) => event.stopPropagation()}>
+          <div className="help-head">
+            <div>
+              <div className="help-kicker">Embedded guide</div>
+              <h2>Learn koko wire works in five minutes</h2>
+            </div>
+            <button ref={closeRef} type="button" className="help-close" onClick={onClose} aria-label="Close guide">Close</button>
           </div>
-          <button ref={closeRef} type="button" className="help-close" onClick={onClose} aria-label="Close guide">Close</button>
-        </div>
-        <div className="help-search-row">
-          <input
-            ref={searchRef}
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search the guide — try ‘fillet’, ‘SVG’, ‘strand’…"
-            aria-label="Search guide"
-          />
-          {query && <button type="button" onClick={() => { setQuery(''); searchRef.current?.focus(); }}>Clear</button>}
-        </div>
-        <div className="help-body">
-          <nav className="help-tabs" aria-label="Guide sections">
-            {HELP_SECTIONS.map((section) => (
-              <button key={section.id} type="button" className={activeTab === section.id && !normalizedQuery ? 'active' : ''} onClick={() => { setActiveTab(section.id); setQuery(''); }}>
-                {section.label}
-              </button>
-            ))}
-          </nav>
-          <main className="help-content">
-            {normalizedQuery ? (
-              renderSearch()
-            ) : activeTab === 'quick-start' ? (
-              renderQuickStart()
-            ) : activeTab === 'shortcuts' ? (
-              renderShortcuts()
-            ) : (
-              <>
-                <div className="help-section-intro">{activeSection.intro}</div>
-                {activeSection.entries.map((entry) => <EntryCard key={entry.id} entry={entry} onLoadExample={load} />)}
-              </>
-            )}
-          </main>
+          <div className="help-search-row">
+            <input
+              ref={searchRef}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search the guide — try ‘fillet’, ‘SVG’, ‘strand’…"
+              aria-label="Search guide"
+            />
+            {query && <button type="button" onClick={() => { setQuery(''); searchRef.current?.focus(); }}>Clear</button>}
+          </div>
+          <div className="help-body">
+            <nav className="help-tabs" aria-label="Guide sections">
+              {HELP_SECTIONS.map((section) => (
+                <button key={section.id} type="button" className={activeTab === section.id && !normalizedQuery ? 'active' : ''} onClick={() => { setActiveTab(section.id); setQuery(''); }}>
+                  {section.label}
+                </button>
+              ))}
+            </nav>
+            <main className="help-content">
+              {normalizedQuery ? (
+                renderSearch()
+              ) : activeTab === 'quick-start' ? (
+                renderQuickStart()
+              ) : activeTab === 'shortcuts' ? (
+                renderShortcuts()
+              ) : (
+                <>
+                  <div className="help-section-intro">{activeSection.intro}</div>
+                  {activeSection.entries.map((entry) => <EntryCard key={entry.id} entry={entry} onGuideAction={triggerAction} />)}
+                </>
+              )}
+            </main>
+          </div>
         </div>
       </div>
-    </div>
+    </WorkspaceOverlay>
   );
 }

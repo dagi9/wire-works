@@ -84,6 +84,39 @@ describe('weave panel — the woven shape', () => {
     expect((screen.getByTestId('weave-shape-mode') as HTMLSelectElement).value).toBe('threading');
   });
 
+  it('commits one numeric edit as one command and one undo', () => {
+    initFeatures();
+    const state = resetStoreWithShape();
+    render(weavePanel.render(panelContext(state, useAppStore.getState().dispatchCommand)) as React.ReactElement);
+
+    const before = useAppStore.getState().doc.commands.length;
+    const input = screen.getByTestId('weave-shape-base-wires') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '4' } });
+    expect(useAppStore.getState().doc.commands.length).toBe(before);
+
+    fireEvent.blur(input);
+    expect(useAppStore.getState().doc.commands.length).toBe(before + 1);
+    const command = useAppStore.getState().doc.commands.at(-1)?.command;
+    expect(command).toMatchObject({ type: 'weave.setParam', changes: { endCount: 4 } });
+
+    act(() => useAppStore.getState().undo());
+    expect(useAppStore.getState().doc.commands.length).toBe(before);
+  });
+
+  it('leaves the document unchanged when a numeric edit is invalid', () => {
+    initFeatures();
+    const state = resetStoreWithShape();
+    render(weavePanel.render(panelContext(state, useAppStore.getState().dispatchCommand)) as React.ReactElement);
+
+    const before = useAppStore.getState().doc.commands.length;
+    const input = screen.getByTestId('weave-shape-base-wires') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '' } });
+    fireEvent.blur(input);
+
+    expect(useAppStore.getState().doc.commands.length).toBe(before);
+    expect(input.value).toBe('3');
+  });
+
   it('switches a station off when it is clicked', () => {
     initFeatures();
     const state = resetStoreWithShape();
@@ -206,6 +239,45 @@ describe('weave panel — the woven shape', () => {
     expect(command.patch.kind).toBe('shapeWire');
     expect(command.patch.op.end).toBe(1);
     expect(command.patch.op.kind).toBe('loop');
+  });
+
+  it('keeps the command sequence for a fixed editing script', () => {
+    initFeatures();
+    const state = resetStoreWithShape();
+    const commands: any[] = [];
+    render(
+      weavePanel.render(
+        panelContext(state, (command: any) => {
+          commands.push(command);
+          return true;
+        })
+      ) as React.ReactElement
+    );
+
+    fireEvent.click(screen.getByTestId('weave-station-1'));
+    fireEvent.click(screen.getByTestId('weave-station-4'), { shiftKey: true });
+    const baseWires = screen.getByTestId('weave-shape-base-wires') as HTMLInputElement;
+    fireEvent.change(baseWires, { target: { value: '4' } });
+    fireEvent.blur(baseWires);
+    fireEvent.change(screen.getByTestId('weave-shape-mode'), { target: { value: 'crossing' } });
+    const grids = screen.getAllByTestId('weave-draft-preview');
+    const cells = grids[grids.length - 1].querySelectorAll('rect');
+    fireEvent.click(cells[5]);
+
+    expect(commands.map((command) => ({
+      type: command.type,
+      patch: command.patch,
+      changes: command.changes
+    }))).toEqual([
+      { type: 'weave.setOverride', patch: { kind: 'setStation', station: 1, enabled: false }, changes: undefined },
+      { type: 'weave.setOverride', patch: { kind: 'setStation', station: 1, enabled: false }, changes: undefined },
+      { type: 'weave.setOverride', patch: { kind: 'setStation', station: 2, enabled: false }, changes: undefined },
+      { type: 'weave.setOverride', patch: { kind: 'setStation', station: 3, enabled: false }, changes: undefined },
+      { type: 'weave.setOverride', patch: { kind: 'setStation', station: 4, enabled: false }, changes: undefined },
+      { type: 'weave.setParam', patch: undefined, changes: { endCount: 4 } },
+      { type: 'weave.setParam', patch: undefined, changes: { shapeMode: 'crossing' } },
+      { type: 'weave.setOverride', patch: { kind: 'flipCell', pick: 1, end: 2, state: 'U' }, changes: undefined }
+    ]);
   });
 
   it('creates a woven shape from the form', () => {

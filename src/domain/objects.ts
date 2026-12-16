@@ -7,6 +7,7 @@ import type { PatternId } from '../features/weave/engine/patterns/library';
 import type { WeaveDiagnostic } from '../features/weave/engine/matrix/rules';
 import type { WeavePlacement } from '../features/weave/engine/geometry/placement';
 import type { WeaveOverrides, WeaveRecipe, WeaveStrandRecord } from '../features/weave/engine/recipe';
+import type { SketchWarpOperation } from '../geometry/sketchWarp';
 import type { Vec2 } from '../math/vector';
 
 export interface SketchCurveRecord {
@@ -82,6 +83,38 @@ export interface SketchObject {
   mirroredFrom?: ObjectId;
   /** E27: the reference image under this sketch, at a known scale. */
   underlay?: UnderlayRecord;
+  /** Embedded smart-object contents. Embedded sketches are not top-level scene objects. */
+  weaveOwner?: {
+    weaveId: ObjectId;
+    target: 'master' | 'base';
+    /** Stable recipe key (`base:<end>`) when target is `base`. */
+    baseKey?: string;
+  };
+}
+
+/** One editable sketch stored inside a woven object. */
+export interface EmbeddedWeaveSketch {
+  sketchId: ObjectId;
+  /** Curve order used to resolve the path. */
+  curveIds: ObjectId[];
+  /** Master contours are closed; an individual base-wire sketch may be open. */
+  closed: boolean;
+  /** Original, non-destructive warp operations in evaluation order. */
+  warp: SketchWarpOperation[];
+  /** Weave-controlled height of a captured base wire; master sketches use zero. */
+  zMm?: number;
+  /** Stable station seam and orientation for closed paths. */
+  seamCurveId?: ObjectId;
+  seamEnd?: 'start' | 'end';
+  winding?: 1 | -1;
+}
+
+/** The Photoshop-style contents of a woven smart object. */
+export interface WeaveSketchContents {
+  version: 1;
+  master: EmbeddedWeaveSketch;
+  /** Independent base-wire sketches, keyed by stable recipe base key. */
+  baseWires: Record<string, EmbeddedWeaveSketch>;
 }
 
 export interface StrandObject {
@@ -180,6 +213,8 @@ export interface WeaveObject {
    * of every wire in it, which is a change of the recipe, not of the layout.
    */
   placement?: WeavePlacement;
+  /** Editable master and per-base sketches owned by this woven smart object. */
+  sketchContents?: WeaveSketchContents;
 }
 
 /**

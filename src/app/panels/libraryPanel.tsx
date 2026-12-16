@@ -15,6 +15,8 @@ export function renderLibraryPanel(ctx: PanelContext): ReactNode {
       project={ctx.project}
       selectedIds={ctx.selectedIds}
       dispatchCommand={ctx.dispatchCommand}
+      onConfigure={ctx.openDialog ? (entry) => ctx.openDialog!({ kind: 'library-insert', entry }) : undefined}
+      onNewEntry={ctx.openDialog ? (kind) => ctx.openDialog!({ kind: 'library-custom', entryKind: kind }) : undefined}
     />
   );
 }

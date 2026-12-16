@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import React from 'react';
 import { App } from '../src/app/App';
@@ -153,9 +153,26 @@ describe('koko weave discoverability', () => {
   it('opens the weaving tab when a panel is made from the Create menu', () => {
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: /Create menu/i }));
-    fireEvent.click(screen.getByRole('button', { name: 'Weave' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Weave…' }));
+    const form = within(screen.getByRole('dialog', { name: 'Create weave' }));
+
+    fireEvent.change(form.getByLabelText('Weave name (optional)'), { target: { value: 'Cuff weave' } });
+    fireEvent.change(form.getByLabelText('Width (mm)'), { target: { value: '42' } });
+    fireEvent.change(form.getByLabelText('Height (mm)'), { target: { value: '28' } });
+    fireEvent.change(form.getByLabelText('Base wires'), { target: { value: '7' } });
+    fireEvent.change(form.getByLabelText('Picks'), { target: { value: '5' } });
+    fireEvent.click(form.getByRole('button', { name: 'Create weave' }));
+
     const commands = useAppStore.getState().doc.commands;
-    expect(commands[commands.length - 1].command.type).toBe('weave.generate');
+    expect(commands[commands.length - 1].command).toMatchObject({
+      type: 'weave.generate',
+      name: 'Cuff weave',
+      widthMm: 42,
+      heightMm: 28,
+      warpCount: 7,
+      weftCount: 5
+    });
+    expect(screen.getByRole('tab', { name: 'Weave' }).getAttribute('aria-selected')).toBe('true');
     expect(document.querySelector('[data-panel-id="weave"]')).toBeTruthy();
   });
 

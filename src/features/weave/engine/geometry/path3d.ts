@@ -157,6 +157,48 @@ function arcOrLineStart(element: PathElement3D): Vec3 {
   return element.kind === 'line' ? element.from : arcStart(element);
 }
 
+export interface PathFrame {
+  point: Vec3;
+  tangent: Vec3;
+  /** Unit contact normal, seeded by the master outline and transported at the station. */
+  normal: Vec3;
+}
+
+/** Evaluate a deterministic station frame on an open or closed path. */
+export function pathFrameAt(path: Path3D, t: number, normalHint: Vec3 = { x: 1, y: 0, z: 0 }): PathFrame {
+  if (!(path.lengthMm > 0) || path.elements.length === 0) throw new Error('A path frame needs a non-empty path');
+  const u = Math.max(0, Math.min(1, t));
+  const ends = pathEndpoints(path);
+  const closed = distance3(ends.start, ends.end) < 1e-6;
+  const epsilon = 1e-5;
+  const beforeT = closed ? (u - epsilon + 1) % 1 : Math.max(0, u - epsilon);
+  const afterT = closed ? (u + epsilon) % 1 : Math.min(1, u + epsilon);
+  const point = pathPointAt(path, u);
+  let tangent = normalize3(sub3(pathPointAt(path, afterT), pathPointAt(path, beforeT)));
+  if (length3(tangent) < 1e-9) {
+    const element = path.elements[0];
+    tangent = element.kind === 'line'
+      ? normalize3(sub3(element.to, element.from))
+      : arcTangentAt(element, element.startAngleRad);
+  }
+  let normal = normalize3(sub3(normalHint, scale3(tangent, dot3(normalHint, tangent))));
+  if (length3(normal) < 1e-9) {
+    normal = normalize3(cross3(tangent, { x: 0, y: 0, z: 1 }));
+  }
+  if (length3(normal) < 1e-9) normal = normalize3(cross3(tangent, { x: 0, y: 1, z: 0 }));
+  if (length3(normal) < 1e-9) throw new Error('A path frame is degenerate');
+  return { point, tangent, normal };
+}
+
+function pathEndpoints(path: Path3D): { start: Vec3; end: Vec3 } {
+  const first = path.elements[0];
+  const last = path.elements[path.elements.length - 1];
+  return {
+    start: first.kind === 'line' ? first.from : arcStart(first),
+    end: last.kind === 'line' ? last.to : arcEnd(last)
+  };
+}
+
 /** Sample a path into a polyline (used for rendering and collision checks). */
 export function pathSample(path: Path3D, count: number): Vec3[] {
   const samples: Vec3[] = [];

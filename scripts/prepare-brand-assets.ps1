@@ -17,8 +17,8 @@ if (-not $OutputDirectory) {
   $OutputDirectory = if ($PSScriptRoot) { Join-Path $PSScriptRoot '..\build' } else { Join-Path (Get-Location) 'build' }
 }
 $sourcePath = (Resolve-Path $SourceLogo).Path
+New-Item -ItemType Directory -Force $OutputDirectory | Out-Null
 $outputPath = (Resolve-Path $OutputDirectory).Path
-New-Item -ItemType Directory -Force $outputPath | Out-Null
 $source = [System.Drawing.Bitmap]::FromFile($sourcePath)
 
 function Get-ContentBounds([System.Drawing.Bitmap]$bitmap) {

@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import React from 'react';
 import { App } from '../src/app/App';
@@ -62,7 +62,7 @@ describe('koko workspace shell', () => {
   it('keeps every file, create and export action reachable from its menu', () => {
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: /File menu/i }));
-    expect(screen.getByRole('button', { name: 'New project' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'New project…' })).toBeTruthy();
     expect(screen.getByText('Import project…')).toBeTruthy();
     expect(screen.getByText('Import SVG…')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Export project JSON' })).toBeTruthy();
@@ -83,14 +83,32 @@ describe('koko workspace shell', () => {
     }
   });
 
-  it('keeps the quick generators in the Create menu and runs them through the command line', () => {
+  it('creates a ring from the focused product form as one command and one undo step', () => {
     render(<App />);
     const before = useAppStore.getState().doc.commands.length;
     fireEvent.click(screen.getByRole('button', { name: /Create menu/i }));
-    fireEvent.click(screen.getByRole('button', { name: 'Ring' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ring…' }));
+    const form = within(screen.getByRole('dialog', { name: 'Create ring' }));
+
+    fireEvent.change(form.getByLabelText('Ring name (optional)'), { target: { value: 'Silver ring' } });
+    fireEvent.change(form.getByLabelText('Finger diameter (mm)'), { target: { value: '19' } });
+    fireEvent.change(form.getByLabelText('Wire diameter (mm)'), { target: { value: '1.2' } });
+    fireEvent.click(form.getByRole('button', { name: 'Create ring' }));
+
     const commands = useAppStore.getState().doc.commands;
     expect(commands.length).toBe(before + 1);
-    expect(commands[commands.length - 1].command.type).toBe('product.generate');
+    expect(commands[commands.length - 1].command).toMatchObject({
+      type: 'product.generate',
+      kind: 'ring',
+      name: 'Silver ring',
+      params: { finger: 19, wire: 1.2 }
+    });
+    expect(useAppStore.getState().future).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole('button', { name: /Edit menu/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(useAppStore.getState().doc.commands).toHaveLength(before);
+    expect(useAppStore.getState().future).toHaveLength(1);
   });
 
   it('switches workspace tabs without touching the document', () => {
@@ -99,7 +117,7 @@ describe('koko workspace shell', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Library' }));
     expect(document.querySelector('[data-panel-id="library"]')).toBeTruthy();
     fireEvent.click(screen.getByRole('tab', { name: 'Bench' }));
-    expect(screen.getByText('No background jobs.')).toBeTruthy();
+    expect(screen.getByText(/No background jobs\./)).toBeTruthy();
     fireEvent.click(screen.getByRole('tab', { name: 'Design' }));
     expect(useAppStore.getState().doc.commands.length).toBe(before);
   });
@@ -113,16 +131,19 @@ describe('koko workspace shell', () => {
     fireEvent.click(screen.getByLabelText('Close the wide assistant'));
   });
 
-  it('focuses the command dock with Ctrl+K and runs a command', () => {
+  it('has no command dock, Ctrl+K handler or visible command syntax', () => {
     render(<App />);
-    const input = screen.getByLabelText('Command line') as HTMLInputElement;
-    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
-    expect(document.activeElement).toBe(input);
-    fireEvent.change(input, { target: { value: 'sketch Earring' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
-    const commands = useAppStore.getState().doc.commands;
-    expect(commands[commands.length - 1].command.type).toBe('sketch.add');
-    expect(input.value).toBe('');
+    expect(screen.queryByLabelText('Command line')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Run' })).toBeNull();
+    expect(document.querySelector('.commandbar')).toBeNull();
+    expect(document.body.textContent).not.toMatch(/sketch\s+Earring|circle\s+0\s+0|ring\s+finger=/i);
+
+    const beforeCommands = useAppStore.getState().doc.commands.length;
+    const beforeFocus = document.activeElement;
+    const event = new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, cancelable: true, bubbles: true });
+    expect(window.dispatchEvent(event)).toBe(true);
+    expect(document.activeElement).toBe(beforeFocus);
+    expect(useAppStore.getState().doc.commands).toHaveLength(beforeCommands);
   });
 
   it('keeps the canvas tools, view controls, options and reference reachable', () => {

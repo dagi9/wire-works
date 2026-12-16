@@ -1,3 +1,5 @@
+import type { DialogRequest } from './dialogs/types';
+
 export type HelpTabId =
   | 'quick-start'
   | 'recipes'
@@ -7,17 +9,17 @@ export type HelpTabId =
   | 'troubleshooting'
   | 'shortcuts';
 
-export interface GuideCommand {
-  label: string;
-  command: string;
-}
+export type GuideAction =
+  | { label: string; target: 'dialog'; request: DialogRequest }
+  | { label: string; target: 'tool'; tool: 'select' | 'pen' | 'freehand' | 'pan'; shape?: 'rect' | 'star' }
+  | { label: string; target: 'workspace'; area: 'design' | 'library' | 'bench' | 'inspector' | 'weave' };
 
 export interface GuideEntry {
   id: string;
   title: string;
   body: string;
   bullets?: string[];
-  commands?: GuideCommand[];
+  actions?: GuideAction[];
   warning?: string;
 }
 
@@ -33,15 +35,15 @@ export const QUICK_START_STEPS: GuideEntry[] = [
     id: 'start-sketch',
     title: '1. Give the piece a named sketch',
     body: 'A sketch is the editable 2D profile that later becomes a strand. Start with a name you will recognise in the feature tree.',
-    commands: [{ label: 'Create Earring sketch', command: 'sketch Earring' }]
+    actions: [{ label: 'Open new sketch form', target: 'dialog', request: { kind: 'sketch', values: { name: 'Earring' } } }]
   },
   {
     id: 'draw-profile',
     title: '2. Draw the profile',
     body: 'Use the pen for free-form curves, or the shape tools for exact geometry. Click for a corner, drag for a smooth cubic. Alt breaks handle symmetry for a cusp.',
-    commands: [
-      { label: 'Starter circle', command: 'circle 0 0 9' },
-      { label: 'Star example', command: 'shape star 0 0 8 3.2 5' }
+    actions: [
+      { label: 'Try a starter circle form', target: 'dialog', request: { kind: 'geometry', geometry: 'circle', values: { cx: 0, cy: 0, r: 9 } } },
+      { label: 'Try a five-point star form', target: 'dialog', request: { kind: 'geometry', geometry: 'star', values: { cx: 0, cy: 0, r: 8, rInner: 3.2, points: 5 } } }
     ]
   },
   {
@@ -57,17 +59,25 @@ export const QUICK_START_STEPS: GuideEntry[] = [
   {
     id: 'make-strand',
     title: '5. Turn the drawing into a strand',
-    body: 'Select the curves that should become one continuous wire, then press Make strand from selection. The selection is copied into a new sketch and wrapped as a strand, leaving the original sketch intact for edits.'
+    body: 'Select the curves that should become one continuous wire, then press Make strand from selection. The selection is copied into a new sketch and wrapped as a strand, leaving the original sketch intact for edits.',
+    actions: [{ label: 'Open make-strand form', target: 'dialog', request: { kind: 'strand', selection: true, values: { name: 'Selection' } } }]
+  },
+  {
+    id: 'weave-convert',
+    title: '6. Convert curves to woven object',
+    body: 'Selected closed curves become the master outline of a woven smart object. The object stores editable sketches (master and base wires) that can be warped, pulled and reshaped while the weave updates automatically.',
+    actions: [{ label: 'Convert to woven object', target: 'dialog', request: { kind: 'weave-convert', selection: true, values: { name: 'Woven object' } } }]
   },
   {
     id: 'save-export',
     title: '6. Keep a replayable file',
-    body: 'Use Export JSON as the source of truth. SVG is for 1:1 printing, STEP/STL are for downstream CAD/printing, and CSV is the jig/peg schedule. Exporting never changes the confidence label.'
+    body: 'Use Export project JSON as the source of truth. SVG is for 1:1 printing, STEP/STL are for downstream CAD/printing, and CSV is the jig/peg schedule. Exporting never changes the confidence label.'
   },
   {
     id: 'validate',
     title: '7. Treat the result as Preview first',
-    body: 'A generated body or a clean export is not proof it will survive forming. Add the material batch and calibration, then make a physical specimen before requesting ManufacturingValidated.'
+    body: 'A generated body or a clean export is not proof it will survive forming. Add the material batch and calibration, then make a physical specimen before requesting ManufacturingValidated.',
+    actions: [{ label: 'Open Bench materials', target: 'workspace', area: 'bench' }]
   }
 ];
 
@@ -81,158 +91,129 @@ export const HELP_SECTIONS: GuideSection[] = [
   {
     id: 'recipes',
     label: 'Recipes',
-    intro: 'Small starting points. Load an example, review it in the command line, then press Run only if it is what you want.',
+    intro: 'Small starting points. Each Try it button opens the matching form with sensible values; nothing changes until you confirm the form.',
     entries: [
       {
         id: 'recipe-hoop',
         title: 'Simple hoop earring',
-        body: 'Create the sketch, make a circle, wrap it as a strand. Select the strand afterwards and enter the wire diameter in the inspector.',
-        commands: [
-          { label: 'New hoop sketch', command: 'sketch Hoop' },
-          { label: '36 mm diameter hoop', command: 'circle 0 0 18' },
-          { label: 'Wrap active sketch as strand', command: 'strand Hoop' }
+        body: 'Create the sketch, add a circle, wrap it as a strand. Select the strand afterwards and enter the wire diameter in the inspector.',
+        actions: [
+          { label: 'Hoop sketch form', target: 'dialog', request: { kind: 'sketch', values: { name: 'Hoop' } } },
+          { label: '36 mm hoop circle', target: 'dialog', request: { kind: 'geometry', geometry: 'circle', values: { cx: 0, cy: 0, r: 18 } } },
+          { label: 'Wrap active sketch as strand', target: 'dialog', request: { kind: 'strand', values: { name: 'Hoop' } } }
         ]
       },
       {
         id: 'recipe-starburst',
         title: 'Starburst pendant',
         body: 'A five-point star gives a compact pendant blank. Draw it, select it, then use Arrange → radial array for satellites or Export SVG for a cutting template.',
-        commands: [
-          { label: 'New starburst sketch', command: 'sketch Starburst' },
-          { label: '5-point star', command: 'shape star 0 0 11 4.4 5' }
+        actions: [
+          { label: 'Starburst sketch form', target: 'dialog', request: { kind: 'sketch', values: { name: 'Starburst' } } },
+          { label: 'Five-point star form', target: 'dialog', request: { kind: 'geometry', geometry: 'star', values: { cx: 0, cy: 0, r: 11, rInner: 4.4, points: 5 } } }
         ]
       },
       {
         id: 'recipe-pendant-frame',
         title: 'Rounded pendant frame',
         body: 'Start with a rectangle, add an inner accent, select the outer rectangle and use Fillet for soft corners. Wire predictions appear as soon as a curve is selected.',
-        commands: [
-          { label: 'Outer frame', command: 'shape rect 0 0 30 18' },
-          { label: 'Inner accent', command: 'shape rect 0 0 18 8' }
+        actions: [
+          { label: 'Outer rectangle form', target: 'dialog', request: { kind: 'geometry', geometry: 'rect', values: { cx: 0, cy: 0, w: 30, h: 18 } } },
+          { label: 'Inner accent form', target: 'dialog', request: { kind: 'geometry', geometry: 'rect', values: { cx: 0, cy: 0, w: 18, h: 8 } } }
         ]
       },
       {
         id: 'recipe-ring',
         title: 'Parametric ring',
-        body: 'The generator creates the finger ring and optional jig. Change finger and wire values before pressing Run; the project remains replayable.',
+        body: 'The generator creates the finger ring and optional jig. Set the finger and wire values in the creation form; the project remains replayable.',
         warning: 'Generated rings are Preview until a measured mandrel and a physical ring agree.',
-        commands: [{ label: '17 mm finger ring', command: 'ring finger=17 wire=0.8 jig=true' }]
+        actions: [{ label: 'Open ring form', target: 'dialog', request: { kind: 'product', product: 'ring', values: { finger: 17, wire: 0.8, jig: true } } }]
       },
       {
         id: 'recipe-cuff',
         title: 'Cuff bracelet',
-        body: 'The cuff generator creates the stock, opening, jig and metadata in one command. Adjust wrist and gap before running.',
+        body: 'The cuff form creates the stock, opening, jig and metadata in one action. Set the wrist and opening values before confirming.',
         warning: 'Use a padded mandrel for spring-hard wire; never release it from the jig before checking the spring.',
-        commands: [{ label: '60 mm cuff with 45° gap', command: 'cuff wrist=60 wire=0.8 gapDeg=45 jig=true' }]
+        actions: [{ label: 'Open cuff form', target: 'dialog', request: { kind: 'product', product: 'cuff', values: { wrist: 60, wire: 0.8, gapDeg: 45, jig: true } } }]
       },
       {
         id: 'recipe-smart-jig',
         title: 'Smart jig for the piece',
         body: 'The smart jig reads the design: it reads every named section, classifies the wire (run, bend, wrap, free end), sizes every peg from the bend radius and the temper of the wire, and adds the bench work that does not belong on the board — closing a jump ring, wrapping a stone, attaching an earring hook. The operation sequence and the cut list are derived from that.',
         warning: 'The peg sizes and the bench steps are heuristics. Make a test piece before you trust a tight bend.',
-        commands: [
-          { label: 'Smart jig (v2)', command: 'jig v2 wire=0.8 radius=1.6' },
-          { label: 'Smart jig on a steel board', command: 'jig v2 wire=0.8 radius=1.6 material=steel' }
-        ]
+        actions: [{ label: 'Open smart jig form', target: 'dialog', request: { kind: 'jig', values: { mode: 'v2', wire: 0.8, radius: 1.6 } } }]
       },
       {
         id: 'recipe-weave',
         title: 'Woven panel, twisted cord or whip-stitch',
-        body: 'The weave engine builds three techniques from the same recipe: a woven panel of foundation wires with a weaving wire that dives over and under them, a twisted cord of strands laid around each other, and a whip-stitch of a wire coiled around a core. Every one of them is checked against the wire: a bend that is too tight, a lay that is too steep and a coil that cannot fit are refused with the fix. The panel shows the cut list, the assembly steps and the quantities you can measure on the bench; nothing is called validated until a test piece confirms it.',
-        commands: [
-          { label: 'Twill cuff weave', command: 'weave width=40 height=20 warp=8 weft=6 wire=0.8 pattern=twill2 name=CuffWeave' },
-          { label: 'Twisted cord', command: 'weave technique=cord wire=0.8 strands=3 lay=12 length=80' },
-          { label: 'Whip-stitch', command: 'weave technique=whip wire=0.3 core=1.2 pitch=0.5 turns=12' }
-        ]
+        body: 'The Weave tab builds three techniques from the same recipe: a woven panel of foundation wires with a weaving wire that dives over and under them, a twisted cord of strands laid around each other, and a whip-stitch of a wire coiled around a core. Every one of them is checked against the wire: a bend that is too tight, a lay that is too steep and a coil that cannot fit are refused with the fix. The panel shows the cut list, the assembly steps and the quantities you can measure on the bench; nothing is called validated until a test piece confirms it.',
+        actions: [{ label: 'Open Weave', target: 'workspace', area: 'weave' }]
       },
       {
         id: 'recipe-weave-3d',
         title: 'Move the panel, then step inside it',
-        body: 'A woven panel is one object in the project, like a smart object in a picture: it moves and turns as a whole (X, Y, Z in millimetres, three turns in degrees) and it keeps its own size — a scale would change the length of every wire in it, so the size stays a recipe. "Edit contents in 3D" opens the panel on its own: the foundation wires and the weaving wire become separate objects again. Click a wire and drag the gizmo to move it, grab a yellow handle and pull one spot of the wire up or over. These hand-made edits are saved with the panel, survive a change of the recipe and are undone by "Reset hand edits"; the cut list follows them, and a wire shaped by hand is marked as no longer guaranteed by the solver.',
+        body: 'A woven panel is one object in the project, like a smart object in a picture: it moves and turns as a whole (X, Y, Z in millimetres, three turns in degrees) and it keeps its own size — a scale would change the length of every wire in it, so the size stays a recipe. Edit contents in 3D opens the panel on its own: the foundation wires and the weaving wire become separate objects again. Click a wire and drag the gizmo to move it, grab a yellow handle and pull one spot of the wire up or over. These hand-made edits are saved with the panel, survive a change of the recipe and are undone by Reset hand edits; the cut list follows them, and a wire shaped by hand is marked as no longer guaranteed by the solver.',
         warning: 'A wire you shape by hand has to be made and tested by hand too: the bend rules of the solver no longer say that it can be formed.',
-        commands: [
-          { label: 'Move the panel', command: 'weave place wv_1 x=60 y=-20 z=4' },
-          { label: 'Turn the panel', command: 'weave place wv_1 rz=30' },
-          { label: 'Move one wire in 3D', command: 'weave edit wv_1 strand=base:2 move=0,0,2' },
-          { label: 'Pull one spot of a wire', command: 'weave edit wv_1 strand=weft:1 pull=0.5,0,0,3,6' }
-        ]
+        actions: [{ label: 'Open Weave', target: 'workspace', area: 'weave' }]
       },
       {
         id: 'recipe-components',
         title: 'Design with stones, beads, resin and findings',
         body: 'Add the physical parts first, then draw the wire around them. Components render as ghost shapes under the wire; click one to edit its dimensions in the inspector. Sizes are millimetres: stone width, height and depth; bead outer and hole diameter; resin cavity width, height and depth.',
-        commands: [
-          { label: '8 × 6 mm stone', command: 'stone add 8 6 3 Amethyst' },
-          { label: '4 mm bead', command: 'bead add 4 1 Amber' },
-          { label: 'Jump ring finding', command: 'finding add jump-ring' },
-          { label: 'Resin backdrop', command: 'resin add 20 14 3 Backdrop' }
+        actions: [
+          { label: 'Stone form', target: 'dialog', request: { kind: 'component', component: 'stone', values: { widthMm: 8, heightMm: 6, depthMm: 3, name: 'Amethyst' } } },
+          { label: 'Bead form', target: 'dialog', request: { kind: 'component', component: 'bead', values: { outerDiameterMm: 4, holeDiameterMm: 1, material: 'Amber' } } },
+          { label: 'Finding form', target: 'dialog', request: { kind: 'component', component: 'finding', values: { findingType: 'jump-ring' } } },
+          { label: 'Resin form', target: 'dialog', request: { kind: 'component', component: 'resin', values: { widthMm: 20, heightMm: 14, depthMm: 3, name: 'Backdrop' } } }
         ]
       },
       {
         id: 'recipe-sections',
         title: 'Name the sections of the piece',
         body: 'A group is a named set of wire paths and parts: "earring hook", "stone frame", "bail". Select the paths of one section and group them in the Groups panel; the section then moves, copies and cuts as one unit, and the cut list is grouped by section. A locked section cannot be selected by accident; a hidden section stays in the document but leaves the canvas.',
-        commands: [
-          { label: 'Name a section', command: 'group add "stone frame" crv_wire_1 crv_wire_2' },
-          { label: 'Lock a section', command: 'group lock grp_1' }
-        ]
+        actions: [{ label: 'Go to selection and groups', target: 'workspace', area: 'design' }]
       },
       {
         id: 'recipe-relations',
         title: 'Derive the wire from the part',
-        body: 'A relation makes one thing follow another. Select a stone and a wire path, then use the Relations panel in the inspector to wrap the wire around the stone: the path is re-derived as real straights and arcs at wire radius plus clearance. Change the stone and the frame follows. The command line does the same: relation wrap <component> <curve> wire=0.8.',
-        commands: [
-          { label: 'Wrap a wire around a stone', command: 'relation wrap cmp_stone crv_wire wire=0.8' },
-          { label: 'Make a wire tangent to a stone', command: 'relation tangent cmp_stone crv_wire' }
-        ]
+        body: 'A relation makes one thing follow another. Select a stone and a wire path, then use the Relations panel in the inspector to wrap the wire around the stone: the path is re-derived as real straights and arcs at wire radius plus clearance. Change the stone and the frame follows. The relation options let you set the wire diameter, clearance, corner radius and offset distance.',
+        actions: [{ label: 'Open inspector relations', target: 'workspace', area: 'inspector' }]
       },
       {
         id: 'recipe-parameters',
         title: 'Drive a family from a parameter',
-        body: 'Bind a stone dimension to a project parameter (the "Driven by" rows of the component inspector) and the whole family follows: the wire that wraps the stone is re-derived when the parameter changes. Parameters are edited with param name = expression, changed with param set name = expression and removed with param remove name.',
-        commands: [
-          { label: 'Change the wire diameter', command: 'param set wireDiameter = 0.9' },
-          { label: 'Remove a parameter', command: 'param remove wireDiameter' }
-        ]
+        body: 'Bind a stone dimension to a project parameter (the "Driven by" rows of the component inspector) and the whole family follows: the wire that wraps the stone is re-derived when the parameter changes. Use the Project parameters form to add, change or remove parameters.',
+        actions: [{ label: 'Open parameters form', target: 'dialog', request: { kind: 'parameters' } }]
       },
       {
         id: 'recipe-toolbox',
         title: 'The toolbox: parts and techniques',
         body: 'The Library panel is the maker\'s toolbox: the parts they own, the catalogue and the techniques they use again and again. An entry holds the numbers of a part, so what you insert is a live object you can still edit — not a frozen shape. A technique inserts real components, real wire paths and the relations that keep the wire on the part, as one named section. Your own parts are kept in the library file and are there again in the next document.',
         warning: 'The catalogue is guidance, not certification: measure your own stock before you trust a bore or a bend radius.',
-        commands: [
-          { label: 'Insert a bezel stone', command: 'recipe rcp_bezel_stone stoneWidthMm=10' },
-          { label: 'Insert a jump ring', command: 'recipe rcp_jump_ring outerDiameterMm=5' },
-          { label: 'Save a part in the library', command: 'library add bead Amber outerDiameterMm=8 holeDiameterMm=1.2' }
-        ]
+        actions: [{ label: 'Open Library', target: 'workspace', area: 'library' }]
       },
       {
         id: 'recipe-sketch-first',
         title: 'Start from a sketch',
-        body: 'Put a photo or a drawing under the canvas (Underlay in the canvas toolbar) and set its scale in millimetres per pixel: the picture and the drawing then agree. Draw free with the Freehand tool (F) — the gesture is stabilised and fitted into smooth Bézier curves you can still edit, and it arrives in one undo step. A silhouette can be traced into a component: select a drawn shape and the component together, then use Trace in the component inspector — the traced outline is editable curve data, not a frozen bitmap shape.',
+        body: 'Put a photo or a drawing under the canvas (Reference in the canvas toolbar) and set its scale in millimetres per pixel: the picture and the drawing then agree. Draw free with the Freehand tool (F) — the gesture is stabilised and fitted into smooth Bézier curves you can still edit, and it arrives in one undo step. A silhouette can be traced into a component: select a drawn shape and the component together, then use Trace in the component inspector — the traced outline is editable curve data, not a frozen bitmap shape.',
         warning: 'A traced outline follows what the picture shows, not what the part is: measure the stone before you trust the seat.',
-        commands: [
-          { label: 'Place a reference picture', command: 'underlay data:image/png;base64,AAAA mmPerPx=0.1 opacity=0.6' },
-          { label: 'Draw a freehand path', command: 'stroke 0 0 10 2 20 0' },
-          { label: 'Trace a drawn shape into a component', command: 'trace cmp_stone curve crv_1' }
-        ]
+        actions: [{ label: 'Select freehand tool', target: 'tool', tool: 'freehand' }]
       },
       {
         id: 'recipe-pair',
         title: 'Mirrored matching pair',
         body: 'Finish one half of a design, keep it as the active sketch, then create the mirrored counterpart. The mirrored sketch is independent and can be edited without changing the original.',
-        commands: [{ label: 'Mirror active sketch', command: 'mirror' }]
+        actions: [{ label: 'Open mirror sketch form', target: 'dialog', request: { kind: 'mirror-sketch' } }]
       },
       {
         id: 'recipe-svg',
         title: 'Trace a supplied SVG',
-        body: 'Use Import → SVG for logos and technical drawings. Circles stay arcs, cubic paths stay cubics, and one file becomes one sketch. Select the imported curves afterwards and make a strand.'
+        body: 'Use File → Import SVG for logos and technical drawings. Circles stay arcs, cubic paths stay cubics, and one file becomes one sketch. Select the imported curves afterwards and make a strand.'
       },
       {
         id: 'recipe-clean',
         title: 'Clean up stray geometry',
         body: 'Select all with Ctrl+A, then hide supporting construction curves from the sidebar instead of deleting them until the design is approved.',
-        commands: [{ label: 'Wire parameter', command: 'param wireDiameter = 0.8' }]
+        actions: [{ label: 'Select tool', target: 'tool', tool: 'select' }]
       }
     ]
   },
@@ -250,8 +231,8 @@ export const HELP_SECTIONS: GuideSection[] = [
       { id: 'tool-guides', title: 'Guides', body: 'Guide V and Guide H arm placement; click to drop a guide. Right-click a guide to remove it. Guides snap and never export or print.' },
       { id: 'tool-arrange', title: 'Arrange panel', body: 'Move, rotate, scale, flip, align, distribute, array, offset, fillet and split. Arcs survive similarity transforms. Fillet is intentionally limited to two lines; offset is limited to lines/arcs.' },
       { id: 'tool-visibility', title: 'Curve visibility', body: 'Hide construction or failed-layout curves from the canvas and 3D view without deleting them. They remain in the project and its JSON export for audit; Show restores them.' },
-      { id: 'tool-components', title: 'Components (stones, beads, resin, findings)', body: 'Components are the physical parts the wire works around. They are drawn as ghost shapes under the wire, can be selected on canvas or in the sidebar, and every edit is a replayable command. Invalid values are rejected in the inspector instead of being clamped. Bead bores, stone seats and resin cavities are checked against the wire in the design-health pass.' },
-      { id: 'tool-relations', title: 'Relations (design intent)', body: 'A relation derives one thing from another: wrap a wire around a stone, keep a wire tangent to a part, make two parts concentric, mirror a path, offset a path or match two lengths. The driver holds the truth; the target follows it. Cyclic relations are rejected, and a relation that drives a deleted part goes with it. Bind a dimension to a parameter and the whole family updates in one command.' },
+      { id: 'tool-components', title: 'Components (stones, beads, resin, findings)', body: 'Components are the physical parts the wire works around. They are drawn as ghost shapes under the wire, can be selected on canvas or in the sidebar, and every edit is a replayable action. Invalid values are rejected in the inspector instead of being clamped. Bead bores, stone seats and resin cavities are checked against the wire in the design-health pass.' },
+      { id: 'tool-relations', title: 'Relations (design intent)', body: 'A relation derives one thing from another: wrap a wire around a stone, keep a wire tangent to a part, make two parts concentric, mirror a path, offset a path or match two lengths. The driver holds the truth; the target follows it. Cyclic relations are rejected, and a relation that drives a deleted part goes with it. Bind a dimension to a parameter and the whole family updates in one action.' },
       { id: 'tool-groups', title: 'Groups and named sections', body: 'A group names a set of wire paths and parts — the sections of a piece ("earring hook", "stone frame", "bail"). A click inside a group selects the whole group, the group moves and copies as one unit, and the cut list is grouped by section. Lock a section while you work on it, hide a section while you work on another one, and delete a group when you only want to drop the grouping — the members stay in the document.' },
       { id: 'tool-smart-jig', title: 'Smart jig (v2)', body: 'The smart jig reads the design instead of sampling it. It classifies every wire (run, bend, wrap, free end), reads the radius and the sweep of every bend, sizes every peg from the radius the wire can hold in its temper, makes a wrap post at least six wire diameters, seats the stones and the beads on a mandrel and tells you which work is hand work: closing a jump ring, wrapping a stone, attaching a finding. The peg schedule, the operation sequence and the cut list are derived from that; the bench steps carry the Heuristic label and the maker can switch them off.' },
       { id: 'tool-bench-outputs', title: 'The bench outputs', body: 'Three printable files come out of the design: the 1:1 jig sheet with every drill coordinate, the cut list with the wire every named section needs, and the assembly checklist with the order of the work and the tools. All three are derived from the same jig and cut list the app shows, and every one of them is recorded in the export manifest.' },
@@ -265,7 +246,7 @@ export const HELP_SECTIONS: GuideSection[] = [
     label: 'Import & export',
     intro: 'What every file is for, and what it does not prove.',
     entries: [
-      { id: 'io-json', title: 'Export JSON — the project master', body: 'This is the only lossless, replayable project file. It contains the command log and parameters, not merely the current picture. Keep it with the jewellery project folder.' },
+      { id: 'io-json', title: 'Export project JSON — the master', body: 'This is the only lossless, replayable project file. It contains the action log and parameters, not merely the current picture. Keep it with the jewellery project folder.' },
       { id: 'io-svg', title: 'Export SVG 1:1', body: 'Vector output for jigs and printable templates. Print at 100% / “actual size”, disable fit-to-page, and verify the built-in scale bar before cutting material.' },
       { id: 'io-jig-sheet', title: 'Export jig sheet — 1:1', body: 'The bench sheet of the peg board: the outline of the board, every hole at its drill coordinate, a numbered peg map, the peg schedule and the operation summary. It prints at 1:1 — measure the 100 mm verification bar and check it against the print tolerance of the project before you drill.' },
       { id: 'io-cut-list', title: 'Export cut list', body: 'A printable page with the wire every named section needs: the centreline length, the trim allowance, the length to cut, the parts the section carries and the stock to buy. The numbers come from the same cut list the app shows, so the sheet and the screen cannot disagree.' },
@@ -286,7 +267,7 @@ export const HELP_SECTIONS: GuideSection[] = [
       { id: 'mfg-preview', title: 'Preview is the default', body: 'Sketches, strands, weaves and generated products remain Preview until evidence exists. Do not treat an exported file, successful offset or pretty render as proof of formability.' },
       { id: 'mfg-material', title: 'Material batch first', body: 'Record supplier, product, lot, alloy, temper, surface, nominal diameter and, when measured, actual diameter/ovality/mass. Predictions without a batch are clearly labelled low confidence.' },
       { id: 'mfg-calibration', title: 'Calibration and fixtures', body: 'Create a diameter-range calibration with surfaces/tempers and the fixture used. Measure springback and minimum bend radius before trusting derived bend values.' },
-      { id: 'mfg-physical', title: 'Physical test gate', body: 'ManufacturingValidated requires an accepted physical result tied to the feature or its material batch. The app enforces this in the release command; bypassing it is not supported.' },
+      { id: 'mfg-physical', title: 'Physical test gate', body: 'ManufacturingValidated requires an accepted physical result tied to the feature or its material batch. The app enforces this in the release control; bypassing it is not supported.' },
       { id: 'mfg-springback', title: 'Springback', body: 'Enter measured unload angle or radius from a test strip. The calculator can flag “over-bend” only within the calibrated material/diameter range; outside it, test first.' },
       { id: 'mfg-cutlength', title: 'Cut length', body: 'Cut-length predictions are geometry plus material behaviour. They help order stock; they do not replace a trial bend and remeasure loop.' },
       { id: 'mfg-jigs', title: 'Jigs', body: 'CSV jig manifests are drilling instructions, not an instruction to make metal. Check peg diameters, board thickness and clamping order against the actual wire before use.' }
@@ -304,7 +285,7 @@ export const HELP_SECTIONS: GuideSection[] = [
       { id: 'fix-fillet', title: 'Fillet fails', body: 'Fillet requires two line curves sharing (or nearly sharing) an endpoint and a radius shorter than both free ends. Fillet arc-to-line and impossible radii are intentionally rejected.' },
       { id: 'fix-split', title: 'Split at intersection does nothing', body: 'Cubic/cubic intersections are not guessed. Split one cubic at a line/arc crossing first, or divide it manually with Knife.' },
       { id: 'fix-print', title: 'Printed SVG is not 100%', body: 'Use actual size / 100%, disable “fit to page”, and verify the printed calibration/scale bar before trusting a jig or layout.' },
-      { id: 'fix-document', title: 'Browser shows stale geometry', body: 'Autosave is local to this browser profile. Use Export JSON as a backup. Reloading picks up the last autosaved command log for this browser.' }
+      { id: 'fix-document', title: 'Browser shows stale geometry', body: 'Autosave is local to this browser profile. Use Export project JSON as a backup. Reloading picks up the last autosaved log for this browser.' }
     ]
   },
   {
@@ -339,6 +320,6 @@ export function allHelpEntries(): GuideEntry[] {
   return HELP_SECTIONS.flatMap((section) => section.entries);
 }
 
-export function allGuideCommands(): string[] {
-  return allHelpEntries().flatMap((entry) => entry.commands?.map((command) => command.command) ?? []);
+export function allGuideActions(): GuideAction[] {
+  return allHelpEntries().flatMap((entry) => entry.actions ?? []);
 }

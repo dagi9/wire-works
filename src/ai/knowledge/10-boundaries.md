@@ -9,9 +9,9 @@ with a computer. These are its walls, and they are deliberate.
   jigs, the cut list, the last commands.
 - **Search the knowledge of the app**: the workflow, the commands, the numbers
   of the workshop, the techniques, the bench tips, the troubleshooting.
-- **Run the app's commands**: the same verbs the maker types in the command bar,
-  and nothing else. Every command it runs goes through the command log, so it
-  can be undone and it replays with the document.
+- **Run the app's commands**: the same document operations the maker's GUI
+  actions use, and nothing else. Every command it runs goes through the command
+  log, so it can be undone and it replays with the document.
 
 ## What it cannot do
 
@@ -23,7 +23,7 @@ with a computer. These are its walls, and they are deliberate.
 
 ## How the maker stays in charge
 
-- Every action is shown with the exact command line before it runs.
+- Every action is shown in plain language with its values before it runs.
 - The maker can dismiss an action; a dismissed action never runs.
 - Every action that ran is a command in the log: undo works like it always does.
 - The assistant is told to label its numbers (a heuristic is a heuristic) and to

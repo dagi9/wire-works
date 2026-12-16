@@ -63,7 +63,7 @@ function NumberField({ label, value, validate, onCommit }: NumberFieldProps) {
       return;
     }
     setError(null);
-    onCommit(parsed);
+    if (parsed !== value) onCommit(parsed);
   };
 
   return (
@@ -76,7 +76,11 @@ function NumberField({ label, value, validate, onCommit }: NumberFieldProps) {
         onChange={(e) => setDraft(e.target.value)}
         onBlur={commit}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') commit();
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            commit();
+            e.currentTarget.blur();
+          }
         }}
       />
       {error && <span className="error">{error}</span>}

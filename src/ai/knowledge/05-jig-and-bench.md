@@ -61,23 +61,22 @@ the list of what was made from it.
 
 ## The physical test
 
-A jig is a plan, not a release authority. The app records the bench work:
+A jig is a plan, not a release authority. The app records the bench work through the **Bench** menu and panel:
 
-- `material …` — the batch (supplier, product, lot, alloy, temper, surface,
-  nominal diameter, and the measured diameter, ovality, mass per metre and
-  stock length when they are known).
-- `calibration <materialId> <measuredMm> <nominalMm> <surfaces> [tempers]` — the
-  calibration set.
-- `fixture <name> <type> [mandrels=…] [notes=…]` — the fixture (mandrel,
-  angle-bend, coil, pull-through, surface, other).
-- `measure batch=… fixture=… type=… date=… operator=… specimen=… method=…` —
-  the measurement. `raw_…` holds what was read, `derived_…` what was worked
-  out (a springback factor, for example).
-- `specimen batch=… desc=… expected=…` — a physical test specimen.
-- `test result <specimenId> value=… [accepted=…]` — the result. Inside the
-  fabrication tolerance the bench accepts it.
-- `release feat_xxx ManufacturingValidated` — only when the evidence supports
-  it.
+- **Material batch…** records the supplier, product, lot, alloy, temper,
+  surface, nominal diameter, and the measured diameter, ovality, mass per metre
+  and stock length when they are known.
+- **Calibration set…** links measured and nominal diameters to the relevant
+  surfaces and tempers.
+- **Fixture…** records a mandrel, angle-bend, coil, pull-through, surface or
+  other fixture, with its mandrels and notes.
+- **Measurement…** records the batch, fixture, type, date, operator, specimen,
+  method, raw readings and derived values such as a springback factor.
+- **Specimen…** records the physical test specimen and its expected result.
+- **Result…** records the measured result. Inside the fabrication tolerance the
+  bench accepts it.
+- **Release…** changes a feature's release label, and permits
+  `ManufacturingValidated` only when the evidence supports it.
 
 The app then upgrades its own confidence: the springback factor becomes
 `Measured`, the bend radius becomes `Interpolated` inside the calibrated range.

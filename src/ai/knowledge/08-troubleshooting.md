@@ -4,9 +4,9 @@
 
 | Symptom | What it usually means |
 |---|---|
-| The command bar says `Unknown command: …` | The verb is not in the command line, or the arguments are in the wrong order. The assistant has the same list — ask it. |
-| `No active sketch; run: sketch <name>` | A drawing command needs a sketch. Start one, or put the sketch id in front of the command (`line sk_abc 0 0 30 0`). |
-| A command is rejected and the reason is in the status bar | The reducer refused it — a value out of range, an unknown id, a cycle. The reason names the rule. |
+| A form says the action was refused | The value is outside its allowed range or depends on a missing selection. The message in the form or status bar names the rule. |
+| A drawing action says no sketch is active | Select or create a sketch first with **Create → Sketch…**, then choose the drawing action again. |
+| An action is rejected and the reason is in the status bar | The document refused the change — a value out of range, an unknown id, or a cycle. The reason names the rule. |
 | The design-health strip is full of warnings | The checks are advisory. Click a finding: it selects the entity that causes it. |
 | The app did not remember my library | The library lives outside the document (the user-data folder in the desktop build, `localStorage` in the browser build). It is not part of a shared project file. |
 | A picture under the sketch is the wrong size | The scale is `mmPerPx`. Measure the picture against something you know and set it again. |
@@ -19,7 +19,7 @@
 | The wire goes through the stone | The seat gap was not respected: the wire is 0.2 mm too close. Move the frame out or shrink the stone. |
 | The bead does not fit the wire | The bore is too small for the gauge. 20 g (0.81 mm) needs a bore of at least 0.91 mm with the clearance. |
 | The wrap keeps sliding off | The post is thinner than 6 × the wire diameter, or the wire was pulled instead of pushed. |
-| The curve looks bent in the wrong place | The wire diameter of the curve is not set: `curve wire <curveId> 0.8`. The bend radius depends on it. |
+| The curve looks bent in the wrong place | The wire diameter of the curve is not set. Select the curve and use **Wire Ø override** in the Inspector. The bend radius depends on it. |
 
 ## The bench
 

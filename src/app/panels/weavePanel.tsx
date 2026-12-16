@@ -85,15 +85,15 @@ function WeavePlanPreview({ solved }: { solved: SolvedWeave }) {
     list.map((strand) => strand.points.map((point) => `${px(point.x).toFixed(2)},${py(point.y).toFixed(2)}`).join(' '));
   return (
     <svg
+      className="weave-plan"
       viewBox={`0 0 ${(maxX - minX + pad * 2) * unit} ${(maxY - minY + pad * 2) * unit}`}
-      style={{ width: '100%', background: '#0c0e12', border: '1px solid var(--line)', borderRadius: 3 }}
       data-testid="weave-plan-preview"
     >
       {points(strands.filter((strand) => strand.role === 'base')).map((list, index) => (
-        <polyline key={`base_${index}`} fill="none" stroke="#7f8b9c" strokeWidth={0.9} points={list} />
+        <polyline key={`base_${index}`} fill="none" stroke="var(--color-material-silver)" strokeWidth={0.9} points={list} />
       ))}
       {points(strands.filter((strand) => strand.role === 'weft')).map((list, index) => (
-        <polyline key={`weft_${index}`} fill="none" stroke="#35c4dc" strokeWidth={0.7} strokeDasharray="2.5 1.5" points={list} />
+        <polyline key={`weft_${index}`} fill="none" stroke="var(--color-material-resin)" strokeWidth={0.7} strokeDasharray="2.5 1.5" points={list} />
       ))}
       {solved.crossings.map((crossing) => (
         <circle
@@ -101,8 +101,8 @@ function WeavePlanPreview({ solved }: { solved: SolvedWeave }) {
           cx={px(crossing.xMm)}
           cy={py(crossing.yMm)}
           r={crossing.warpOver ? 1.3 : 2}
-          fill={crossing.warpOver ? '#0c0e12' : '#35c4dc'}
-          stroke="#35c4dc"
+          fill={crossing.warpOver ? 'var(--color-canvas)' : 'var(--color-material-resin)'}
+          stroke="var(--color-material-resin)"
           strokeWidth={0.4}
         />
       ))}
@@ -128,11 +128,11 @@ function DraftPreview({
   return (
     <>
       <svg
+        className="weave-draft"
         width={width * cellPx}
         height={rows.length * cellPx}
         viewBox={`0 0 ${width * cellPx} ${rows.length * cellPx}`}
         data-testid="weave-draft-preview"
-        style={{ background: '#0c0e12', border: '1px solid var(--line)', borderRadius: 3 }}
       >
         {rows.map((row, pick) =>
           [...row].map((state, end) => (
@@ -142,10 +142,10 @@ function DraftPreview({
                 y={pick * cellPx}
                 width={cellPx - 0.5}
                 height={cellPx - 0.5}
-                fill={state === 'U' ? '#e8b04b' : '#243040'}
-                stroke="#0c0e12"
+                fill={state === 'U' ? 'var(--color-selection)' : 'var(--color-surface-3)'}
+                stroke="var(--color-canvas)"
                 strokeWidth={0.4}
-                style={onFlip ? { cursor: 'pointer' } : undefined}
+                className={onFlip ? 'weave-draft-cell weave-draft-cell--interactive' : 'weave-draft-cell'}
                 onClick={onFlip ? () => onFlip(pick, end) : undefined}
               />
               {/* The letter of the cell, so the interlacement reads as the
@@ -156,7 +156,7 @@ function DraftPreview({
                 textAnchor="middle"
                 fontSize={cellPx * 0.62}
                 fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-                fill={state === 'U' ? '#14161b' : '#93a4b8'}
+                fill={state === 'U' ? 'var(--color-text-on-accent)' : 'var(--color-text-muted)'}
               >
                 {state}
               </text>
@@ -165,7 +165,7 @@ function DraftPreview({
         )}
       </svg>
       {caption && (
-        <div style={{ color: 'var(--muted)', fontSize: 10, marginTop: 3 }}>
+        <div className="weave-note weave-note--small">
           U = the base wire passes over the weaving wire, D = it dives under.
         </div>
       )}
@@ -197,8 +197,7 @@ function StationStrip({
   if (stations.length === 0) return null;
   return (
     <div
-      className="row"
-      style={{ flexWrap: 'wrap', gap: 2 }}
+      className="row weave-station-strip"
       data-testid="weave-station-strip"
       onPointerDown={(e) => {
         const station = stationUnder(e.target);
@@ -227,7 +226,7 @@ function StationStrip({
       {stations.map((station) => (
         <button
           key={station.index}
-          className="mono"
+          className="mono weave-station"
           data-testid={`weave-station-${station.index}`}
           data-station={station.index}
           data-enabled={station.enabled ? 'true' : 'false'}
@@ -236,15 +235,6 @@ function StationStrip({
               ? `Station ${station.index + 1} — click to leave it bare, shift-click or drag to paint a run`
               : `Station ${station.index + 1} — click to weave it, shift-click or drag to paint a run`
           }
-          style={{
-            width: 22,
-            height: 22,
-            padding: 0,
-            fontSize: 9,
-            borderColor: station.enabled ? 'var(--accent)' : 'var(--line)',
-            opacity: station.enabled ? 1 : 0.45,
-            background: station.enabled ? undefined : 'transparent'
-          }}
           onClick={(e) => {
             // A press has already spoken for this station.
             if (pressedRef.current) {
@@ -285,20 +275,89 @@ function outlineForSource(
 type ShapeSource = 'circle' | 'rect' | 'polygon' | 'star' | 'selection';
 
 function DiagnosticList({ diagnostics }: { diagnostics: WeaveDiagnostic[] }) {
-  if (diagnostics.length === 0) return <div style={{ color: 'var(--muted)' }}>No problems found.</div>;
+  if (diagnostics.length === 0) return <div className="muted">No problems found.</div>;
   return (
     <div data-testid="weave-diagnostics">
       {diagnostics.map((diagnostic, index) => (
         <div
           key={`${diagnostic.code}:${index}`}
-          className={diagnostic.severity === 'error' ? 'error' : diagnostic.severity === 'warning' ? 'warn' : ''}
-          style={{ marginBottom: 6 }}
+          className={`weave-diagnostic ${diagnostic.severity === 'error' ? 'error' : diagnostic.severity === 'warning' ? 'warn' : ''}`}
         >
           <div>{diagnostic.message}</div>
-          {diagnostic.fix && <div style={{ color: 'var(--muted)' }}>→ {diagnostic.fix}</div>}
+          {diagnostic.fix && <div className="muted">→ {diagnostic.fix}</div>}
         </div>
       ))}
     </div>
+  );
+}
+
+function AtomicNumberInput({
+  value,
+  onCommit,
+  step = 0.1,
+  min,
+  max,
+  testId
+}: {
+  value: number;
+  onCommit: (value: number) => boolean;
+  step?: number;
+  min?: number;
+  max?: number;
+  testId?: string;
+}) {
+  const [draft, setDraft] = useState(String(value));
+  const committedRef = useRef<number | null>(null);
+  useEffect(() => {
+    setDraft(String(value));
+    committedRef.current = null;
+  }, [value]);
+
+  const commit = () => {
+    const parsed = Number(draft);
+    if (
+      draft.trim() === '' ||
+      !Number.isFinite(parsed) ||
+      (min !== undefined && parsed < min) ||
+      (max !== undefined && parsed > max)
+    ) {
+      setDraft(String(value));
+      committedRef.current = null;
+      return;
+    }
+    if (parsed === value) {
+      setDraft(String(value));
+      return;
+    }
+    if (committedRef.current === parsed) return;
+    committedRef.current = parsed;
+    if (!onCommit(parsed)) {
+      committedRef.current = null;
+      setDraft(String(value));
+    }
+  };
+
+  return (
+    <input
+      className="mono weave-number"
+      type="number"
+      step={step}
+      min={min}
+      max={max}
+      value={draft}
+      onChange={(event) => {
+        committedRef.current = null;
+        setDraft(event.target.value);
+      }}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          commit();
+        }
+      }}
+      {...(testId ? { 'data-testid': testId } : {})}
+    />
   );
 }
 
@@ -384,15 +443,14 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
     min = 0
   ) => (
     <label className="row" key={String(key)}>
-      <label>{label}</label>
+      <span className="weave-field-label">{label}</span>
       <input
-        className="mono"
+        className="mono weave-number"
         type="number"
         step={step}
         min={min}
         value={Number(params[key] ?? 0)}
         onChange={(e) => setParams({ ...params, [key]: Number(e.target.value) })}
-        style={{ width: 72 }}
       />
     </label>
   );
@@ -495,9 +553,9 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
     } as never);
   };
 
-  const applyToActive = (changes: Partial<WeaveRecipeParams>) => {
-    if (!active) return;
-    dispatchCommand({
+  const applyToActive = (changes: Partial<WeaveRecipeParams>): boolean => {
+    if (!active) return false;
+    return dispatchCommand({
       type: 'weave.setParam',
       projectId: project.id,
       weaveId: active.id,
@@ -680,9 +738,9 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
   const placeWeave = (patch: {
     positionMm?: { x?: number; y?: number; z?: number };
     rotationDeg?: { x?: number; y?: number; z?: number };
-  }) => {
-    if (!active) return;
-    dispatchCommand({
+  }): boolean => {
+    if (!active) return false;
+    return dispatchCommand({
       type: 'weave.setPlacement',
       projectId: project.id,
       weaveId: active.id,
@@ -705,9 +763,9 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
     dyMm: number;
     dzMm: number;
     falloffMm?: number;
-  }) => {
-    if (!active) return;
-    dispatchCommand({
+  }): boolean => {
+    if (!active) return false;
+    return dispatchCommand({
       type: 'weave.setOverride',
       projectId: project.id,
       weaveId: active.id,
@@ -718,21 +776,13 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
   const placementField = (
     label: string,
     value: number,
-    apply: (value: number) => void,
+    apply: (value: number) => boolean,
     step = 0.5,
     testId?: string
   ) => (
-    <label className="row" key={label}>
-      <label>{label}</label>
-      <input
-        className="mono"
-        type="number"
-        step={step}
-        value={Number(value.toFixed(3))}
-        onChange={(e) => apply(Number(e.target.value))}
-        style={{ width: 72 }}
-        {...(testId ? { 'data-testid': testId } : {})}
-      />
+    <label className="weave-field" key={label}>
+      <span className="weave-field-label">{label}</span>
+      <AtomicNumberInput value={Number(value.toFixed(3))} step={step} onCommit={apply} testId={testId} />
     </label>
   );
 
@@ -800,16 +850,15 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
   };
 
   return (
-    <div data-testid="weave-panel">
+    <div className="weave-panel" data-testid="weave-panel">
       <h3>Weave</h3>
 
       {weaves.length > 0 && (
-        <div className="row" style={{ flexWrap: 'wrap' }}>
+        <div className="row weave-picker">
           {weaves.map((weave) => (
             <button
               key={weave.id}
-              className="mono"
-              style={{ borderColor: active?.id === weave.id ? 'var(--accent)' : undefined }}
+              className={`mono weave-picker-button${active?.id === weave.id ? ' active' : ''}`}
               onClick={() => {
                 setActiveId(weave.id);
                 setSelectedWeave(weave.id);
@@ -834,7 +883,7 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
             ))}
           </select>
         </div>
-        <div style={{ color: 'var(--muted)', fontSize: 11, marginBottom: 4 }}>
+        <div className="weave-note">
           {WEAVE_TECHNIQUES.find((entry) => entry.id === technique)?.hint}
         </div>
         {technique === 'weave' && (
@@ -852,21 +901,19 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
             <div className="row">
               <label>Seed</label>
               <input
-                className="mono"
+                className="mono weave-number weave-number--wide"
                 value={seedText}
                 onChange={(e) => setSeedText(e.target.value)}
-                style={{ width: 90 }}
                 title="Leave empty for the pattern library"
               />
             </div>
-            <label className="row" style={{ alignItems: 'flex-start' }}>
-              <label>Draft</label>
+            <label className="row weave-field">
+              <span className="weave-field-label">Draft</span>
               <textarea
-                className="mono"
+                className="mono weave-textarea"
                 value={draftText}
                 placeholder="threading=1,2,1,2 tieup=1:A,2:B treadling=A,B,A,B"
                 onChange={(e) => setDraftText(e.target.value)}
-                style={{ width: 190, height: 44, fontSize: 11 }}
               />
             </label>
             {numberField('Width', 'widthMm')}
@@ -912,20 +959,19 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
             </div>
             {shapeSource !== 'selection' && (
               <label className="row">
-                <label>Radius</label>
+                <span className="weave-field-label">Radius</span>
                 <input
-                  className="mono"
+                  className="mono weave-number"
                   type="number"
                   step={0.5}
                   min={1}
                   value={shapeRadius}
                   onChange={(e) => setShapeRadius(Number(e.target.value))}
-                  style={{ width: 72 }}
                 />
               </label>
             )}
             {shapeSource === 'selection' && (
-              <div style={{ color: 'var(--muted)', fontSize: 11 }}>
+              <div className="weave-note">
                 {ctx.selectedIds.length} curve{ctx.selectedIds.length === 1 ? '' : 's'} selected — the base
                 wires are bent into them.
               </div>
@@ -965,40 +1011,39 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
         {technique === 'weave' && (
           <>
             <label className="row">
-              <label>Cylinder</label>
-              <input
-                className="mono"
-                type="number"
-                step={0.5}
-                min={0}
-                value={params.cylinderRadiusMm ?? 0}
-                placeholder="flat"
-                onChange={(e) => {
-                  const value = Number(e.target.value);
-                  setParams({ ...params, cylinderRadiusMm: value > 0 ? value : null });
-                }}
-                style={{ width: 72 }}
-              />
+              <span className="weave-field-label">Cylinder</span>
+                <input
+                  className="mono weave-number"
+                  type="number"
+                  step={0.5}
+                  min={0}
+                  value={params.cylinderRadiusMm ?? 0}
+                  placeholder="flat"
+                  onChange={(e) => {
+                    const value = Number(e.target.value);
+                    setParams({ ...params, cylinderRadiusMm: value > 0 ? value : null });
+                  }}
+                />
             </label>
             <label className="row">
-              <label>Bow</label>
+              <span className="weave-field-label">Bow</span>
               <input
                 type="checkbox"
                 checked={params.allowBow}
                 onChange={(e) => setParams({ ...params, allowBow: e.target.checked })}
               />
-              <span style={{ color: 'var(--muted)' }}>let the base wires open for the dive</span>
+              <span className="muted">let the base wires open for the dive</span>
             </label>
           </>
         )}
 
-        <div className="row" style={{ alignItems: 'flex-start' }}>
-          <div style={{ marginTop: 6, flex: 1 }}>
+        <div className="row weave-preview-grid">
+          <div className="weave-preview">
             {technique === 'weave' && preview.recipe && <DraftPreview rows={preview.recipe.matrix.rows} />}
             {preview.solved && <WeavePlanPreview solved={preview.solved.weave} />}
             {preview.error && <div className="error">{preview.error}</div>}
           </div>
-          <div style={{ marginLeft: 8, color: 'var(--muted)', fontSize: 11 }}>
+          <div className="weave-preview-meta">
             {preview.solved && (
               <>
                 {technique === 'weave' && (
@@ -1033,7 +1078,7 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
             )}
           </div>
         </div>
-        <button style={{ width: '100%' }} onClick={createWeave}>
+        <button className="wide-action" onClick={createWeave}>
           Create{' '}
           {technique === 'weave'
             ? 'weave'
@@ -1047,18 +1092,19 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
 
       {/* ---- selected weave ---- */}
       {active && activeRecipe && activeSolved && (
-        <div className="panel-section">
+        <div className="panel-section weave-section">
+          <div className="weave-subsection weave-subsection--overview">
           <h3>{active.name}</h3>
           <div className="row">
             <label>Technique</label>
-            <span style={{ marginLeft: 'auto' }}>
+            <span className="weave-value">
               {WEAVE_TECHNIQUES.find((entry) => entry.id === activeTechnique)?.label ?? 'Woven panel'}
             </span>
           </div>
           {/* The interlacement of the panel, in the weaving notation: the
               maker can read the over/under pattern without opening anything. */}
           {(activeTechnique === 'weave' || activeTechnique === 'shape') && (
-            <div style={{ margin: '6px 0 2px' }}>
+            <div className="weave-interlacement">
               <DraftPreview
                 rows={activeSolved.matrix.rows}
                 cellPx={12}
@@ -1066,7 +1112,7 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
                 onFlip={activeTechnique === 'shape' ? flipCell : undefined}
               />
               {activeTechnique === 'shape' && (
-                <div style={{ color: 'var(--muted)', fontSize: 10, marginTop: 3 }}>
+                <div className="weave-note weave-note--small">
                   {activeRecipe.params.shapeMode === 'crossing'
                     ? 'U = the ring passes over the weaving wire, D = it dives under.'
                     : 'U = the weaving wire passes inside the hoop, D = outside it.'}
@@ -1077,8 +1123,8 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
           )}
           {activeTechnique === 'shape' && (
             <>
-              <h3 style={{ marginTop: 10 }}>Stations</h3>
-              <div style={{ color: 'var(--muted)', fontSize: 11 }}>
+              <h3 className="weave-section-title">Stations</h3>
+              <div className="weave-note">
                 Every station is a place where a weaving wire crosses the stack. Click one to leave it bare;
                 shift-click or drag across the strip to switch a whole run.
               </div>
@@ -1088,9 +1134,9 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
               />
             </>
           )}
-          <div className="row">
+          <div className="row weave-actions">
             <button
-              style={{ flex: 1 }}
+              className="weave-action"
               title="Step inside the panel: the wires become separate objects you can grab in 3D"
               onClick={() => {
                 if (!active) return;
@@ -1101,24 +1147,28 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
               Edit contents in 3D
             </button>
             {weaveContentsId === active.id && (
-              <button style={{ flex: 1 }} title="Leave the contents of the panel" onClick={closeWeaveContents}>
+              <button className="weave-action" title="Leave the contents of the panel" onClick={closeWeaveContents}>
                 Exit contents
               </button>
             )}
           </div>
-          <h3 style={{ marginTop: 10 }}>Placement</h3>
-          <div style={{ color: 'var(--muted)', fontSize: 11 }}>
+          </div>
+          <div className="weave-subsection weave-subsection--placement">
+          <h3 className="weave-section-title">Placement</h3>
+          <div className="weave-note">
             The panel is one object: it moves and turns as a whole. Its size is a recipe, not a transform.
           </div>
-          {placementField('X mm', placement.positionMm.x, (value) => placeWeave({ positionMm: { x: value } }), 0.5, 'weave-placement-x')}
-          {placementField('Y mm', placement.positionMm.y, (value) => placeWeave({ positionMm: { y: value } }), 0.5, 'weave-placement-y')}
-          {placementField('Z mm', placement.positionMm.z, (value) => placeWeave({ positionMm: { z: value } }), 0.5, 'weave-placement-z')}
-          {placementField('Turn X °', placement.rotationDeg.x, (value) => placeWeave({ rotationDeg: { x: value } }), 1, 'weave-placement-rx')}
-          {placementField('Turn Y °', placement.rotationDeg.y, (value) => placeWeave({ rotationDeg: { y: value } }), 1, 'weave-placement-ry')}
-          {placementField('Turn Z °', placement.rotationDeg.z, (value) => placeWeave({ rotationDeg: { z: value } }), 1, 'weave-placement-rz')}
-          <div className="row">
+          <div className="weave-fields">
+            {placementField('X mm', placement.positionMm.x, (value) => placeWeave({ positionMm: { x: value } }), 0.5, 'weave-placement-x')}
+            {placementField('Y mm', placement.positionMm.y, (value) => placeWeave({ positionMm: { y: value } }), 0.5, 'weave-placement-y')}
+            {placementField('Z mm', placement.positionMm.z, (value) => placeWeave({ positionMm: { z: value } }), 0.5, 'weave-placement-z')}
+            {placementField('Turn X °', placement.rotationDeg.x, (value) => placeWeave({ rotationDeg: { x: value } }), 1, 'weave-placement-rx')}
+            {placementField('Turn Y °', placement.rotationDeg.y, (value) => placeWeave({ rotationDeg: { y: value } }), 1, 'weave-placement-ry')}
+            {placementField('Turn Z °', placement.rotationDeg.z, (value) => placeWeave({ rotationDeg: { z: value } }), 1, 'weave-placement-rz')}
+          </div>
+          <div className="row weave-actions">
             <button
-              style={{ flex: 1 }}
+              className="weave-action"
               title="Put the panel back where it was solved"
               onClick={() =>
                 dispatchCommand({
@@ -1133,15 +1183,17 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
               Reset placement
             </button>
           </div>
+          </div>
+          <div className="weave-subsection weave-subsection--editing">
           {weaveContentsId === active.id && (
             <>
-              <h3 style={{ marginTop: 10 }}>Wire in 3D</h3>
+              <h3 className="weave-section-title">Wire in 3D</h3>
               <div className="row">
                 <label>Wire</label>
                 <select
                   value={selectedStrand?.id ?? ''}
                   onChange={(e) => setSelectedStrand(e.target.value === '' ? null : e.target.value)}
-                  style={{ flex: 1 }}
+                  className="weave-field-control"
                 >
                   <option value="">— pick a wire —</option>
                   {strandOptions.map((strand) => (
@@ -1154,109 +1206,104 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
               </div>
               {selectedStrand && (
                 <>
-                  <div className="row">
-                    <label>Move X</label>
-                    <input
-                      className="mono"
-                      type="number"
-                      step={0.1}
-                      data-testid="weave-strand-move-x"
-                      value={moveEdit && moveEdit.kind === 'moveStrand' ? Number(moveEdit.dxMm.toFixed(3)) : 0}
-                      onChange={(e) =>
-                        editStrand({
-                          kind: 'moveStrand',
-                          strandKey: selectedStrand.key,
-                          dxMm: Number(e.target.value),
-                          dyMm: moveEdit && moveEdit.kind === 'moveStrand' ? moveEdit.dyMm : 0,
-                          dzMm: moveEdit && moveEdit.kind === 'moveStrand' ? moveEdit.dzMm : 0
-                        })
-                      }
-                      style={{ width: 72 }}
-                    />
-                    <label>Move Y</label>
-                    <input
-                      className="mono"
-                      type="number"
-                      step={0.1}
-                      data-testid="weave-strand-move-y"
-                      value={moveEdit && moveEdit.kind === 'moveStrand' ? Number(moveEdit.dyMm.toFixed(3)) : 0}
-                      onChange={(e) =>
-                        editStrand({
-                          kind: 'moveStrand',
-                          strandKey: selectedStrand.key,
-                          dxMm: moveEdit && moveEdit.kind === 'moveStrand' ? moveEdit.dxMm : 0,
-                          dyMm: Number(e.target.value),
-                          dzMm: moveEdit && moveEdit.kind === 'moveStrand' ? moveEdit.dzMm : 0
-                        })
-                      }
-                      style={{ width: 72 }}
-                    />
-                    <label>Move Z</label>
-                    <input
-                      className="mono"
-                      type="number"
-                      step={0.1}
-                      data-testid="weave-strand-move-z"
-                      value={moveEdit && moveEdit.kind === 'moveStrand' ? Number(moveEdit.dzMm.toFixed(3)) : 0}
-                      onChange={(e) =>
-                        editStrand({
-                          kind: 'moveStrand',
-                          strandKey: selectedStrand.key,
-                          dxMm: moveEdit && moveEdit.kind === 'moveStrand' ? moveEdit.dxMm : 0,
-                          dyMm: moveEdit && moveEdit.kind === 'moveStrand' ? moveEdit.dyMm : 0,
-                          dzMm: Number(e.target.value)
-                        })
-                      }
-                      style={{ width: 72 }}
-                    />
+                  <div className="weave-fields">
+                    <label className="weave-field">
+                      <span className="weave-field-label">Move X</span>
+                      <AtomicNumberInput
+                        value={moveEdit && moveEdit.kind === 'moveStrand' ? Number(moveEdit.dxMm.toFixed(3)) : 0}
+                        step={0.1}
+                        testId="weave-strand-move-x"
+                        onCommit={(value) =>
+                          editStrand({
+                            kind: 'moveStrand',
+                            strandKey: selectedStrand.key,
+                            dxMm: value,
+                            dyMm: moveEdit && moveEdit.kind === 'moveStrand' ? moveEdit.dyMm : 0,
+                            dzMm: moveEdit && moveEdit.kind === 'moveStrand' ? moveEdit.dzMm : 0
+                          })
+                        }
+                      />
+                    </label>
+                    <label className="weave-field">
+                      <span className="weave-field-label">Move Y</span>
+                      <AtomicNumberInput
+                        value={moveEdit && moveEdit.kind === 'moveStrand' ? Number(moveEdit.dyMm.toFixed(3)) : 0}
+                        step={0.1}
+                        testId="weave-strand-move-y"
+                        onCommit={(value) =>
+                          editStrand({
+                            kind: 'moveStrand',
+                            strandKey: selectedStrand.key,
+                            dxMm: moveEdit && moveEdit.kind === 'moveStrand' ? moveEdit.dxMm : 0,
+                            dyMm: value,
+                            dzMm: moveEdit && moveEdit.kind === 'moveStrand' ? moveEdit.dzMm : 0
+                          })
+                        }
+                      />
+                    </label>
+                    <label className="weave-field">
+                      <span className="weave-field-label">Move Z</span>
+                      <AtomicNumberInput
+                        value={moveEdit && moveEdit.kind === 'moveStrand' ? Number(moveEdit.dzMm.toFixed(3)) : 0}
+                        step={0.1}
+                        testId="weave-strand-move-z"
+                        onCommit={(value) =>
+                          editStrand({
+                            kind: 'moveStrand',
+                            strandKey: selectedStrand.key,
+                            dxMm: moveEdit && moveEdit.kind === 'moveStrand' ? moveEdit.dxMm : 0,
+                            dyMm: moveEdit && moveEdit.kind === 'moveStrand' ? moveEdit.dyMm : 0,
+                            dzMm: value
+                          })
+                        }
+                      />
+                    </label>
                   </div>
-                  <div className="row">
-                    <label>Pull at</label>
-                    <input
-                      className="mono"
-                      type="number"
-                      step={0.05}
-                      min={0}
-                      max={1}
-                      data-testid="weave-strand-pull-t"
-                      value={pullEdit && pullEdit.kind === 'pullStrand' ? Number(pullEdit.t.toFixed(3)) : 0.5}
-                      onChange={(e) =>
-                        editStrand({
-                          kind: 'pullStrand',
-                          strandKey: selectedStrand.key,
-                          t: Number(e.target.value),
-                          dxMm: pullEdit && pullEdit.kind === 'pullStrand' ? pullEdit.dxMm : 0,
-                          dyMm: pullEdit && pullEdit.kind === 'pullStrand' ? pullEdit.dyMm : 0,
-                          dzMm: pullEdit && pullEdit.kind === 'pullStrand' ? pullEdit.dzMm : 0,
-                          falloffMm: pullEdit && pullEdit.kind === 'pullStrand' ? pullEdit.falloffMm : 6
-                        })
-                      }
-                      style={{ width: 72 }}
-                    />
-                    <label>Pull Z</label>
-                    <input
-                      className="mono"
-                      type="number"
-                      step={0.1}
-                      data-testid="weave-strand-pull-z"
-                      value={pullEdit && pullEdit.kind === 'pullStrand' ? Number(pullEdit.dzMm.toFixed(3)) : 0}
-                      onChange={(e) =>
-                        editStrand({
-                          kind: 'pullStrand',
-                          strandKey: selectedStrand.key,
-                          t: pullEdit && pullEdit.kind === 'pullStrand' ? pullEdit.t : 0.5,
-                          dxMm: pullEdit && pullEdit.kind === 'pullStrand' ? pullEdit.dxMm : 0,
-                          dyMm: pullEdit && pullEdit.kind === 'pullStrand' ? pullEdit.dyMm : 0,
-                          dzMm: Number(e.target.value),
-                          falloffMm: pullEdit && pullEdit.kind === 'pullStrand' ? pullEdit.falloffMm : 6
-                        })
-                      }
-                      style={{ width: 72 }}
-                    />
+                  <div className="weave-fields">
+                    <label className="weave-field">
+                      <span className="weave-field-label">Pull at</span>
+                      <AtomicNumberInput
+                        value={pullEdit && pullEdit.kind === 'pullStrand' ? Number(pullEdit.t.toFixed(3)) : 0.5}
+                        step={0.05}
+                        min={0}
+                        max={1}
+                        testId="weave-strand-pull-t"
+                        onCommit={(value) =>
+                          editStrand({
+                            kind: 'pullStrand',
+                            strandKey: selectedStrand.key,
+                            t: value,
+                            dxMm: pullEdit && pullEdit.kind === 'pullStrand' ? pullEdit.dxMm : 0,
+                            dyMm: pullEdit && pullEdit.kind === 'pullStrand' ? pullEdit.dyMm : 0,
+                            dzMm: pullEdit && pullEdit.kind === 'pullStrand' ? pullEdit.dzMm : 0,
+                            falloffMm: pullEdit && pullEdit.kind === 'pullStrand' ? pullEdit.falloffMm : 6
+                          })
+                        }
+                      />
+                    </label>
+                    <label className="weave-field">
+                      <span className="weave-field-label">Pull Z</span>
+                      <AtomicNumberInput
+                        value={pullEdit && pullEdit.kind === 'pullStrand' ? Number(pullEdit.dzMm.toFixed(3)) : 0}
+                        step={0.1}
+                        testId="weave-strand-pull-z"
+                        onCommit={(value) =>
+                          editStrand({
+                            kind: 'pullStrand',
+                            strandKey: selectedStrand.key,
+                            t: pullEdit && pullEdit.kind === 'pullStrand' ? pullEdit.t : 0.5,
+                            dxMm: pullEdit && pullEdit.kind === 'pullStrand' ? pullEdit.dxMm : 0,
+                            dyMm: pullEdit && pullEdit.kind === 'pullStrand' ? pullEdit.dyMm : 0,
+                            dzMm: value,
+                            falloffMm: pullEdit && pullEdit.kind === 'pullStrand' ? pullEdit.falloffMm : 6
+                          })
+                        }
+                      />
+                    </label>
                   </div>
-                  <div className="row">
+                  <div className="row weave-actions">
                     <button
-                      style={{ flex: 1 }}
+                      className="weave-action"
                       title="Undo every hand-made 3D edit of this wire"
                       onClick={() => {
                         if (!active) return;
@@ -1333,46 +1380,34 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
               </div>
               <div className="row">
                 <label>Width</label>
-                <input
-                  className="mono"
-                  type="number"
-                  step={0.5}
+                <AtomicNumberInput
                   value={activeRecipe.params.widthMm}
-                  onChange={(e) => applyToActive({ widthMm: Number(e.target.value) })}
-                  style={{ width: 72 }}
+                  step={0.5}
+                  onCommit={(value) => applyToActive({ widthMm: value })}
                 />
               </div>
               <div className="row">
                 <label>Height</label>
-                <input
-                  className="mono"
-                  type="number"
-                  step={0.5}
+                <AtomicNumberInput
                   value={activeRecipe.params.heightMm}
-                  onChange={(e) => applyToActive({ heightMm: Number(e.target.value) })}
-                  style={{ width: 72 }}
+                  step={0.5}
+                  onCommit={(value) => applyToActive({ heightMm: value })}
                 />
               </div>
               <div className="row">
                 <label>Base Ø</label>
-                <input
-                  className="mono"
-                  type="number"
-                  step={0.05}
+                <AtomicNumberInput
                   value={activeRecipe.params.baseWireMm}
-                  onChange={(e) => applyToActive({ baseWireMm: Number(e.target.value) })}
-                  style={{ width: 72 }}
+                  step={0.05}
+                  onCommit={(value) => applyToActive({ baseWireMm: value })}
                 />
               </div>
               <div className="row">
                 <label>Weave Ø</label>
-                <input
-                  className="mono"
-                  type="number"
-                  step={0.05}
+                <AtomicNumberInput
                   value={activeRecipe.params.weaveWireMm}
-                  onChange={(e) => applyToActive({ weaveWireMm: Number(e.target.value) })}
-                  style={{ width: 72 }}
+                  step={0.05}
+                  onCommit={(value) => applyToActive({ weaveWireMm: value })}
                 />
               </div>
             </>
@@ -1381,58 +1416,43 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
             <>
               <div className="row">
                 <label>Length</label>
-                <input
-                  className="mono"
-                  type="number"
-                  step={1}
+                <AtomicNumberInput
                   value={activeRecipe.params.lengthMm ?? CORD_DEFAULTS.lengthMm}
-                  onChange={(e) => applyToActive({ lengthMm: Number(e.target.value) })}
-                  style={{ width: 72 }}
+                  step={1}
+                  onCommit={(value) => applyToActive({ lengthMm: value })}
                 />
               </div>
               <div className="row">
                 <label>Strands</label>
-                <input
-                  className="mono"
-                  type="number"
+                <AtomicNumberInput
+                  value={activeRecipe.params.strandCount ?? CORD_DEFAULTS.strandCount}
                   step={1}
                   min={2}
-                  value={activeRecipe.params.strandCount ?? CORD_DEFAULTS.strandCount}
-                  onChange={(e) => applyToActive({ strandCount: Number(e.target.value) })}
-                  style={{ width: 72 }}
+                  onCommit={(value) => applyToActive({ strandCount: value })}
                 />
               </div>
               <div className="row">
                 <label>Strand Ø</label>
-                <input
-                  className="mono"
-                  type="number"
-                  step={0.05}
+                <AtomicNumberInput
                   value={activeRecipe.params.strandWireMm ?? CORD_DEFAULTS.strandWireMm}
-                  onChange={(e) => applyToActive({ strandWireMm: Number(e.target.value) })}
-                  style={{ width: 72 }}
+                  step={0.05}
+                  onCommit={(value) => applyToActive({ strandWireMm: value })}
                 />
               </div>
               <div className="row">
                 <label>Core Ø</label>
-                <input
-                  className="mono"
-                  type="number"
-                  step={0.05}
+                <AtomicNumberInput
                   value={activeRecipe.params.coreWireMm ?? 0}
-                  onChange={(e) => applyToActive({ coreWireMm: Number(e.target.value) })}
-                  style={{ width: 72 }}
+                  step={0.05}
+                  onCommit={(value) => applyToActive({ coreWireMm: value })}
                 />
               </div>
               <div className="row">
                 <label>Lay length</label>
-                <input
-                  className="mono"
-                  type="number"
-                  step={0.5}
+                <AtomicNumberInput
                   value={activeRecipe.params.layLengthMm ?? CORD_DEFAULTS.layLengthMm}
-                  onChange={(e) => applyToActive({ layLengthMm: Number(e.target.value) })}
-                  style={{ width: 72 }}
+                  step={0.5}
+                  onCommit={(value) => applyToActive({ layLengthMm: value })}
                 />
               </div>
               <div className="row">
@@ -1451,46 +1471,34 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
             <>
               <div className="row">
                 <label>Base wires</label>
-                <input
-                  className="mono"
-                  type="number"
+                <AtomicNumberInput
+                  value={activeRecipe.params.endCount}
                   step={1}
                   min={1}
-                  data-testid="weave-shape-base-wires"
-                  value={activeRecipe.params.endCount}
-                  onChange={(e) => applyToActive({ endCount: Number(e.target.value) })}
-                  style={{ width: 72 }}
+                  testId="weave-shape-base-wires"
+                  onCommit={(value) => applyToActive({ endCount: value })}
                 />
                 <label>Stations</label>
-                <input
-                  className="mono"
-                  type="number"
+                <AtomicNumberInput
+                  value={activeRecipe.params.pickCount}
                   step={1}
                   min={1}
-                  data-testid="weave-shape-stations"
-                  value={activeRecipe.params.pickCount}
-                  onChange={(e) => applyToActive({ pickCount: Number(e.target.value) })}
-                  style={{ width: 72 }}
+                  testId="weave-shape-stations"
+                  onCommit={(value) => applyToActive({ pickCount: value })}
                 />
               </div>
               <div className="row">
                 <label>Base Ø</label>
-                <input
-                  className="mono"
-                  type="number"
-                  step={0.05}
+                <AtomicNumberInput
                   value={activeRecipe.params.baseWireMm}
-                  onChange={(e) => applyToActive({ baseWireMm: Number(e.target.value) })}
-                  style={{ width: 72 }}
+                  step={0.05}
+                  onCommit={(value) => applyToActive({ baseWireMm: value })}
                 />
                 <label>Weave Ø</label>
-                <input
-                  className="mono"
-                  type="number"
-                  step={0.05}
+                <AtomicNumberInput
                   value={activeRecipe.params.weaveWireMm}
-                  onChange={(e) => applyToActive({ weaveWireMm: Number(e.target.value) })}
-                  style={{ width: 72 }}
+                  step={0.05}
+                  onCommit={(value) => applyToActive({ weaveWireMm: value })}
                 />
               </div>
               <div className="row">
@@ -1508,99 +1516,96 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
               </div>
               <div className="row">
                 <label>Stack pitch</label>
-                <input
-                  className="mono"
-                  type="number"
+                <AtomicNumberInput
+                  value={activeRecipe.params.stackPitchMm ?? defaultStackPitch}
                   step={0.1}
                   min={0}
-                  data-testid="weave-shape-stack-pitch"
-                  value={activeRecipe.params.stackPitchMm ?? defaultStackPitch}
-                  onChange={(e) => applyToActive({ stackPitchMm: Number(e.target.value) })}
-                  style={{ width: 72 }}
+                  testId="weave-shape-stack-pitch"
+                  onCommit={(value) => applyToActive({ stackPitchMm: value })}
                 />
                 <label>Nest step</label>
-                <input
-                  className="mono"
-                  type="number"
+                <AtomicNumberInput
+                  value={activeRecipe.params.nestStepMm ?? defaultStackPitch}
                   step={0.1}
                   min={0}
-                  value={activeRecipe.params.nestStepMm ?? defaultStackPitch}
-                  onChange={(e) => applyToActive({ nestStepMm: Number(e.target.value) })}
-                  style={{ width: 72 }}
+                  onCommit={(value) => applyToActive({ nestStepMm: value })}
                 />
               </div>
               <label className="row">
-                <label>Follow the sketch</label>
+                <span className="weave-field-label">Follow the sketch</span>
                 <input
                   type="checkbox"
                   checked={activeRecipe.params.followSketch ?? false}
                   onChange={(e) => applyToActive({ followSketch: e.target.checked })}
                 />
-                <span style={{ color: 'var(--muted)' }}>re-read the shape when it is rebuilt</span>
+                <span className="muted">re-read the shape when it is rebuilt</span>
               </label>
-              <h3 style={{ marginTop: 10 }}>Base wires</h3>
-              <div className="row">
-                <label>at</label>
-                <input
-                  className="mono"
-                  type="number"
-                  step={0.05}
-                  min={0}
-                  max={1}
-                  value={shapeTool.at}
-                  onChange={(e) => setShapeTool({ ...shapeTool, at: Number(e.target.value) })}
-                  style={{ width: 58 }}
-                />
-                <label>loop ⌀</label>
-                <input
-                  className="mono"
-                  type="number"
-                  step={0.1}
-                  min={0.2}
-                  value={shapeTool.radiusMm}
-                  onChange={(e) => setShapeTool({ ...shapeTool, radiusMm: Number(e.target.value) })}
-                  style={{ width: 58 }}
-                />
-                <label>wave</label>
-                <input
-                  className="mono"
-                  type="number"
-                  step={0.1}
-                  value={shapeTool.amplitudeMm}
-                  onChange={(e) => setShapeTool({ ...shapeTool, amplitudeMm: Number(e.target.value) })}
-                  style={{ width: 58 }}
-                />
+              <h3 className="weave-section-title">Base wires</h3>
+              <div className="weave-fields">
+                <label className="weave-field">
+                  <span className="weave-field-label">at</span>
+                  <input
+                    className="mono weave-number weave-number--compact"
+                    type="number"
+                    step={0.05}
+                    min={0}
+                    max={1}
+                    value={shapeTool.at}
+                    onChange={(e) => setShapeTool({ ...shapeTool, at: Number(e.target.value) })}
+                  />
+                </label>
+                <label className="weave-field">
+                  <span className="weave-field-label">loop ⌀</span>
+                  <input
+                    className="mono weave-number weave-number--compact"
+                    type="number"
+                    step={0.1}
+                    min={0.2}
+                    value={shapeTool.radiusMm}
+                    onChange={(e) => setShapeTool({ ...shapeTool, radiusMm: Number(e.target.value) })}
+                  />
+                </label>
+                <label className="weave-field">
+                  <span className="weave-field-label">wave</span>
+                  <input
+                    className="mono weave-number weave-number--compact"
+                    type="number"
+                    step={0.1}
+                    value={shapeTool.amplitudeMm}
+                    onChange={(e) => setShapeTool({ ...shapeTool, amplitudeMm: Number(e.target.value) })}
+                  />
+                </label>
               </div>
               {baseStrands.map((strand) => {
                 const op = wireShapeOps.find((existing) => existing.end === strand.index);
                 return (
                   <div
+                    className="weave-list-item"
                     key={strand.id}
-                    style={{ borderTop: '1px solid var(--line)', marginTop: 4, paddingTop: 4 }}
                   >
                     <div className="row">
                       <span>base wire {strand.index + 1}</span>
-                      <span className="mono" style={{ marginLeft: 'auto' }}>
+                      <span className="mono weave-value">
                         {strand.lengthMm.toFixed(1)} mm
                       </span>
                     </div>
-                    <div className="row">
+                    <div className="row weave-actions">
                       <button
-                        style={{ flex: 1 }}
+                        className="weave-action"
                         title="Put a loop into this wire"
                         onClick={() => shapeWire(strand.index, 'loop')}
                       >
                         loop
                       </button>
                       <button
-                        style={{ flex: 1 }}
+                        className="weave-action"
                         title="Ripple a stretch of this wire"
                         onClick={() => shapeWire(strand.index, 'wave')}
                       >
                         wave
                       </button>
                       <button
-                        style={{ flex: 1 }}
+                        className="weave-action"
                         disabled={ctx.selectedIds.length === 0}
                         title="Bend this wire into the curve you drew on the canvas"
                         onClick={() => replaceWire(strand.index)}
@@ -1617,7 +1622,7 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
                       )}
                     </div>
                     {op && (
-                      <div style={{ color: 'var(--muted)', fontSize: 10 }}>
+                      <div className="weave-note weave-note--small">
                         {op.kind === 'loop'
                           ? `a loop of ${op.radiusMm.toFixed(1)} mm at ${op.t.toFixed(2)} along the wire`
                           : `a wave of ${op.amplitudeMm.toFixed(1)} mm at ${op.t.toFixed(2)} along the wire`}
@@ -1632,47 +1637,35 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
             <>
               <div className="row">
                 <label>Core Ø</label>
-                <input
-                  className="mono"
-                  type="number"
-                  step={0.05}
+                <AtomicNumberInput
                   value={activeRecipe.params.coreWireMm ?? WHIP_DEFAULTS.coreWireMm}
-                  onChange={(e) => applyToActive({ coreWireMm: Number(e.target.value) })}
-                  style={{ width: 72 }}
+                  step={0.05}
+                  onCommit={(value) => applyToActive({ coreWireMm: value })}
                 />
               </div>
               <div className="row">
                 <label>Whip Ø</label>
-                <input
-                  className="mono"
-                  type="number"
-                  step={0.05}
+                <AtomicNumberInput
                   value={activeRecipe.params.whipWireMm ?? WHIP_DEFAULTS.whipWireMm}
-                  onChange={(e) => applyToActive({ whipWireMm: Number(e.target.value) })}
-                  style={{ width: 72 }}
+                  step={0.05}
+                  onCommit={(value) => applyToActive({ whipWireMm: value })}
                 />
               </div>
               <div className="row">
                 <label>Pitch</label>
-                <input
-                  className="mono"
-                  type="number"
-                  step={0.05}
+                <AtomicNumberInput
                   value={activeRecipe.params.pitchMm ?? WHIP_DEFAULTS.pitchMm}
-                  onChange={(e) => applyToActive({ pitchMm: Number(e.target.value) })}
-                  style={{ width: 72 }}
+                  step={0.05}
+                  onCommit={(value) => applyToActive({ pitchMm: value })}
                 />
               </div>
               <div className="row">
                 <label>Turns</label>
-                <input
-                  className="mono"
-                  type="number"
+                <AtomicNumberInput
+                  value={activeRecipe.params.turns ?? WHIP_DEFAULTS.turns}
                   step={1}
                   min={0}
-                  value={activeRecipe.params.turns ?? WHIP_DEFAULTS.turns}
-                  onChange={(e) => applyToActive({ turns: Number(e.target.value) })}
-                  style={{ width: 72 }}
+                  onCommit={(value) => applyToActive({ turns: value })}
                 />
               </div>
             </>
@@ -1682,10 +1675,10 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
           <WeavePlanPreview solved={activeSolved.weave} />
           {activeTechnique === 'weave' && (
             <>
-              <h3 style={{ marginTop: 10 }}>Rows and columns</h3>
-          <div className="row">
+              <h3 className="weave-section-title">Rows and columns</h3>
+          <div className="row weave-actions">
             <button
-              style={{ flex: 1 }}
+              className="weave-action"
               title="Add one more pick at the end"
               onClick={() => {
                 const rows = activeSolved.matrix.rows;
@@ -1703,7 +1696,7 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
               + pick
             </button>
             <button
-              style={{ flex: 1 }}
+              className="weave-action"
               title="Add one more base wire at the end"
               onClick={() => {
                 const rows = activeSolved.matrix.rows;
@@ -1720,9 +1713,9 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
               + base wire
             </button>
           </div>
-          <div className="row">
+          <div className="row weave-actions">
             <button
-              style={{ flex: 1 }}
+              className="weave-action"
               title="Remove the last pick"
               onClick={() =>
                 dispatchCommand({
@@ -1737,7 +1730,7 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
               − pick
             </button>
             <button
-              style={{ flex: 1 }}
+              className="weave-action"
               title="Remove the last base wire"
               onClick={() =>
                 dispatchCommand({
@@ -1754,9 +1747,9 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
           </div>
             </>
           )}
-          <div className="row">
+          <div className="row weave-actions">
             <button
-              style={{ flex: 1 }}
+              className="weave-action"
               title="Add the selected drawn curves as wires on top of the weave"
               disabled={ctx.selectedIds.length === 0}
               onClick={() => {
@@ -1806,18 +1799,20 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
               Add drawn wires ({ctx.selectedIds.length})
             </button>
           </div>
+          </div>
 
-          <h3 style={{ marginTop: 10 }}>Physical test</h3>
+          <div className="weave-subsection weave-subsection--physical-test">
+          <h3 className="weave-section-title">Physical test</h3>
           {verification && (
             <div className="row">
               <span>Status</span>
-              <span style={{ marginLeft: 'auto', color: verification.verified ? '#8bf0b0' : 'var(--muted)' }}>
+              <span className={`weave-value ${verification.verified ? 'weave-status--success' : 'muted'}`}>
                 {verification.verified ? 'verified on the bench' : 'predictions only'}
               </span>
             </div>
           )}
           {verification && !verification.verified && (
-            <div style={{ color: 'var(--muted)', fontSize: 11, marginBottom: 4 }}>{verification.reason}</div>
+            <div className="weave-note">{verification.reason}</div>
           )}
           <div className="row">
             <label>Wire batch</label>
@@ -1856,19 +1851,19 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
             </select>
           </div>
           {measurementDef && (
-            <div style={{ color: 'var(--muted)', fontSize: 11, marginBottom: 4 }}>{measurementDef.how}</div>
+            <div className="weave-note">{measurementDef.how}</div>
           )}
           {predicted && (
             <div className="row">
               <span>Predicted</span>
-              <span className="mono" style={{ marginLeft: 'auto' }}>
+              <span className="mono weave-value">
                 {predicted.value.toFixed(2)} mm
               </span>
             </div>
           )}
           <div className="row">
             <button
-              style={{ width: '100%' }}
+              className="wide-action"
               disabled={!active.materialBatchId}
               title={
                 active.materialBatchId
@@ -1886,21 +1881,21 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
             );
             const def = specimen.quantity ? WEAVE_MEASUREMENTS.find((entry) => entry.kind === specimen.quantity) : undefined;
             return (
-              <div key={specimen.id} style={{ borderTop: '1px solid var(--line)', marginTop: 6, paddingTop: 6 }}>
+              <div key={specimen.id} className="weave-list-item">
                 <div>{def?.label ?? specimen.description}</div>
                 <div className="row">
-                  <span style={{ color: 'var(--muted)' }}>expected</span>
-                  <span className="mono" style={{ marginLeft: 'auto' }}>
+                  <span className="muted">expected</span>
+                  <span className="mono weave-value">
                     {specimen.expected ? `${specimen.expected.value.toFixed(2)} mm` : '—'}
                   </span>
                 </div>
                 {results.map((result) => (
                   <div className="row" key={result.id}>
-                    <span style={{ color: 'var(--muted)' }}>measured</span>
-                    <span className="mono" style={{ marginLeft: 'auto' }}>
+                    <span className="muted">measured</span>
+                    <span className="mono weave-value">
                       {result.measuredValue.toFixed(2)} mm{' '}
                       {result.accepted ? (
-                        <span style={{ color: '#8bf0b0' }}>accepted</span>
+                        <span className="weave-status--success">accepted</span>
                       ) : (
                         <span className="warn">
                           {result.error !== undefined ? `off by ${result.error.toFixed(2)} mm` : 'not accepted'}
@@ -1911,24 +1906,23 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
                 ))}
                 <div className="row">
                   <input
-                    className="mono"
+                    className="mono weave-number weave-number--wide"
                     type="number"
                     step={0.05}
                     placeholder="measured mm"
                     value={measured[specimen.id] ?? ''}
                     onChange={(e) => setMeasured({ ...measured, [specimen.id]: e.target.value })}
-                    style={{ width: 90 }}
                   />
-                  <button style={{ marginLeft: 6 }} onClick={() => recordResult(specimen.id)}>
+                  <button className="weave-inline-action" onClick={() => recordResult(specimen.id)}>
                     Record
                   </button>
                 </div>
               </div>
             );
           })}
-          <div className="row" style={{ marginTop: 6 }}>
+          <div className="row weave-actions weave-actions--spaced">
             <button
-              style={{ width: '100%' }}
+              className="wide-action"
               disabled={!acceptedResult}
               title={
                 acceptedResult
@@ -1940,36 +1934,40 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
               Mark as ManufacturingValidated
             </button>
           </div>
+          </div>
 
-          <h3 style={{ marginTop: 10 }}>Cut list</h3>
+          <div className="weave-subsection weave-subsection--output">
+          <h3 className="weave-section-title">Cut list</h3>
           {weaveCutList(activeSolved.weave).map((entry) => (
             <div className="row" key={entry.id}>
               <span>{entry.count}×</span>
               <span className="mono">Ø{entry.wireDiameterMm}</span>
-              <span className="mono" style={{ marginLeft: 'auto' }}>
+              <span className="mono weave-value">
                 {entry.lengthMm.toFixed(1)} mm
                 {entry.lengthMm - entry.minLengthMm > 0.05 ? ` (${entry.minLengthMm.toFixed(1)}–${entry.lengthMm.toFixed(1)})` : ''}
               </span>
             </div>
           ))}
 
-          <h3 style={{ marginTop: 10 }}>Assembly</h3>
-          <ol style={{ paddingLeft: 16, margin: 0 }}>
+          <h3 className="weave-section-title">Assembly</h3>
+          <ol className="weave-assembly">
             {weaveAssemblySteps(activeSolved.weave).map((step) => (
-              <li key={step.step} style={{ marginBottom: 4 }}>
+              <li key={step.step} className="weave-assembly-step">
                 <strong>{step.title}.</strong> {step.detail}
                 {step.warning && <div className="warn">{step.warning}</div>}
               </li>
             ))}
           </ol>
+          </div>
 
-          <h3 style={{ marginTop: 10 }}>Checks</h3>
+          <div className="weave-subsection weave-subsection--checks">
+          <h3 className="weave-section-title">Checks</h3>
           <DiagnosticList diagnostics={activeSolved.diagnostics} />
 
-          <div className="row" style={{ marginTop: 8 }}>
+          <div className="row weave-actions weave-actions--spaced">
             {hasHandEdits(active.overrides) && (
               <button
-                style={{ width: '100%' }}
+                className="wide-action"
                 title="Throw away the hand-made edits and go back to the parametric recipe"
                 onClick={() =>
                   dispatchCommand({
@@ -1985,7 +1983,7 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
               </button>
             )}
             <button
-              style={{ width: '100%' }}
+              className="wide-action"
               onClick={() =>
                 dispatchCommand({
                   type: 'weave.remove',
@@ -1997,6 +1995,7 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
             >
               Remove weave
             </button>
+          </div>
           </div>
         </div>
       )}

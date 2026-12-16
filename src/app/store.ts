@@ -5,6 +5,7 @@ import type { Command, CommandEnvelope } from '../document/commands';
 import type { ObjectId } from '../domain/ids';
 import { AutosaveController } from '../document/autosave';
 import { parseCommandLine, withProject } from './commandLine';
+import { commandStatus } from './actionPresentation';
 import { logger } from '../platform/logging';
 import { jobManager, type Job } from '../platform/jobs';
 import { DEFAULT_VIEW, clampView, fitView, panByPx, zoomCenter, type CanvasSize, type ViewTransform } from './canvas/viewTransform';
@@ -19,6 +20,21 @@ const storage = window.localStorage;
 const autosave = new AutosaveController(storage);
 
 export type ToolId = 'select' | 'pan' | 'pen' | 'stroke' | 'knife' | 'shape';
+
+export interface WeaveSketchEditContext {
+  kind: 'sketch';
+  weaveId: ObjectId;
+  sketchId: ObjectId;
+  /** Undefined for the master, otherwise the stable base recipe key. */
+  baseKey?: string;
+}
+
+interface WeaveEditReturnState {
+  activeSketchId?: ObjectId;
+  selectedCurveIds: ObjectId[];
+  viewMode: '2d' | '3d';
+  tool: ToolId;
+}
 
 export interface AppState {
   base: Project;
@@ -79,6 +95,11 @@ export interface AppState {
   selectedWeaveId: ObjectId | null;
   /** The strand picked inside the contents of a weave. */
   selectedStrandId: ObjectId | null;
+  /** Isolated 2D master/base sketch editing inside a woven smart object. */
+  weaveSketchEdit: WeaveSketchEditContext | null;
+  weaveEditReturn: WeaveEditReturnState | null;
+  openWeaveSketch: (weaveId: ObjectId, sketchId: ObjectId, baseKey?: string) => void;
+  closeWeaveSketch: () => void;
   /** Move or turn the instance gizmo. */
   gizmoMode: 'translate' | 'rotate';
   openWeaveContents: (weaveId: ObjectId) => void;
@@ -122,11 +143,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   weaveContentsId: null,
   selectedWeaveId: null,
   selectedStrandId: null,
+  weaveSketchEdit: null,
+  weaveEditReturn: null,
   gizmoMode: 'translate',
   dispatchCommand: (command) => {
     try {
       const doc = dispatch(get().doc, command);
-      const patch: Partial<AppState> = { doc, future: [], status: `OK: ${command.type}` };
+      const patch: Partial<AppState> = { doc, future: [], status: commandStatus(command, true) };
       if (command.type === 'sketch.add' || command.type === 'svg.import') patch.activeSketchId = doc.project.objectIds[doc.project.objectIds.length - 1];
       set(patch);
       autosave.schedule(doc);
@@ -134,7 +157,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       return true;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      set({ status: `Error: ${message}` });
+      set({ status: commandStatus(command, false, message) });
       logger.error('command rejected', { type: command.type, message });
       return false;
     }
@@ -207,8 +230,34 @@ export const useAppStore = create<AppState>((set, get) => ({
   clearSelection: () => set({ selectedCurveIds: [] }),
   setViewMode: (viewMode) => set({ viewMode }),
   openWeaveContents: (weaveId) =>
-    set({ weaveContentsId: weaveId, selectedWeaveId: weaveId, selectedStrandId: null, viewMode: '3d' }),
+    set({ weaveContentsId: weaveId, weaveSketchEdit: null, weaveEditReturn: null, selectedWeaveId: weaveId, selectedStrandId: null, viewMode: '3d' }),
   closeWeaveContents: () => set({ weaveContentsId: null, selectedStrandId: null }),
+  openWeaveSketch: (weaveId, sketchId, baseKey) =>
+    set((state) => ({
+      weaveSketchEdit: { kind: 'sketch', weaveId, sketchId, ...(baseKey ? { baseKey } : {}) },
+      weaveEditReturn: {
+        activeSketchId: state.activeSketchId,
+        selectedCurveIds: state.selectedCurveIds,
+        viewMode: state.viewMode,
+        tool: state.tool
+      },
+      weaveContentsId: null,
+      selectedWeaveId: weaveId,
+      selectedStrandId: null,
+      selectedCurveIds: [],
+      activeSketchId: sketchId,
+      viewMode: '2d',
+      tool: 'select'
+    })),
+  closeWeaveSketch: () =>
+    set((state) => ({
+      weaveSketchEdit: null,
+      weaveEditReturn: null,
+      activeSketchId: state.weaveEditReturn?.activeSketchId,
+      selectedCurveIds: state.weaveEditReturn?.selectedCurveIds ?? [],
+      viewMode: state.weaveEditReturn?.viewMode ?? '2d',
+      tool: state.weaveEditReturn?.tool ?? 'select'
+    })),
   setSelectedWeave: (selectedWeaveId) => set({ selectedWeaveId }),
   setSelectedStrand: (selectedStrandId) => set({ selectedStrandId }),
   setGizmoMode: (gizmoMode) => set({ gizmoMode }),

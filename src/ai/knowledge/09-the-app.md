@@ -37,17 +37,19 @@ map disagree, the app wins and the map is wrong.
   length.
 - **The assistant** — the chat with the bench assistant.
 
-## The command bar
+## The task menus
 
-The fastest way to do anything: type a verb, press Run. The assistant uses the
-same verbs, so everything it can do, the maker can type.
+- **File** — new or imported projects, project settings and project JSON.
+- **Edit** — undo, redo, cut, copy, paste, duplicate, select all and delete.
+- **Create** — sketches, exact geometry, products, components, strands and jigs.
+- **Bench** — material, calibration, fixture, measurement, specimen, result and
+  release workflows.
+- **Export** — SVG, jig sheet, cut list, checklist, CSV, STL, DXF and STEP.
 
 ## The toolbar
 
-New, Undo, Redo, Save, Export JSON, Export SVG 1:1, Export jig sheet, Export
-cut list, Export checklist, Export peg CSV, Export weave cut list, Export STL,
-Export DXF, Export STEP AP242, and the product generators (Ring, Pendant, Cuff,
-Weave).
+Save, assistant, guide, the canvas tools and the 2D/3D view controls are
+available beside the menus.
 
 ## The guide
 

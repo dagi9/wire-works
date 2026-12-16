@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { beforeEach, describe, expect, it } from 'vitest';
 import React from 'react';
 import { AssistantPanel } from '../src/app/AssistantPanel';
+import { sanitizeAssistantText } from '../src/app/assistantText';
 import { assistantPanel, renderAssistantPanel } from '../src/app/panels/assistantPanel';
 import { panelsFor, registerPanel } from '../src/app/panels/registry';
 import { useAssistantStore } from '../src/app/assistantStore';
@@ -76,13 +77,101 @@ describe('E29 — the assistant panel', () => {
     expect(renderAssistantPanel({} as never)).toBeTruthy();
   });
 
+  it('rewrites raw command grammar in assistant prose', () => {
+    const sanitized = sanitizeAssistantText(
+      'Run: sketch Earring.\nUse `circle 0 0 12`.\ncurve split crv_1 0.25.\nlist_commands'
+    );
+    expect(sanitized).not.toMatch(/sketch Earring|circle 0 0 12|curve split crv_1|list_commands/i);
+    expect(sanitized).toContain('Create a sketch');
+    expect(sanitized).toContain('Split a wire path');
+    expect(sanitized).toContain('the available app actions');
+  });
+
+  it('does not render raw command grammar from an assistant answer', () => {
+    act(() => {
+      useAssistantStore.setState({
+        messages: [
+          {
+            id: 'msg_unsafe',
+            role: 'assistant',
+            text: 'Run: sketch Earring. Use `circle 0 0 12` to make it.',
+            commands: []
+          }
+        ]
+      });
+    });
+    render(<AssistantPanel />);
+    expect(screen.queryByText(/sketch Earring|circle 0 0 12/i)).toBeNull();
+    expect(screen.getByText(/Create a sketch/i)).toBeTruthy();
+  });
+
+  it('renders quoted canonical commands as readable actions', () => {
+    act(() => {
+      useAssistantStore.setState({
+        messages: [
+          {
+            id: 'msg_quoted',
+            role: 'assistant',
+            text: 'strand "Main strand"\nsketch "Earring"',
+            commands: []
+          }
+        ]
+      });
+    });
+    const { container } = render(<AssistantPanel />);
+    const message = container.querySelector('.assistant-message-text')?.textContent ?? '';
+    expect(message).toBe('Create a strand — Main strand\nCreate a sketch — Earring');
+    expect(message).not.toMatch(/strand "Main strand"|sketch "Earring"/);
+  });
+
+  it('preserves benign domain wording verbatim', () => {
+    const text = [
+      'The material batch is ready for the ring.',
+      'Add a calibration set and a fixture before the specimen.',
+      'The jig is ready.',
+      'The recipe is ready.'
+    ].join('\n');
+    act(() => {
+      useAssistantStore.setState({
+        messages: [
+          {
+            id: 'msg_benign',
+            role: 'assistant',
+            text,
+            commands: []
+          }
+        ]
+      });
+    });
+    const { container } = render(<AssistantPanel />);
+    expect(container.querySelector('.assistant-message-text')?.textContent).toBe(text);
+  });
+
+  it('does not rewrite a command-like noun inside a sentence', () => {
+    const text = 'The material batch is ready for the ring.';
+    act(() => {
+      useAssistantStore.setState({
+        messages: [
+          {
+            id: 'msg_mid_sentence',
+            role: 'assistant',
+            text,
+            commands: []
+          }
+        ]
+      });
+    });
+    const { container } = render(<AssistantPanel />);
+    expect(container.querySelector('.assistant-message-text')?.textContent).toBe(text);
+  });
+
   it('shows the composer and the settings', () => {
     render(<AssistantPanel />);
     expect(screen.getByLabelText('Message the assistant')).toBeTruthy();
     fireEvent.click(screen.getByLabelText('Assistant settings'));
     expect(screen.getByLabelText('NVIDIA API key')).toBeTruthy();
     expect(screen.getByLabelText('Model')).toBeTruthy();
-    expect(screen.getByLabelText('Ask before every command')).toBeTruthy();
+    expect(screen.getByLabelText('Ask before every action')).toBeTruthy();
   });
 
   it('never changes the document by itself', () => {
@@ -102,15 +191,20 @@ describe('E29 — the assistant panel', () => {
     await waitFor(() => expect(screen.getByLabelText('Action waiting for approval')).toBeTruthy());
     // Nothing ran yet: the maker is in charge.
     expect(useAppStore.getState().doc.commands.length).toBe(before);
+    expect(screen.queryByText(/sketch Earring/)).toBeNull();
+    expect(screen.getByText('Create a sketch')).toBeTruthy();
+    expect(screen.getByText('Earring')).toBeTruthy();
 
     await act(async () => {
-      fireEvent.click(screen.getByLabelText('Run this command'));
+      fireEvent.click(screen.getByLabelText('Approve action'));
     });
 
     await waitFor(() => expect(useAppStore.getState().doc.commands.length).toBe(before + 1));
     const commands = useAppStore.getState().doc.commands;
     expect(commands[commands.length - 1].command.type).toBe('sketch.add');
     await waitFor(() => expect(screen.getByText('It is done.')).toBeTruthy());
+    expect(screen.queryByText(/sketch Earring/)).toBeNull();
+    expect(screen.getByText('Create a sketch')).toBeTruthy();
   });
 
   it('does not run the command when the maker dismisses it', async () => {
@@ -123,7 +217,7 @@ describe('E29 — the assistant panel', () => {
 
     await waitFor(() => expect(screen.getByLabelText('Action waiting for approval')).toBeTruthy());
     await act(async () => {
-      fireEvent.click(screen.getByLabelText('Dismiss this command'));
+      fireEvent.click(screen.getByLabelText('Dismiss action'));
     });
 
     await waitFor(() => expect(useAssistantStore.getState().approval).toBeNull());
@@ -136,6 +230,28 @@ describe('E29 — the assistant panel', () => {
     expect(screen.getByRole('dialog', { name: 'Bench assistant' })).toBeTruthy();
     fireEvent.click(screen.getByLabelText('Close the wide assistant'));
     expect(screen.queryByRole('dialog', { name: 'Bench assistant' })).toBeNull();
+  });
+
+  it('traps focus in the wide overlay and restores it to the opener', async () => {
+    render(<AssistantPanel />);
+    const opener = screen.getByLabelText('Open the assistant wide');
+    opener.focus();
+    fireEvent.click(opener);
+
+    const dialog = screen.getByRole('dialog', { name: 'Bench assistant' });
+    const close = screen.getByLabelText('Close the wide assistant');
+    expect(document.activeElement).toBe(close);
+
+    const outside = document.createElement('button');
+    document.body.appendChild(outside);
+    outside.focus();
+    fireEvent.keyDown(outside, { key: 'Tab' });
+    expect(document.activeElement).toBe(close);
+    outside.remove();
+
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Bench assistant' })).toBeNull());
+    expect(document.activeElement).toBe(opener);
   });
 
   it('reports a failed call instead of pretending', async () => {

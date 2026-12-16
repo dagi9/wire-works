@@ -41,6 +41,30 @@ interface TubeMesh {
   selected: boolean;
 }
 
+interface ViewportThemeColors {
+  canvas: string;
+  gridMajor: string;
+  gridMinor: string;
+  selection: string;
+  resin: string;
+  brass: string;
+  silver: string;
+}
+
+function viewportThemeColors(): ViewportThemeColors {
+  const styles = typeof window === 'undefined' ? null : window.getComputedStyle(document.documentElement);
+  const read = (name: string) => styles?.getPropertyValue(name).trim() ?? '';
+  return {
+    canvas: read('--color-canvas'),
+    gridMajor: read('--color-grid-major'),
+    gridMinor: read('--color-grid-minor'),
+    selection: read('--color-selection'),
+    resin: read('--color-material-resin'),
+    brass: read('--color-material-brass'),
+    silver: read('--color-material-silver')
+  };
+}
+
 interface WeaveTubeMesh {
   id: string;
   weaveId: string;
@@ -179,7 +203,7 @@ function StrandHandles({
             }}
           >
             <sphereGeometry args={[Math.max(0.35, strand.wireDiameterMm), 12, 12]} />
-            <meshBasicMaterial color="#ffd166" />
+            <meshBasicMaterial color={viewportThemeColors().selection} />
           </mesh>
         );
       })}
@@ -270,6 +294,7 @@ export function Viewport3D({
 
   const hasSelection = selectedCurveId !== undefined;
   const contentsTarget = contents ? contents.pivot : undefined;
+  const themeColors = useMemo(viewportThemeColors, []);
 
   return (
     <Canvas
@@ -281,11 +306,11 @@ export function Viewport3D({
         onMissSelection?.();
       }}
     >
-      <color attach="background" args={['#0c0e12']} />
+      <color attach="background" args={[themeColors.canvas]} />
       <ambientLight intensity={0.75} />
       <directionalLight position={[size, size, size]} intensity={1.4} />
       {/* construction plane: XY, z = 0 mm */}
-      <gridHelper args={[size * 2, Math.max(10, Math.round(size / 10)), '#2a3b46', '#1f232b']} rotation={[Math.PI / 2, 0, 0]} position={[0, 0, -0.01]} />
+      <gridHelper args={[size * 2, Math.max(10, Math.round(size / 10)), themeColors.gridMajor, themeColors.gridMinor]} rotation={[Math.PI / 2, 0, 0]} position={[0, 0, -0.01]} />
       <CameraRig preset={viewPreset} distance={size * 1.6} target={contentsTarget} />
       {meshes.map((mesh) => (
         <mesh
@@ -298,10 +323,11 @@ export function Viewport3D({
           }}
         >
           <meshStandardMaterial
-            color={mesh.selected ? '#ffd166' : '#35c4dc'}
+            color={mesh.selected ? themeColors.selection : themeColors.resin}
             metalness={0.75}
             roughness={0.28}
-            emissive={mesh.selected ? '#3a2f10' : '#06222a'}
+            emissive={mesh.selected ? themeColors.selection : themeColors.resin}
+            emissiveIntensity={mesh.selected ? 0.18 : 0.04}
             transparent={hasSelection && !mesh.selected}
             opacity={hasSelection && !mesh.selected ? 0.35 : 1}
           />
@@ -359,6 +385,7 @@ function WeaveGroup({
 }) {
   const group = useRef<THREE.Group>(null);
   const strandMesh = useRef<THREE.Mesh>(null);
+  const themeColors = useMemo(viewportThemeColors, []);
   const selectedStrand = meshes.find((mesh) => mesh.id === selectedStrandId) ?? null;
   const selectedStrandRecord = weave.strands.find((strand) => strand.id === selectedStrandId) ?? null;
   // The live transform of the panel while the gizmo is dragged.
@@ -397,10 +424,11 @@ function WeaveGroup({
             }}
           >
             <meshStandardMaterial
-              color={mesh.selected ? '#ffd166' : mesh.role === 'base' ? '#e8b04b' : '#b8c6d1'}
+              color={mesh.selected ? themeColors.selection : mesh.role === 'base' ? themeColors.brass : themeColors.silver}
               metalness={0.85}
               roughness={0.24}
-              emissive={mesh.selected ? '#3a2f10' : mesh.role === 'base' ? '#2a1d05' : '#101820'}
+              emissive={mesh.selected ? themeColors.selection : mesh.role === 'base' ? themeColors.brass : themeColors.silver}
+              emissiveIntensity={mesh.selected ? 0.18 : 0.04}
             />
           </mesh>
         ))}

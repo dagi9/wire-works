@@ -30,9 +30,8 @@
         border-radius: 18px;
         box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55);
       }
-      .wordmark { display: flex; align-items: baseline; gap: 9px; font-size: 22px; letter-spacing: 0.01em; }
-      .wordmark .first { color: var(--koko-pink); font-weight: 700; }
-      .wordmark .rest { color: var(--koko-text); font-weight: 600; }
+      .wordmark { display: flex; align-items: baseline; gap: 9px; color: var(--koko-pink); font-size: 22px; font-weight: 700; letter-spacing: 0.01em; }
+      .wordmark span { color: var(--koko-text); font-weight: 600; }
       .status-row { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
       .activity {
         width: 16px; height: 16px; border-radius: 50%;
@@ -43,7 +42,7 @@
       .status { color: var(--koko-muted); font-size: 12px; }
       .tag { color: var(--koko-muted); font-size: 10px; letter-spacing: 0.18em; text-transform: uppercase; margin-top: 4px; }
       @keyframes koko-spin { to { transform: rotate(360deg); } }
-      @media (prefers-reduced-motion: reduce) { .activity { animation-duration: 2.4s; } }
+      @media (prefers-reduced-motion: reduce) { .activity { animation: none; } }
     </style>
   </head>
   <body>

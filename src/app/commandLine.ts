@@ -10,6 +10,7 @@ import type { WeaveDraft } from '../features/weave/engine/draft/types';
 import type { ShapeOutline } from '../features/weave/engine/geometry/outline';
 import { circleOutline, outlineFromShape } from './shapeOutline';
 import { fitSpline } from './stroke/fitSpline';
+import { CURVE_SPLIT_POSITION_ERROR, DEFAULT_CURVE_SPLIT_T, isValidCurveSplitPosition } from '../geometry/curveEdit';
 
 export type ParseResult =
   | { ok: true; command: Omit<Command, 'projectId' | 'at'> }
@@ -43,10 +44,10 @@ export function parseCommandLine(input: string, now = new Date().toISOString()):
     };
   }
 
-  const curveSplitMatch = text.match(/^curve\s+split\s+(\S+)(?:\s+([\d.]+))?$/i);
+  const curveSplitMatch = text.match(/^curve\s+split\s+(\S+)(?:\s+(\S+))?$/i);
   if (curveSplitMatch) {
-    const t = curveSplitMatch[2] === undefined ? 0.5 : Number(curveSplitMatch[2]);
-    if (!Number.isFinite(t) || t <= 0 || t >= 1) return { ok: false, error: 'curve split t must be between 0 and 1 (exclusive)', at };
+    const t = curveSplitMatch[2] === undefined ? DEFAULT_CURVE_SPLIT_T : Number(curveSplitMatch[2]);
+    if (!isValidCurveSplitPosition(t)) return { ok: false, error: CURVE_SPLIT_POSITION_ERROR, at };
     return { ok: true, at, command: { type: 'curve.split', sketchId: ACTIVE, curveId: curveSplitMatch[1], t } as any };
   }
 

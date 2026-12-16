@@ -29,9 +29,9 @@ mistakes, how to get a clean result the first time, and how the app can help.
   inside of the corner needs a *larger* radius than the outside, because the
   wire is being stretched there.
 - **Fillets, not mitres.** Two paths that meet at a sharp angle should be
-  joined with `curve fillet` and a radius the wire can hold. The app widens the
-  offset of a frame until its corner radius keeps the working gap — do the same
-  by hand.
+  joined with the curve fillet action and a radius the wire can hold. The app
+  widens the offset of a frame until its corner radius keeps the working gap —
+  do the same by hand.
 - **Push the wire around the peg, never pull it.** Pulling thins the wire and
   puts a twist in it. Push with the flat-nose pliers, turn the work, let the
   wire wrap itself around the peg.

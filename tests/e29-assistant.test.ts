@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { knowledgeChunks, knowledgeDocuments, searchKnowledge } from '../src/ai/knowledge';
 import { buildSystemPrompt, initialMessages } from '../src/ai/prompt';
-import { ASSISTANT_TOOLS, COMMAND_REFERENCE, runAssistantTool } from '../src/ai/tools';
+import { ASSISTANT_TOOLS, runAssistantTool } from '../src/ai/tools';
 import { runAssistantTurn, DEFAULT_MAX_STEPS } from '../src/ai/agent';
 import { documentContext } from '../src/ai/context';
 import { normalizeAiSettings, DEFAULT_AI_SETTINGS, type AiMessage, type AiTransport } from '../src/ai/types';
@@ -32,6 +32,7 @@ const VERB_SAMPLES: { command: string; verb: string }[] = [
   { command: 'cubic 0 0 1 1 2 2 3 3', verb: 'cubic' },
   { command: 'shape rect 0 0 10 5', verb: 'shape' },
   { command: 'curve split crv_1', verb: 'curve split' },
+  { command: 'curve split crv_1 0.25', verb: 'curve split' },
   { command: 'curve splitat crv_1 crv_2', verb: 'curve splitat' },
   { command: 'curve offset crv_1 1', verb: 'curve offset' },
   { command: 'curve fillet crv_1 crv_2 2', verb: 'curve fillet' },
@@ -70,6 +71,17 @@ const VERB_SAMPLES: { command: string; verb: string }[] = [
   { command: 'cuff wrist=60', verb: 'cuff' },
   { command: 'mirror 0 0 10 10', verb: 'mirror' },
   { command: 'strand "Main strand"', verb: 'strand' }
+];
+
+const RAW_GRAMMAR_PATTERNS = [
+  /\bsketch\s+(?:["'][^"']+["']|<[^>]+>)/i,
+  /\bcircle\s+-?\d+(?:\.\d+)?\s+-?\d+(?:\.\d+)?\s+-?\d+(?:\.\d+)?/i,
+  /\brun\s*:/i,
+  /\b(?:command|cmd)\s*(?:palette|dock|line)\b/i,
+  /\b(?:line|arc|cubic)\s+-?\d/i,
+  /\bshape\s+(?:rect|ellipse|polygon|star)\b/i,
+  /\b(?:stone|bead|resin|finding)\s+add\b/i,
+  /\b(?:curve|group|relation|library|recipe|material|calibration|measure|specimen|release|jig|weave)\s+(?:<|\[|[a-z_]+\s*=)/i
 ];
 
 describe('E29 — the knowledge of the app', () => {
@@ -113,20 +125,19 @@ describe('E29 — the knowledge of the app', () => {
     expect(knowledgeChunks().length).toBeGreaterThanOrEqual(9);
   });
 
-  it('lists every verb of the command line', () => {
-    const knowledge = knowledgeDocuments()
-      .map((document) => document.text)
-      .join('\n');
+  it('parses representative commands for every verb', () => {
     for (const sample of VERB_SAMPLES) {
       expect(parseCommandLine(sample.command).ok, `${sample.command} must parse`).toBe(true);
-      expect(knowledge.toLowerCase(), `the knowledge must know ${sample.verb}`).toContain(sample.verb.toLowerCase());
     }
   });
 
-  it('lists the verbs in the command reference of the tool', () => {
-    for (const sample of VERB_SAMPLES) {
-      expect(COMMAND_REFERENCE.toLowerCase()).toContain(sample.verb.toLowerCase());
-    }
+  it('describes the current curve split contract in the knowledge', () => {
+    const knowledge = knowledgeDocuments()
+      .map((document) => document.text)
+      .join('\n')
+      .replace(/\s+/g, ' ')
+      .toLowerCase();
+    expect(knowledge).toContain('split position in the inspector');
   });
 });
 
@@ -187,7 +198,21 @@ describe('E29 — the tools of the assistant', () => {
       context: () => ''
     });
     expect(result.ok).toBe(true);
-    expect(result.content).toContain('sketch <name>');
+    expect(result.content).toContain('Create a sketch');
+    expect(result.content).not.toMatch(/sketch <name>|curve split <curveId>/);
+  });
+
+  it('exposes no raw command grammar through tool output or the prompt', async () => {
+    const listed = await runAssistantTool('list_commands', {}, {
+      runCommand: () => ({ ok: true, message: '' }),
+      context: () => ''
+    });
+    const prompt = buildSystemPrompt('', '');
+    for (const text of [listed.content, prompt]) {
+      for (const pattern of RAW_GRAMMAR_PATTERNS) {
+        expect(text).not.toMatch(pattern);
+      }
+    }
   });
 
   it('looks the knowledge up', async () => {
@@ -370,6 +395,86 @@ describe('E29 — the settings', () => {
 });
 
 describe('E29 — the assistant works through the command log', () => {
+  function installCurveDocument(): { sketchId: string; curveId: string } {
+    const state = createDocument('E29 split');
+    useAppStore.setState({
+      base: state.project,
+      doc: state,
+      future: [],
+      selectedCurveIds: [],
+      activeSketchId: undefined,
+      status: 'Ready'
+    });
+    const projectId = state.project.id;
+    useAppStore.getState().dispatchCommand({
+      type: 'sketch.add',
+      projectId,
+      name: 'Wire study',
+      at: '2026-12-15T00:00:00.000Z'
+    } as never);
+    const sketchId = useAppStore.getState().activeSketchId!;
+    useAppStore.getState().dispatchCommand({
+      type: 'curve.add',
+      projectId,
+      sketchId,
+      kind: 'line',
+      closed: false,
+      segment: { type: 'line', start: { x: 0, y: 0 }, end: { x: 10, y: 0 } },
+      at: '2026-12-15T00:00:01.000Z'
+    } as never);
+    const sketch = useAppStore.getState().doc.project.objects[sketchId] as { curveIds: string[] };
+    return { sketchId, curveId: sketch.curveIds[0] };
+  }
+
+  it('splits at the default position through the assistant', () => {
+    const { sketchId, curveId } = installCurveDocument();
+    const before = useAppStore.getState().doc.commands.length;
+
+    const result = assistantEnvironment().runCommand(`curve split ${curveId}`);
+
+    expect(result.ok).toBe(true);
+    expect(useAppStore.getState().doc.commands).toHaveLength(before + 1);
+    expect(useAppStore.getState().doc.commands[before].command).toMatchObject({ type: 'curve.split', t: 0.5 });
+    const sketch = useAppStore.getState().doc.project.objects[sketchId] as {
+      curveIds: string[];
+      curves: Record<string, { segment: { type: 'line'; end: { x: number } } }>;
+    };
+    expect(sketch.curveIds).toHaveLength(2);
+    expect(sketch.curves[curveId].segment.end.x).toBeCloseTo(5, 6);
+  });
+
+  it('splits at an explicit position through the assistant', () => {
+    const { sketchId, curveId } = installCurveDocument();
+    const before = useAppStore.getState().doc.commands.length;
+
+    const result = assistantEnvironment().runCommand(`curve split ${curveId} 0.25`);
+
+    expect(result.ok).toBe(true);
+    expect(useAppStore.getState().doc.commands).toHaveLength(before + 1);
+    expect(useAppStore.getState().doc.commands[before].command).toMatchObject({ type: 'curve.split', t: 0.25 });
+    const sketch = useAppStore.getState().doc.project.objects[sketchId] as {
+      curveIds: string[];
+      curves: Record<string, { segment: { type: 'line'; end: { x: number } } }>;
+    };
+    expect(sketch.curveIds).toHaveLength(2);
+    expect(sketch.curves[curveId].segment.end.x).toBeCloseTo(2.5, 6);
+  });
+
+  it('rejects invalid split positions without changing the document', () => {
+    const { curveId } = installCurveDocument();
+    const environment = assistantEnvironment();
+
+    for (const position of ['0', '1', '-0.1', '1.1', 'abc']) {
+      const beforeDocument = useAppStore.getState().doc.project;
+      const beforeCommands = useAppStore.getState().doc.commands.length;
+      const result = environment.runCommand(`curve split ${curveId} ${position}`);
+
+      expect(result.ok, `${position} must be rejected`).toBe(false);
+      expect(useAppStore.getState().doc.commands).toHaveLength(beforeCommands);
+      expect(useAppStore.getState().doc.project).toEqual(beforeDocument);
+    }
+  });
+
   it('every action of the assistant lands in the command log', () => {
     const state = createDocument('E29');
     useAppStore.setState({

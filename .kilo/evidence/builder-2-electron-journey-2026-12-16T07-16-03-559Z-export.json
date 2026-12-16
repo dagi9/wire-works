@@ -1,0 +1,461 @@
+{
+  "project": {
+    "schema": "wireworks.project/0.1",
+    "id": "prj_f89f950a-08b8-4015-be91-48d1030d1999",
+    "name": "Electron Journey Pendant",
+    "createdAt": "2026-12-16T07:16:07.734Z",
+    "modifiedAt": "2026-12-16T07:16:17.804Z",
+    "units": {
+      "length": "mm",
+      "angle": "degree"
+    },
+    "tolerances": {
+      "modellingMm": 0.01,
+      "fabricationMm": 0.25,
+      "printScaleMmPer100Mm": 0.2
+    },
+    "parameters": {},
+    "relations": {},
+    "library": {},
+    "objectIds": [
+      "sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5",
+      "str_prj_f89f950a-08b8-4015-be91-48d1030d1999_5"
+    ],
+    "featureIds": [
+      "feat_sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5",
+      "feat_str_prj_f89f950a-08b8-4015-be91-48d1030d1999_5"
+    ],
+    "exportIds": [],
+    "materials": {
+      "mat_prj_f89f950a-08b8-4015-be91-48d1030d1999_1": {
+        "supplier": "Smoke Supplier",
+        "productName": "Journey Wire",
+        "lot": "LOT-2026-16",
+        "alloy": "copper",
+        "temper": "half-hard",
+        "surface": "bare",
+        "nominalDiameterMm": 0.8,
+        "measuredDiameterMm": 0.8,
+        "id": "mat_prj_f89f950a-08b8-4015-be91-48d1030d1999_1"
+      }
+    },
+    "calibrations": {
+      "cal_prj_f89f950a-08b8-4015-be91-48d1030d1999_2": {
+        "version": 1,
+        "materialFamily": "copper",
+        "diameterRangeMm": {
+          "min": 0.2,
+          "max": 2
+        },
+        "surfaces": [
+          "bare"
+        ],
+        "createdAt": "2026-12-16T07:16:09.189Z",
+        "measurements": [],
+        "id": "cal_prj_f89f950a-08b8-4015-be91-48d1030d1999_2"
+      }
+    },
+    "objects": {
+      "sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5": {
+        "type": "sketch",
+        "id": "sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5",
+        "name": "Journey Pendant",
+        "curveIds": [
+          "crv_sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5_1",
+          "crv_sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5_2",
+          "crv_sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5_3",
+          "crv_sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5_4",
+          "crv_sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5_5",
+          "crv_sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5_6",
+          "crv_sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5_7",
+          "crv_sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5_8",
+          "crv_sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5_9"
+        ],
+        "curves": {
+          "crv_sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5_1": {
+            "id": "crv_sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5_1",
+            "kind": "line",
+            "closed": false,
+            "segment": {
+              "type": "line",
+              "start": {
+                "x": -8.75,
+                "y": -20
+              },
+              "end": {
+                "x": 10,
+                "y": -20
+              }
+            }
+          },
+          "crv_sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5_2": {
+            "id": "crv_sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5_2",
+            "kind": "arc",
+            "closed": false,
+            "segment": {
+              "type": "arc",
+              "center": {
+                "x": 10,
+                "y": -15
+              },
+              "radiusMm": 5,
+              "startAngleRad": -1.5707963267948966,
+              "sweepAngleRad": 1.5707963267948966
+            }
+          },
+          "crv_sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5_3": {
+            "id": "crv_sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5_3",
+            "kind": "line",
+            "closed": false,
+            "segment": {
+              "type": "line",
+              "start": {
+                "x": 15,
+                "y": -15
+              },
+              "end": {
+                "x": 15,
+                "y": 15
+              }
+            }
+          },
+          "crv_sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5_4": {
+            "id": "crv_sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5_4",
+            "kind": "arc",
+            "closed": false,
+            "segment": {
+              "type": "arc",
+              "center": {
+                "x": 10,
+                "y": 15
+              },
+              "radiusMm": 5,
+              "startAngleRad": 0,
+              "sweepAngleRad": 1.5707963267948966
+            }
+          },
+          "crv_sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5_5": {
+            "id": "crv_sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5_5",
+            "kind": "line",
+            "closed": false,
+            "segment": {
+              "type": "line",
+              "start": {
+                "x": 10,
+                "y": 20
+              },
+              "end": {
+                "x": -10,
+                "y": 20
+              }
+            }
+          },
+          "crv_sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5_6": {
+            "id": "crv_sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5_6",
+            "kind": "arc",
+            "closed": false,
+            "segment": {
+              "type": "arc",
+              "center": {
+                "x": -10,
+                "y": 15
+              },
+              "radiusMm": 5,
+              "startAngleRad": 1.5707963267948966,
+              "sweepAngleRad": 1.5707963267948966
+            }
+          },
+          "crv_sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5_7": {
+            "id": "crv_sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5_7",
+            "kind": "line",
+            "closed": false,
+            "segment": {
+              "type": "line",
+              "start": {
+                "x": -15,
+                "y": 15
+              },
+              "end": {
+                "x": -15,
+                "y": -15
+              }
+            }
+          },
+          "crv_sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5_8": {
+            "id": "crv_sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5_8",
+            "kind": "arc",
+            "closed": false,
+            "segment": {
+              "type": "arc",
+              "center": {
+                "x": -10,
+                "y": -15
+              },
+              "radiusMm": 5,
+              "startAngleRad": 3.141592653589793,
+              "sweepAngleRad": 1.5707963267948966
+            }
+          },
+          "crv_sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5_9": {
+            "id": "crv_sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5_9",
+            "kind": "arc",
+            "closed": true,
+            "segment": {
+              "type": "arc",
+              "center": {
+                "x": 0,
+                "y": 23
+              },
+              "radiusMm": 3,
+              "startAngleRad": 0,
+              "sweepAngleRad": 6.283185307179586
+            }
+          }
+        },
+        "confidence": "Preview"
+      },
+      "str_prj_f89f950a-08b8-4015-be91-48d1030d1999_5": {
+        "type": "strand",
+        "id": "str_prj_f89f950a-08b8-4015-be91-48d1030d1999_5",
+        "name": "Journey Pendant strand",
+        "sketchId": "sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5",
+        "materialBatchId": "mat_prj_f89f950a-08b8-4015-be91-48d1030d1999_1",
+        "confidence": "Preview"
+      }
+    },
+    "features": {
+      "feat_sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5": {
+        "id": "feat_sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5",
+        "kind": "sketch",
+        "name": "Journey Pendant",
+        "objectId": "sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5",
+        "confidence": "ManufacturingValidated",
+        "calculationConfidence": "Exact"
+      },
+      "feat_str_prj_f89f950a-08b8-4015-be91-48d1030d1999_5": {
+        "id": "feat_str_prj_f89f950a-08b8-4015-be91-48d1030d1999_5",
+        "kind": "strand",
+        "name": "Journey Pendant strand",
+        "objectId": "str_prj_f89f950a-08b8-4015-be91-48d1030d1999_5",
+        "confidence": "Preview",
+        "calculationConfidence": "Exact"
+      }
+    },
+    "jigs": {},
+    "exports": {},
+    "fixtures": {
+      "fix_prj_f89f950a-08b8-4015-be91-48d1030d1999_3": {
+        "name": "Journey mandrel set",
+        "type": "mandrel",
+        "mandrelDiametersMm": [
+          3,
+          4,
+          5
+        ],
+        "id": "fix_prj_f89f950a-08b8-4015-be91-48d1030d1999_3"
+      }
+    },
+    "measurements": {
+      "msr_prj_f89f950a-08b8-4015-be91-48d1030d1999_4": {
+        "materialBatchId": "mat_prj_f89f950a-08b8-4015-be91-48d1030d1999_1",
+        "fixtureId": "fix_prj_f89f950a-08b8-4015-be91-48d1030d1999_3",
+        "testType": "mandrel-wrap-unload",
+        "date": "2026-12-16",
+        "operator": "Builder 2",
+        "specimenId": "CAL-SPEC-1",
+        "method": "Mandrel bend and unload check",
+        "raw": {},
+        "derived": {},
+        "valid": true,
+        "createdAt": "2026-12-16T07:16:09.437Z",
+        "id": "msr_prj_f89f950a-08b8-4015-be91-48d1030d1999_4"
+      }
+    },
+    "specimens": {
+      "spc_prj_f89f950a-08b8-4015-be91-48d1030d1999_7": {
+        "description": "Journey bend specimen",
+        "materialBatchId": "mat_prj_f89f950a-08b8-4015-be91-48d1030d1999_1",
+        "createdAt": "2026-12-16T07:16:17.146Z",
+        "id": "spc_prj_f89f950a-08b8-4015-be91-48d1030d1999_7"
+      }
+    },
+    "testResults": {
+      "res_prj_f89f950a-08b8-4015-be91-48d1030d1999_8": {
+        "id": "res_prj_f89f950a-08b8-4015-be91-48d1030d1999_8",
+        "specimenId": "spc_prj_f89f950a-08b8-4015-be91-48d1030d1999_7",
+        "measuredValue": 0.8,
+        "unit": "mm",
+        "accepted": true,
+        "recordedAt": "2026-12-16T07:16:17.217Z"
+      }
+    }
+  },
+  "commands": [
+    {
+      "seq": 1,
+      "command": {
+        "type": "material.batch.add",
+        "projectId": "prj_f89f950a-08b8-4015-be91-48d1030d1999",
+        "at": "2026-12-16T07:16:08.413Z",
+        "batch": {
+          "supplier": "Smoke Supplier",
+          "productName": "Journey Wire",
+          "lot": "LOT-2026-16",
+          "alloy": "copper",
+          "temper": "half-hard",
+          "surface": "bare",
+          "nominalDiameterMm": 0.8,
+          "measuredDiameterMm": 0.8
+        },
+        "batchId": "mat_prj_f89f950a-08b8-4015-be91-48d1030d1999_1"
+      }
+    },
+    {
+      "seq": 2,
+      "command": {
+        "type": "calibration.add",
+        "projectId": "prj_f89f950a-08b8-4015-be91-48d1030d1999",
+        "at": "2026-12-16T07:16:09.189Z",
+        "calibration": {
+          "version": 1,
+          "materialFamily": "copper",
+          "diameterRangeMm": {
+            "min": 0.2,
+            "max": 2
+          },
+          "surfaces": [
+            "bare"
+          ],
+          "createdAt": "2026-12-16T07:16:09.189Z",
+          "measurements": []
+        },
+        "calibrationId": "cal_prj_f89f950a-08b8-4015-be91-48d1030d1999_2"
+      }
+    },
+    {
+      "seq": 3,
+      "command": {
+        "type": "fixture.add",
+        "projectId": "prj_f89f950a-08b8-4015-be91-48d1030d1999",
+        "at": "2026-12-16T07:16:09.311Z",
+        "fixture": {
+          "name": "Journey mandrel set",
+          "type": "mandrel",
+          "mandrelDiametersMm": [
+            3,
+            4,
+            5
+          ]
+        },
+        "fixtureId": "fix_prj_f89f950a-08b8-4015-be91-48d1030d1999_3"
+      }
+    },
+    {
+      "seq": 4,
+      "command": {
+        "type": "calibration.measurement.add",
+        "projectId": "prj_f89f950a-08b8-4015-be91-48d1030d1999",
+        "at": "2026-12-16T07:16:09.437Z",
+        "measurement": {
+          "materialBatchId": "mat_prj_f89f950a-08b8-4015-be91-48d1030d1999_1",
+          "fixtureId": "fix_prj_f89f950a-08b8-4015-be91-48d1030d1999_3",
+          "testType": "mandrel-wrap-unload",
+          "date": "2026-12-16",
+          "operator": "Builder 2",
+          "specimenId": "CAL-SPEC-1",
+          "method": "Mandrel bend and unload check",
+          "raw": {},
+          "derived": {},
+          "valid": true,
+          "createdAt": "2026-12-16T07:16:09.437Z"
+        },
+        "measurementId": "msr_prj_f89f950a-08b8-4015-be91-48d1030d1999_4"
+      }
+    },
+    {
+      "seq": 5,
+      "command": {
+        "type": "product.generate",
+        "projectId": "prj_f89f950a-08b8-4015-be91-48d1030d1999",
+        "kind": "pendant",
+        "name": "Journey Pendant",
+        "params": {
+          "width": 30,
+          "height": 40,
+          "bail": 6,
+          "corner": 5,
+          "wire": 0.8
+        },
+        "materialBatchId": "mat_prj_f89f950a-08b8-4015-be91-48d1030d1999_1",
+        "jig": false,
+        "at": "2026-12-16T07:16:09.623Z",
+        "sketchId": "sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5",
+        "strandId": "str_prj_f89f950a-08b8-4015-be91-48d1030d1999_5",
+        "sketchFeatureId": "feat_sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5",
+        "strandFeatureId": "feat_str_prj_f89f950a-08b8-4015-be91-48d1030d1999_5"
+      }
+    },
+    {
+      "seq": 6,
+      "command": {
+        "type": "curve.setSegments",
+        "projectId": "prj_f89f950a-08b8-4015-be91-48d1030d1999",
+        "sketchId": "sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5",
+        "segments": [
+          {
+            "curveId": "crv_sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5_1",
+            "segment": {
+              "type": "line",
+              "start": {
+                "x": -8.75,
+                "y": -20
+              },
+              "end": {
+                "x": 10,
+                "y": -20
+              }
+            }
+          }
+        ],
+        "at": "2026-12-16T07:16:10.233Z"
+      }
+    },
+    {
+      "seq": 7,
+      "command": {
+        "type": "physicalTest.specimen.add",
+        "projectId": "prj_f89f950a-08b8-4015-be91-48d1030d1999",
+        "at": "2026-12-16T07:16:17.146Z",
+        "specimen": {
+          "description": "Journey bend specimen",
+          "materialBatchId": "mat_prj_f89f950a-08b8-4015-be91-48d1030d1999_1",
+          "createdAt": "2026-12-16T07:16:17.146Z"
+        },
+        "specimenId": "spc_prj_f89f950a-08b8-4015-be91-48d1030d1999_7"
+      }
+    },
+    {
+      "seq": 8,
+      "command": {
+        "type": "physicalTest.result.record",
+        "projectId": "prj_f89f950a-08b8-4015-be91-48d1030d1999",
+        "specimenId": "spc_prj_f89f950a-08b8-4015-be91-48d1030d1999_7",
+        "measuredValue": 0.8,
+        "unit": "mm",
+        "accepted": true,
+        "at": "2026-12-16T07:16:17.217Z",
+        "resultId": "res_prj_f89f950a-08b8-4015-be91-48d1030d1999_8"
+      }
+    },
+    {
+      "seq": 9,
+      "command": {
+        "type": "feature.setReleaseLabel",
+        "projectId": "prj_f89f950a-08b8-4015-be91-48d1030d1999",
+        "featureId": "feat_sk_prj_f89f950a-08b8-4015-be91-48d1030d1999_5",
+        "label": "ManufacturingValidated",
+        "at": "2026-12-16T07:16:17.804Z"
+      }
+    }
+  ]
+}

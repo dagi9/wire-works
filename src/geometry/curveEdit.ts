@@ -9,6 +9,12 @@ export interface PenAnchor {
 }
 
 export const ENDPOINT_EPS = 1e-9;
+export const DEFAULT_CURVE_SPLIT_T = 0.5;
+export const CURVE_SPLIT_POSITION_ERROR = 'Curve split position must be between 0 and 1 (exclusive)';
+
+export function isValidCurveSplitPosition(t: number): boolean {
+  return Number.isFinite(t) && t > 0 && t < 1;
+}
 
 export function pointsClose(a: Vec2, b: Vec2, eps = ENDPOINT_EPS): boolean {
   return Math.abs(a.x - b.x) <= eps && Math.abs(a.y - b.y) <= eps;

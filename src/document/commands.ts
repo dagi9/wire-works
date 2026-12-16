@@ -1,6 +1,6 @@
 import type { ObjectId } from '../domain/ids';
 import { mirrorSegmentX, type CurveSegment } from '../geometry/curves';
-import { arcToCubics, splitAtMany, splitSegment } from '../geometry/curveEdit';
+import { arcToCubics, CURVE_SPLIT_POSITION_ERROR, isValidCurveSplitPosition, splitAtMany, splitSegment } from '../geometry/curveEdit';
 import { shapePieces, type ShapeKind, type ShapeParams } from '../geometry/shapes';
 import type { ImportedCurve } from '../app/svgImport';
 import { det as affineDet, isSimilarity, rotateAbout, transformSegment, translate, translateSegment, type Affine } from '../geometry/affine';
@@ -13,6 +13,7 @@ import {
   buildRecipe,
   cellKey,
   emptyOverrides,
+  strandKeyMap,
   techniqueDefaults,
   type WeaveOverrides,
   type WeaveOverridePatch,
@@ -26,7 +27,9 @@ import type { ShapeOutline } from '../features/weave/engine/geometry/outline';
 import type { WeavePlacement } from '../features/weave/engine/geometry/placement';
 import { predictWeaveMeasurement, weaveMeasurementDef, type WeaveMeasurementKind } from '../features/weave/engine/measurements';
 import { CORD_DEFAULTS, SHAPE_DEFAULTS, WHIP_DEFAULTS, type ShapeWeaveMode, type WeaveTechnique } from '../features/weave/engine/techniques';
-import { circleOutline, outlineFromSketch } from '../app/shapeOutline';
+import { canonicalizeOutlineCurves, circleOutline, outlineFromCurves, outlineFromSketch, pathFromShapeSegments } from '../app/shapeOutline';
+import { applySketchWarps } from '../geometry/sketchWarp';
+import { arcEnd as pathArcEnd, arcStart as pathArcStart, pathSample, type Path3D } from '../features/weave/engine/geometry/path3d';
 import type { WeaveDraft } from '../features/weave/engine/draft/types';
 import type { CellState } from '../features/weave/engine/matrix/types';
 import { resolveWeaveProvider } from '../features/weave/registry';
@@ -34,7 +37,8 @@ import { hasAcceptedResultForBatch, type CalibrationFixture, type CalibrationMea
 import type { FeatureReleaseLabel } from '../domain/confidence';
 import type { CalibrationSet, WireBatch } from '../domain/material';
 import { validateWireBatch } from '../domain/material';
-import type { ExportManifest, Feature, GroupObject, JigBoard, SketchObject, StrandObject, UnderlayRecord, WeaveMetrics, WeaveObject } from '../domain/objects';
+import type { EmbeddedWeaveSketch, ExportManifest, Feature, GroupObject, JigBoard, SketchObject, StrandObject, UnderlayRecord, WeaveMetrics, WeaveObject } from '../domain/objects';
+import type { SketchWarpOperation } from '../geometry/sketchWarp';
 import { validateUnderlay } from '../domain/objects';
 import {
   isComponentObject,
@@ -65,6 +69,7 @@ import {
   relationsWithoutEntity,
   validateRelation,
   wouldCreateCycle,
+  type Relation,
   type RelationSpec
 } from '../domain/relations';
 import { evaluateParameters } from '../math/expressions';
@@ -79,9 +84,26 @@ import { outlineFromPoints, pointsFromSegment } from '../app/trace/contour';
 
 export type ToleranceKey = keyof Tolerances;
 
+export interface RelationChanges {
+  clearanceMm?: number;
+  wireDiameterMm?: number;
+  cornerRadiusMm?: number;
+  distanceMm?: number;
+  axis?: 'x' | 'y';
+  origin?: { x: number; y: number };
+  enabled?: boolean;
+}
+
 export type Command =
   | { type: 'project.setName'; projectId: ObjectId; name: string; at: string }
   | { type: 'project.setTolerances'; projectId: ObjectId; tolerances: Tolerances; at: string }
+  | {
+      type: 'project.updateSettings';
+      projectId: ObjectId;
+      name: string;
+      tolerances: Tolerances;
+      at: string;
+    }
   | { type: 'project.setTolerance'; projectId: ObjectId; key: ToleranceKey; value: number; at: string }
   | {
       type: 'parameter.add';
@@ -121,6 +143,13 @@ export type Command =
       type: 'relation.remove';
       projectId: ObjectId;
       relationId: ObjectId;
+      at: string;
+    }
+  | {
+      type: 'relation.update';
+      projectId: ObjectId;
+      relationId: ObjectId;
+      changes: RelationChanges;
       at: string;
     }
   | {
@@ -323,6 +352,17 @@ export type Command =
       at: string;
     }
   | {
+      type: 'strand.fromSelection';
+      projectId: ObjectId;
+      sketchId?: ObjectId;
+      sketchFeatureId?: ObjectId;
+      strandId?: ObjectId;
+      strandFeatureId?: ObjectId;
+      name?: string;
+      curves: { curveId?: ObjectId; kind: 'line' | 'arc' | 'cubic'; closed?: boolean; segment: CurveSegment }[];
+      at: string;
+    }
+  | {
       type: 'sketch.mirrorX';
       projectId: ObjectId;
       sourceSketchId: ObjectId;
@@ -434,6 +474,57 @@ export type Command =
       nestStepMm?: number;
       /** Shape weave: follow the sketch when the outline is rebuilt. */
       followSketch?: boolean;
+      at: string;
+    }
+  | {
+      /** Converts one closed selection into a woven smart object with an embedded master sketch. */
+      type: 'weave.convert';
+      projectId: ObjectId;
+      sourceSketchId: ObjectId;
+      curveIds: ObjectId[];
+      weaveId?: ObjectId;
+      featureId?: ObjectId;
+      sketchId?: ObjectId;
+      name?: string;
+      warpCount: number;
+      weftCount: number;
+      wireDiameterMm: number;
+      pattern: PatternId;
+      baseWireMm?: number;
+      weaveWireMm?: number;
+      bendFactor?: number;
+      clearanceMm?: number;
+      tailMm?: number;
+      shapeMode?: ShapeWeaveMode;
+      stackPitchMm?: number;
+      nestStepMm?: number;
+      at: string;
+    }
+  | {
+      /** Replaces the non-destructive warp stack of the master or one base-wire sketch. */
+      type: 'weave.setSketchWarp';
+      projectId: ObjectId;
+      weaveId: ObjectId;
+      /** Undefined targets the master; otherwise the stable base recipe key. */
+      baseKey?: string;
+      warp: SketchWarpOperation[];
+      at: string;
+    }
+  | {
+      /** Captures one current base wire as an independent editable sketch. */
+      type: 'weave.createBaseSketch';
+      projectId: ObjectId;
+      weaveId: ObjectId;
+      baseKey: string;
+      sketchId?: ObjectId;
+      at: string;
+    }
+  | {
+      /** Returns one base wire to the master outline. */
+      type: 'weave.resetBaseSketch';
+      projectId: ObjectId;
+      weaveId: ObjectId;
+      baseKey: string;
       at: string;
     }
   | {
@@ -772,6 +863,18 @@ export function normalizeCommand(project: Project, seq: number, command: Command
         strandId: command.strandId ?? `str_${suffix}`,
         featureId: command.featureId ?? `feat_${suffix}`
       };
+    case 'strand.fromSelection':
+      return {
+        ...command,
+        sketchId: command.sketchId ?? `sk_${suffix}`,
+        sketchFeatureId: command.sketchFeatureId ?? `feat_sk_${suffix}`,
+        strandId: command.strandId ?? `str_${suffix}`,
+        strandFeatureId: command.strandFeatureId ?? `feat_str_${suffix}`,
+        curves: command.curves.map((curve, index) => ({
+          ...curve,
+          curveId: curve.curveId ?? `crv_${suffix}_${index + 1}`
+        }))
+      };
     case 'sketch.mirrorX':
       return {
         ...command,
@@ -800,6 +903,15 @@ export function normalizeCommand(project: Project, seq: number, command: Command
         weaveId: command.weaveId ?? `wv_${suffix}`,
         featureId: command.featureId ?? `feat_${suffix}`
       };
+    case 'weave.convert':
+      return {
+        ...command,
+        weaveId: command.weaveId ?? `wv_${suffix}`,
+        featureId: command.featureId ?? `feat_${suffix}`,
+        sketchId: command.sketchId ?? `wsk_${suffix}`
+      };
+    case 'weave.createBaseSketch':
+      return { ...command, sketchId: command.sketchId ?? `wsk_base_${suffix}` };
     case 'fixture.add':
       return { ...command, fixtureId: command.fixtureId ?? `fix_${suffix}` };
     case 'calibration.measurement.add':
@@ -1187,11 +1299,11 @@ function buildWeaveV2(
     recipe,
     overrides
   });
-  // The placement belongs to the document, not to the engine: the panel keeps
-  // where it stands through every rebuild, whoever rebuilt it.
+  // Placement and editable contents belong to the document, not the provider.
+  const owned: WeaveObject = current.sketchContents ? { ...object, sketchContents: current.sketchContents } : object;
   const stand = placement ?? current.placement;
-  if (!stand) return object;
-  const { placement: _dropped, ...rest } = object;
+  if (!stand) return owned;
+  const { placement: _dropped, ...rest } = owned;
   return { ...rest, placement: stand };
 }
 
@@ -1278,6 +1390,169 @@ function transformSketchCurves(
   return { sketch: { ...sketch, curves: curvesOut, curveIds: outCurveIds }, addedCurveIds };
 }
 
+function embeddedTarget(object: WeaveObject, baseKey?: string): EmbeddedWeaveSketch {
+  const contents = object.sketchContents;
+  if (!contents) throw new Error('This weave has no embedded sketches');
+  const target = baseKey ? contents.baseWires[baseKey] : contents.master;
+  if (!target) throw new Error(baseKey ? `No embedded sketch for ${baseKey}` : 'The weave has no embedded master sketch');
+  return target;
+}
+
+function embeddedSketch(project: Project, target: EmbeddedWeaveSketch): SketchObject {
+  const sketch = project.objects[target.sketchId];
+  if (!sketch || sketch.type !== 'sketch') throw new Error(`Unknown embedded sketch: ${target.sketchId}`);
+  return sketch;
+}
+
+function curvesForEmbedded(sketch: SketchObject, target: EmbeddedWeaveSketch) {
+  return target.curveIds.map((id) => {
+    const curve = sketch.curves[id];
+    if (!curve) throw new Error(`Embedded sketch ${sketch.id} is missing curve ${id}`);
+    return { id, segment: curve.segment };
+  });
+}
+
+/** Resolve document-owned sketches to the plain geometry expected by a weave provider. */
+function resolveEmbeddedGeometry(project: Project, object: WeaveObject): {
+  contents: NonNullable<WeaveObject['sketchContents']>;
+  outline: ShapeOutline;
+  wirePaths: Record<string, Path3D>;
+} {
+  const contents = object.sketchContents;
+  if (!contents) throw new Error('This weave has no embedded sketches');
+  const masterSketch = embeddedSketch(project, contents.master);
+  const canonical = canonicalizeOutlineCurves(curvesForEmbedded(masterSketch, contents.master), {
+    toleranceMm: project.tolerances.modellingMm,
+    sketchId: masterSketch.id
+  });
+  const master: EmbeddedWeaveSketch = {
+    ...contents.master,
+    curveIds: canonical.curveIds,
+    seamCurveId: canonical.seamCurveId,
+    seamEnd: canonical.seamEnd,
+    winding: canonical.winding
+  };
+  const outline = applySketchWarps(canonical.outline, master.warp);
+  const baseWires: NonNullable<WeaveObject['sketchContents']>['baseWires'] = {};
+  const wirePaths: Record<string, Path3D> = {};
+  for (const [baseKey, current] of Object.entries(contents.baseWires)) {
+    const sketch = embeddedSketch(project, current);
+    const curves = curvesForEmbedded(sketch, current);
+    const sourceOutline = outlineFromCurves(curves, sketch.id);
+    const warped = applySketchWarps(sourceOutline, current.warp);
+    wirePaths[baseKey] = pathFromShapeSegments(warped.segments, {
+      closed: current.closed,
+      zMm: current.zMm ?? 0,
+      toleranceMm: project.tolerances.modellingMm
+    });
+    baseWires[baseKey] = { ...current };
+  }
+  return { contents: { ...contents, master, baseWires }, outline, wirePaths };
+}
+
+function assertSmartWeaveValid(weave: WeaveObject): void {
+  if (weave.recipe?.params.shapeSemanticsVersion !== 2) return;
+  const fatal = weave.diagnostics?.find((diagnostic) => diagnostic.severity === 'error');
+  if (fatal) throw new Error(fatal.fix ? `${fatal.message} ${fatal.fix}` : fatal.message);
+}
+
+function rebuildSmartWeave(
+  project: Project,
+  current: WeaveObject,
+  recipe: WeaveRecipe,
+  overrides: WeaveOverrides
+): WeaveObject {
+  if (!current.sketchContents) {
+    const legacy = buildWeaveV2(current, recipe, overrides, current.materialBatchId);
+    assertSmartWeaveValid(legacy);
+    return legacy;
+  }
+  const resolved = resolveEmbeddedGeometry(project, current);
+  const nextRecipe = buildRecipe(recipe.source, { ...recipe.params, outline: resolved.outline });
+  const nextOverrides: WeaveOverrides = {
+    ...overrides,
+    wirePaths: { ...(overrides.wirePaths ?? {}), ...resolved.wirePaths }
+  };
+  const withContents = { ...current, sketchContents: resolved.contents };
+  const weave = buildWeaveV2(withContents, nextRecipe, nextOverrides, current.materialBatchId);
+  assertSmartWeaveValid(weave);
+  return weave;
+}
+
+function pathEndpoints(path: Path3D): { start: { x: number; y: number; z: number }; end: { x: number; y: number; z: number } } {
+  const first = path.elements[0];
+  const last = path.elements[path.elements.length - 1];
+  if (!first || !last) throw new Error('A base wire needs path geometry');
+  return {
+    start: first.kind === 'line' ? first.from : pathArcStart(first),
+    end: last.kind === 'line' ? last.to : pathArcEnd(last)
+  };
+}
+
+/** Capture a solved base path as editable 2D sketch curves, retaining its weave height. */
+function sketchFromBasePath(weaveId: ObjectId, baseKey: string, sketchId: ObjectId, path: Path3D): {
+  sketch: SketchObject;
+  target: EmbeddedWeaveSketch;
+} {
+  const ends = pathEndpoints(path);
+  const z = ends.start.z;
+  const planar = path.elements.every((element) => {
+    if (element.kind === 'line') return Math.abs(element.from.z - z) < 1e-6 && Math.abs(element.to.z - z) < 1e-6;
+    return Math.abs(element.center.z - z) < 1e-6 && Math.abs(element.normal.z) > 1 - 1e-6 && Math.abs(element.basisU.z) < 1e-6;
+  });
+  const curves: SketchObject['curves'] = {};
+  const curveIds: ObjectId[] = [];
+  const add = (segment: import('../geometry/curves').CurveSegment, index: number): void => {
+    const id = `${sketchId}_curve_${index}`;
+    curves[id] = { id, kind: segment.type, closed: false, segment };
+    curveIds.push(id);
+  };
+  if (planar) {
+    path.elements.forEach((element, index) => {
+      if (element.kind === 'line') {
+        add({ type: 'line', start: { x: element.from.x, y: element.from.y }, end: { x: element.to.x, y: element.to.y } }, index);
+      } else {
+        const basisAngle = Math.atan2(element.basisU.y, element.basisU.x);
+        add({
+          type: 'arc',
+          center: { x: element.center.x, y: element.center.y },
+          radiusMm: element.radiusMm,
+          startAngleRad: basisAngle + element.startAngleRad,
+          sweepAngleRad: element.sweepAngleRad * Math.sign(element.normal.z)
+        }, index);
+      }
+    });
+  } else {
+    const points = pathSample(path, Math.max(16, Math.min(128, Math.ceil(path.lengthMm))));
+    points.slice(1).forEach((point, index) => add({
+      type: 'line',
+      start: { x: points[index].x, y: points[index].y },
+      end: { x: point.x, y: point.y }
+    }, index));
+  }
+  const closed = Math.hypot(ends.start.x - ends.end.x, ends.start.y - ends.end.y, ends.start.z - ends.end.z) < 1e-5;
+  return {
+    sketch: {
+      type: 'sketch',
+      id: sketchId,
+      name: `${weaveId} ${baseKey} sketch`,
+      curveIds,
+      curves,
+      confidence: 'Preview',
+      weaveOwner: { weaveId, target: 'base', baseKey }
+    },
+    target: {
+      sketchId,
+      curveIds,
+      closed,
+      warp: [],
+      zMm: z,
+      seamCurveId: curveIds[0],
+      seamEnd: 'start'
+    }
+  };
+}
+
 /**
  * Commands that can change a driver of a relation. After such a command the
  * derived geometry is recomputed, so one command is enough to move a whole
@@ -1294,11 +1569,27 @@ const RECOMPUTE_COMMANDS: ReadonlySet<Command['type']> = new Set<Command['type']
   'curve.remove',
   'relation.add',
   'relation.remove',
+  'relation.update',
   'recipe.insert'
 ]);
 
 export function applyCommand(project: Project, command: Command): Project {
-  const next = applyCommandInner(project, command);
+  let next = applyCommandInner(project, command);
+  const sketchId = 'sketchId' in command && typeof command.sketchId === 'string' ? command.sketchId : undefined;
+  const editedSketch = sketchId ? next.objects[sketchId] : undefined;
+  if (editedSketch?.type === 'sketch' && editedSketch.weaveOwner) {
+    const owner = editedSketch.weaveOwner;
+    const current = requireWeave(next, owner.weaveId);
+    const contents = current.sketchContents!;
+    const target = embeddedTarget(current, owner.target === 'base' ? owner.baseKey : undefined);
+    const syncedTarget = { ...target, curveIds: [...editedSketch.curveIds] };
+    const syncedContents = owner.target === 'base' && owner.baseKey
+      ? { ...contents, baseWires: { ...contents.baseWires, [owner.baseKey]: syncedTarget } }
+      : { ...contents, master: syncedTarget };
+    const synced = { ...current, sketchContents: syncedContents };
+    const rebuilt = rebuildSmartWeave(next, synced, recipeFor(synced), synced.overrides ?? emptyOverrides());
+    next = { ...next, objects: { ...next.objects, [rebuilt.id]: rebuilt } };
+  }
   if (!RECOMPUTE_COMMANDS.has(command.type)) return next;
   return recomputeRelations(next);
 }
@@ -1313,6 +1604,17 @@ function applyCommandInner(project: Project, command: Command): Project {
     case 'project.setTolerances':
       validateTolerances(command.tolerances);
       return { ...project, tolerances: { ...command.tolerances }, modifiedAt: command.at };
+    case 'project.updateSettings': {
+      const name = command.name.trim();
+      if (!name) throw new Error('Project name is required');
+      validateTolerances(command.tolerances);
+      return {
+        ...project,
+        name,
+        tolerances: { ...command.tolerances },
+        modifiedAt: command.at
+      };
+    }
     case 'project.setTolerance': {
       const tolerances = { ...project.tolerances, [command.key]: command.value };
       validateTolerances(tolerances);
@@ -1376,6 +1678,33 @@ function applyCommandInner(project: Project, command: Command): Project {
       const relations = { ...project.relations };
       delete relations[command.relationId];
       return { ...project, modifiedAt: command.at, relations };
+    }
+    case 'relation.update': {
+      const existing = project.relations[command.relationId];
+      if (!existing) throw new Error(`Unknown relation: ${command.relationId}`);
+      const allowedFields = new Set<string>([
+        ...(['wrapAround', 'tangentTo'] as const).includes(existing.type as 'wrapAround' | 'tangentTo') ? ['clearanceMm'] : [],
+        ...(existing.type === 'wrapAround' ? ['wireDiameterMm', 'cornerRadiusMm'] : []),
+        ...(existing.type === 'offsetFrom' ? ['distanceMm'] : []),
+        ...(existing.type === 'symmetricTo' ? ['axis', 'origin'] : []),
+        'enabled'
+      ]);
+      for (const field of Object.keys(command.changes)) {
+        if (!allowedFields.has(field)) throw new Error(`Field ${field} cannot be changed on a ${existing.type} relation`);
+      }
+      const relation = { ...existing, ...command.changes, id: existing.id } as Relation;
+      validateRelation(relation, project);
+      const others = Object.values(project.relations).filter((other) => other.id !== existing.id);
+      const cycle = wouldCreateCycle(others, relation);
+      if (cycle) throw new Error(`Relation cycle rejected: ${cycle.join(' -> ')}`);
+      const targetKey = relationEntityKey(relation.target);
+      const clash = others.find((other) => relationEntityKey(other.target) === targetKey);
+      if (clash) throw new Error(`Another relation already drives this target: ${clash.id}`);
+      return {
+        ...project,
+        modifiedAt: command.at,
+        relations: { ...project.relations, [existing.id]: relation }
+      };
     }
     case 'sketch.add': {
       const sketchId = command.sketchId!;
@@ -1511,7 +1840,7 @@ function applyCommandInner(project: Project, command: Command): Project {
       if (!sketch || sketch.type !== 'sketch') throw new Error(`Unknown sketch: ${command.sketchId}`);
       const curve = sketch.curves[command.curveId];
       if (!curve) throw new Error(`Unknown curve in sketch: ${command.curveId}`);
-      if (!(command.t > 0 && command.t < 1)) throw new Error('curve.split t must be between 0 and 1 (exclusive)');
+      if (!isValidCurveSplitPosition(command.t)) throw new Error(CURVE_SPLIT_POSITION_ERROR);
       const parts = splitSegment(curve.segment, command.t);
       if (!parts) throw new Error(`Curve kind ${curve.kind} cannot be split`);
       const newId = command.newCurveId!;
@@ -1856,6 +2185,82 @@ function applyCommandInner(project: Project, command: Command): Project {
         exports: { ...project.exports, [id]: manifest }
       };
     }
+    case 'strand.fromSelection': {
+      const sketchId = command.sketchId!;
+      const sketchFeatureId = command.sketchFeatureId!;
+      const strandId = command.strandId!;
+      const strandFeatureId = command.strandFeatureId!;
+      if (project.objects[sketchId] || project.objects[strandId]) {
+        throw new Error('Object id already exists');
+      }
+      if (project.features[sketchFeatureId] || project.features[strandFeatureId]) {
+        throw new Error('Feature id already exists');
+      }
+      const name = (command.name ?? 'Selection').trim();
+      if (!name) throw new Error('Strand name is required');
+      if (command.curves.length === 0) throw new Error('strand.fromSelection needs at least one curve');
+      if (command.curves.length > 4096) throw new Error('strand.fromSelection is limited to 4096 curves');
+
+      const curveRecords: SketchObject['curves'] = {};
+      const curveIds: ObjectId[] = [];
+      for (const curve of command.curves) {
+        const curveId = curve.curveId!;
+        if (curveRecords[curveId]) throw new Error(`Curve id already exists in sketch: ${curveId}`);
+        validateSegment(curve.kind, curve.segment);
+        curveRecords[curveId] = {
+          id: curveId,
+          kind: curve.kind,
+          closed: curve.closed ?? false,
+          segment: curve.segment
+        };
+        curveIds.push(curveId);
+      }
+
+      const strandName = `${name} strand`;
+      const sketch: SketchObject = {
+        type: 'sketch',
+        id: sketchId,
+        name,
+        curveIds,
+        curves: curveRecords,
+        confidence: 'Preview'
+      };
+      const strand: StrandObject = {
+        type: 'strand',
+        id: strandId,
+        name: strandName,
+        sketchId,
+        confidence: 'Preview'
+      };
+      const sketchFeature: Feature = {
+        id: sketchFeatureId,
+        kind: 'sketch',
+        name,
+        objectId: sketchId,
+        confidence: 'Preview',
+        calculationConfidence: 'Exact'
+      };
+      const strandFeature: Feature = {
+        id: strandFeatureId,
+        kind: 'strand',
+        name: strandName,
+        objectId: strandId,
+        confidence: 'Preview',
+        calculationConfidence: 'Exact'
+      };
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objectIds: [...project.objectIds, sketchId, strandId],
+        objects: { ...project.objects, [sketchId]: sketch, [strandId]: strand },
+        featureIds: [...project.featureIds, sketchFeatureId, strandFeatureId],
+        features: {
+          ...project.features,
+          [sketchFeatureId]: sketchFeature,
+          [strandFeatureId]: strandFeature
+        }
+      };
+    }
     case 'strand.add': {
       const strandId = command.strandId!;
       const featureId = command.featureId!;
@@ -2165,6 +2570,174 @@ function applyCommandInner(project: Project, command: Command): Project {
         features: { ...project.features, [featureId]: feature }
       };
     }
+    case 'weave.convert': {
+      const source = project.objects[command.sourceSketchId];
+      if (!source || source.type !== 'sketch' || source.weaveOwner) throw new Error(`Unknown top-level sketch: ${command.sourceSketchId}`);
+      const weaveId = command.weaveId!;
+      const featureId = command.featureId!;
+      const sketchId = command.sketchId!;
+      if (project.objects[weaveId] || project.objects[sketchId]) throw new Error('A woven object or embedded sketch id already exists');
+      const selected = new Set(command.curveIds);
+      const curves = source.curveIds.filter((id) => selected.has(id)).map((id) => ({ id, segment: source.curves[id].segment }));
+      if (curves.length !== selected.size) throw new Error('The conversion selection contains curves from another sketch');
+      const canonical = canonicalizeOutlineCurves(curves, { toleranceMm: project.tolerances.modellingMm, sketchId: sketchId });
+      if (Object.values(project.objects).some((object) => object.type === 'strand' && object.sketchId === source.id)) {
+        throw new Error('Detach strands from this sketch before converting its curves into a woven object');
+      }
+      const touchesSelection = Object.values(project.relations).some((relation) =>
+        [relation.driver, relation.target].some((ref) => ref.kind === 'curve' && (selected.has(ref.id) || ref.sketchId === source.id))
+      );
+      if (touchesSelection) throw new Error('Remove relations involving these curves before converting them into a woven object');
+
+      const embeddedCurves: SketchObject['curves'] = {};
+      for (const curve of canonical.curves) {
+        const original = source.curves[curve.id];
+        embeddedCurves[curve.id] = { ...original, kind: curve.segment.type, segment: curve.segment };
+      }
+      const master: EmbeddedWeaveSketch = {
+        sketchId,
+        curveIds: canonical.curveIds,
+        closed: true,
+        warp: [],
+        seamCurveId: canonical.seamCurveId,
+        seamEnd: canonical.seamEnd,
+        winding: canonical.winding
+      };
+      const embedded: SketchObject = {
+        type: 'sketch',
+        id: sketchId,
+        name: `${command.name?.trim() || 'Woven object'} master sketch`,
+        curveIds: canonical.curveIds,
+        curves: embeddedCurves,
+        confidence: 'Preview',
+        weaveOwner: { weaveId, target: 'master' }
+      };
+      const sketchContents = { version: 1 as const, master, baseWires: {} };
+      const params: WeaveRecipeParams = {
+        widthMm: 0,
+        heightMm: 0,
+        endCount: command.warpCount,
+        pickCount: command.weftCount,
+        baseWireMm: command.baseWireMm ?? command.wireDiameterMm,
+        weaveWireMm: command.weaveWireMm ?? command.wireDiameterMm,
+        bendFactor: command.bendFactor ?? 2,
+        clearanceMm: command.clearanceMm ?? 0.05,
+        tailMm: command.tailMm ?? 5,
+        allowBow: true,
+        cylinderRadiusMm: null,
+        technique: 'shape',
+        shapeMode: command.shapeMode ?? SHAPE_DEFAULTS.shapeMode,
+        stackPitchMm: command.stackPitchMm,
+        nestStepMm: command.nestStepMm,
+        outline: { ...canonical.outline, sketchId, curveIds: canonical.curveIds },
+        shapeSemanticsVersion: 2
+      };
+      validateRecipeParams(params);
+      const pattern = findPattern(command.pattern);
+      if (!pattern) throw new Error(`Unknown weave pattern: ${command.pattern}`);
+      const sourceSpec: WeaveSource = { kind: 'library', patternId: pattern.id };
+      const provider = resolveWeaveProvider({ version: 2, technique: 'shape', weaveId });
+      const generated = provider.generate({ weaveId, name: command.name?.trim() || 'Woven object', version: 2, technique: 'shape', source: sourceSpec, params });
+      const weave: WeaveObject = { ...generated.object, sketchContents };
+      assertSmartWeaveValid(weave);
+
+      const objects = { ...project.objects, [sketchId]: embedded };
+      const removed = new Set<ObjectId>();
+      const remainingIds = source.curveIds.filter((id) => !selected.has(id));
+      if (remainingIds.length === 0) {
+        delete objects[source.id];
+        removed.add(source.id);
+      } else {
+        const remainingCurves = { ...source.curves };
+        selected.forEach((id) => delete remainingCurves[id]);
+        objects[source.id] = { ...source, curveIds: remainingIds, curves: remainingCurves };
+      }
+      for (const object of Object.values(project.objects)) {
+        if (!isGroupObject(object)) continue;
+        const memberIds = object.memberIds.filter((id) => !selected.has(id));
+        const updated: GroupObject = { ...object, memberIds };
+        if (memberIds.length === 0 && object.childGroupIds.length === 0) {
+          delete objects[object.id];
+          removed.add(object.id);
+        } else {
+          objects[object.id] = updated;
+        }
+      }
+      objects[weaveId] = weave;
+      const feature: Feature = {
+        id: featureId,
+        kind: 'weave',
+        name: weave.name,
+        objectId: weaveId,
+        confidence: 'Preview',
+        calculationConfidence: 'Exact'
+      };
+      const features = { ...project.features, [featureId]: feature };
+      for (const id of Object.keys(features)) {
+        if (removed.has(features[id].objectId)) delete features[id];
+      }
+      return {
+        ...project,
+        modifiedAt: command.at,
+        objectIds: [...project.objectIds.filter((id) => !removed.has(id)), weaveId],
+        objects,
+        featureIds: [...project.featureIds.filter((id) => features[id]), featureId],
+        features
+      };
+    }
+    case 'weave.setSketchWarp': {
+      const object = requireWeave(project, command.weaveId);
+      const target = embeddedTarget(object, command.baseKey);
+      const updatedTarget = { ...target, warp: command.warp.map((operation) => ({ ...operation })) };
+      const contents = object.sketchContents!;
+      const sketchContents = command.baseKey
+        ? { ...contents, baseWires: { ...contents.baseWires, [command.baseKey]: updatedTarget } }
+        : { ...contents, master: updatedTarget };
+      const current = { ...object, sketchContents };
+      const weave = rebuildSmartWeave(project, current, recipeFor(current), current.overrides ?? emptyOverrides());
+      return { ...project, modifiedAt: command.at, objects: { ...project.objects, [weave.id]: weave } };
+    }
+    case 'weave.createBaseSketch': {
+      const object = requireWeave(project, command.weaveId);
+      const contents = object.sketchContents;
+      if (!contents) throw new Error('This weave has no embedded master sketch');
+      if (contents.baseWires[command.baseKey]) throw new Error(`${command.baseKey} already has an independent sketch`);
+      if (!/^base:\d+$/.test(command.baseKey)) throw new Error('A base sketch needs a stable base:<end> key');
+      const recipe = recipeFor(object);
+      const overrides = object.overrides ?? emptyOverrides();
+      const ref = strandKeyMap(recipe, overrides).get(command.baseKey);
+      if (!ref || ref.role !== 'base') throw new Error(`Unknown active base wire: ${command.baseKey}`);
+      const strand = object.strands?.find((entry) => entry.role === 'base' && entry.index === ref.index);
+      if (!strand) throw new Error(`No solved geometry for ${command.baseKey}`);
+      const sketchId = command.sketchId!;
+      if (project.objects[sketchId]) throw new Error(`Object id already exists: ${sketchId}`);
+      const captured = sketchFromBasePath(object.id, command.baseKey, sketchId, strand.path);
+      const sketchContents = { ...contents, baseWires: { ...contents.baseWires, [command.baseKey]: captured.target } };
+      const current = { ...object, sketchContents };
+      const nextOverrides: WeaveOverrides = {
+        ...overrides,
+        strandEdits: (overrides.strandEdits ?? []).filter((edit) => edit.strandKey !== command.baseKey)
+      };
+      const withSketch = { ...project, objects: { ...project.objects, [sketchId]: captured.sketch } };
+      const weave = rebuildSmartWeave(withSketch, current, recipe, nextOverrides);
+      return { ...withSketch, modifiedAt: command.at, objects: { ...withSketch.objects, [weave.id]: weave } };
+    }
+    case 'weave.resetBaseSketch': {
+      const object = requireWeave(project, command.weaveId);
+      const target = embeddedTarget(object, command.baseKey);
+      const contents = object.sketchContents!;
+      const baseWires = { ...contents.baseWires };
+      delete baseWires[command.baseKey];
+      const current = { ...object, sketchContents: { ...contents, baseWires } };
+      const objects = { ...project.objects };
+      delete objects[target.sketchId];
+      const overrides = object.overrides ?? emptyOverrides();
+      const wirePaths = { ...(overrides.wirePaths ?? {}) };
+      delete wirePaths[command.baseKey];
+      const nextProject = { ...project, objects };
+      const weave = rebuildSmartWeave(nextProject, current, recipeFor(current), { ...overrides, wirePaths });
+      return { ...nextProject, modifiedAt: command.at, objects: { ...objects, [weave.id]: weave } };
+    }
     case 'weave.setParam': {
       const object = requireWeave(project, command.weaveId);
       const current = recipeFor(object);
@@ -2183,7 +2756,7 @@ function applyCommandInner(project: Project, command: Command): Project {
       const source = command.source ?? current.source;
       const recipe = buildRecipe(source, params);
       const overrides = object.overrides ?? emptyOverrides();
-      const weave = buildWeaveV2(object, recipe, overrides, object.materialBatchId);
+      const weave = rebuildSmartWeave(project, object, recipe, overrides);
       return {
         ...project,
         modifiedAt: command.at,
@@ -2194,7 +2767,7 @@ function applyCommandInner(project: Project, command: Command): Project {
       const object = requireWeave(project, command.weaveId);
       const recipe = recipeFor(object);
       const overrides = applyOverridePatch(object.overrides ?? emptyOverrides(), command.patch);
-      const weave = buildWeaveV2(object, recipe, overrides, object.materialBatchId);
+      const weave = rebuildSmartWeave(project, object, recipe, overrides);
       return {
         ...project,
         modifiedAt: command.at,
@@ -2205,7 +2778,7 @@ function applyCommandInner(project: Project, command: Command): Project {
       const object = requireWeave(project, command.weaveId);
       const recipe = recipeFor(object);
       const overrides = command.clearOverrides ? emptyOverrides() : (object.overrides ?? emptyOverrides());
-      const weave = buildWeaveV2(object, recipe, overrides, object.materialBatchId);
+      const weave = rebuildSmartWeave(project, object, recipe, overrides);
       return {
         ...project,
         modifiedAt: command.at,
@@ -2268,6 +2841,10 @@ function applyCommandInner(project: Project, command: Command): Project {
       const object = requireWeave(project, command.weaveId);
       const objects = { ...project.objects };
       delete objects[command.weaveId];
+      if (object.sketchContents) {
+        delete objects[object.sketchContents.master.sketchId];
+        for (const target of Object.values(object.sketchContents.baseWires)) delete objects[target.sketchId];
+      }
       const features = { ...project.features };
       const featureIds = project.featureIds.filter((id) => {
         const feature = features[id];

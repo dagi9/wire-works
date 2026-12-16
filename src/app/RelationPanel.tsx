@@ -1,5 +1,5 @@
-import React, { useMemo } from 'react';
-import type { Command } from '../document/commands';
+import React, { useEffect, useMemo, useState } from 'react';
+import type { Command, RelationChanges } from '../document/commands';
 import type { ObjectId } from '../domain/ids';
 import type { Project } from '../domain/project';
 import {
@@ -49,6 +49,87 @@ function relationKey(relation: Relation): string {
   return `${relation.id}-${relation.type}`;
 }
 
+interface RelationValueFieldDef {
+  field: keyof RelationChanges;
+  label: string;
+  value: number;
+  minimum?: number;
+  exclusiveMinimum?: boolean;
+}
+
+function relationValueFields(relation: Relation): RelationValueFieldDef[] {
+  switch (relation.type) {
+    case 'wrapAround':
+      return [
+        { field: 'clearanceMm', label: 'Wrap clearance', value: relation.clearanceMm, minimum: 0, exclusiveMinimum: true },
+        { field: 'wireDiameterMm', label: 'Wrap wire diameter', value: relation.wireDiameterMm, minimum: 0, exclusiveMinimum: true },
+        { field: 'cornerRadiusMm', label: 'Wrap corner radius', value: relation.cornerRadiusMm ?? relation.wireDiameterMm / 2 + relation.clearanceMm, minimum: 0, exclusiveMinimum: true }
+      ];
+    case 'tangentTo':
+      return [{ field: 'clearanceMm', label: 'Tangent clearance', value: relation.clearanceMm, minimum: 0 }];
+    case 'offsetFrom':
+      return [{ field: 'distanceMm', label: 'Offset distance', value: relation.distanceMm }];
+    default:
+      return [];
+  }
+}
+
+function RelationValueField({ relation, field, projectId, dispatchCommand }: {
+  relation: Relation;
+  field: RelationValueFieldDef;
+  projectId: string;
+  dispatchCommand: (command: Command) => boolean;
+}) {
+  const [draft, setDraft] = useState(String(field.value));
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setDraft(String(field.value));
+  }, [field.value]);
+
+  const commit = () => {
+    const parsed = Number(draft);
+    const invalidMinimum = field.minimum !== undefined && (field.exclusiveMinimum ? parsed <= field.minimum : parsed < field.minimum);
+    if (!Number.isFinite(parsed) || invalidMinimum || (field.field === 'distanceMm' && parsed === 0)) {
+      setError(`${field.label} must be a valid number`);
+      return;
+    }
+    setError(null);
+    if (parsed !== field.value) {
+      dispatchCommand({
+        type: 'relation.update',
+        projectId,
+        relationId: relation.id,
+        changes: { [field.field]: parsed } as RelationChanges,
+        at: new Date().toISOString()
+      });
+    }
+  };
+
+  const label = `${field.label} for ${relationTypeLabel(relation.type)}`;
+  return <div className="row">
+    <label>{label}</label>
+    <input
+      className="mono"
+      type="number"
+      step="any"
+      aria-label={label}
+      data-testid={`relation-value-${relation.id}-${field.field}`}
+      value={draft}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          commit();
+          event.currentTarget.blur();
+        }
+      }}
+    />
+    {error && <span className="error">{error}</span>}
+  </div>;
+}
+
 export function RelationPanel({ project, selectedIds, dispatchCommand }: RelationPanelProps) {
   const relations = useMemo(() => Object.values(project.relations ?? {}), [project.relations]);
   const selected = useMemo(
@@ -84,6 +165,12 @@ export function RelationPanel({ project, selectedIds, dispatchCommand }: Relatio
   }
   const offsetDistanceMm = Math.max(wireDiameterMm / 2 + DEFAULT_WRAP_CLEARANCE_MM, minimumBendRadiusMm);
   const wrapClearanceMm = offsetDistanceMm - wireDiameterMm / 2;
+  const [wrapWireDraft, setWrapWireDraft] = useState('');
+  const [wrapClearanceDraft, setWrapClearanceDraft] = useState('');
+  const [cornerRadiusDraft, setCornerRadiusDraft] = useState('');
+  const [tangentClearanceDraft, setTangentClearanceDraft] = useState('0');
+  const [axis, setAxis] = useState<'x' | 'y'>('x');
+  const [offsetDraft, setOffsetDraft] = useState('1');
 
   const now = () => new Date().toISOString();
 
@@ -96,9 +183,9 @@ export function RelationPanel({ project, selectedIds, dispatchCommand }: Relatio
         type: 'wrapAround',
         driver: components[0],
         target: curves[0],
-        clearanceMm: wrapClearanceMm,
-        wireDiameterMm,
-        cornerRadiusMm: offsetDistanceMm
+        clearanceMm: wrapClearanceDraft.trim() ? Number(wrapClearanceDraft) : wrapClearanceMm,
+        wireDiameterMm: wrapWireDraft.trim() ? Number(wrapWireDraft) : wireDiameterMm,
+        cornerRadiusMm: cornerRadiusDraft.trim() ? Number(cornerRadiusDraft) : offsetDistanceMm
       },
       at: now()
     });
@@ -113,7 +200,7 @@ export function RelationPanel({ project, selectedIds, dispatchCommand }: Relatio
         type: 'tangentTo',
         driver: components[0],
         target: curves[0],
-        clearanceMm: 0
+        clearanceMm: tangentClearanceDraft.trim() ? Number(tangentClearanceDraft) : 0
       },
       at: now()
     });
@@ -134,15 +221,15 @@ export function RelationPanel({ project, selectedIds, dispatchCommand }: Relatio
   };
 
   const symmetric = () => {
-    if (components.length !== 2) return;
+    if (selected.length !== 2) return;
     dispatchCommand({
       type: 'relation.add',
       projectId: project.id,
       relation: {
         type: 'symmetricTo',
-        driver: components[0],
-        target: components[1],
-        axis: 'x'
+        driver: selected[0],
+        target: selected[1],
+        axis
       },
       at: now()
     });
@@ -157,7 +244,7 @@ export function RelationPanel({ project, selectedIds, dispatchCommand }: Relatio
         type: 'offsetFrom',
         driver: curves[0],
         target: curves[1],
-        distanceMm: 1
+        distanceMm: Number(offsetDraft)
       },
       at: now()
     });
@@ -192,6 +279,15 @@ export function RelationPanel({ project, selectedIds, dispatchCommand }: Relatio
             <span className="relation-detail">
               {describeRelationEntity(project, relation.driver)} → {describeRelationEntity(project, relation.target)}
             </span>
+            {relationValueFields(relation).map((field) => (
+              <RelationValueField
+                key={field.field}
+                relation={relation}
+                field={field}
+                projectId={project.id}
+                dispatchCommand={dispatchCommand}
+              />
+            ))}
           </div>
           <button
             title="Remove this relation"
@@ -205,6 +301,14 @@ export function RelationPanel({ project, selectedIds, dispatchCommand }: Relatio
         </div>
       ))}
 
+      <fieldset className="relation-options">
+        <legend>Relation options</legend>
+        <label>Wire diameter (mm)<input aria-label="Relation wire diameter" type="number" min={0.01} step="any" placeholder={String(wireDiameterMm)} value={wrapWireDraft} onChange={(event) => setWrapWireDraft(event.target.value)} /></label>
+        <label>Wrap clearance (mm)<input aria-label="Wrap clearance" type="number" min={0} step="any" placeholder={String(wrapClearanceMm)} value={wrapClearanceDraft} onChange={(event) => setWrapClearanceDraft(event.target.value)} /></label>
+        <label>Corner radius (mm)<input aria-label="Wrap corner radius" type="number" min={0.000001} step="any" placeholder={String(offsetDistanceMm)} value={cornerRadiusDraft} onChange={(event) => setCornerRadiusDraft(event.target.value)} /></label>
+        <label>Tangent clearance (mm)<input aria-label="Tangent clearance" type="number" min={0} step="any" value={tangentClearanceDraft} onChange={(event) => setTangentClearanceDraft(event.target.value)} /></label>
+        <label>Offset distance (mm)<input aria-label="Offset distance" type="number" min={0.000001} step="any" value={offsetDraft} onChange={(event) => setOffsetDraft(event.target.value)} /></label>
+      </fieldset>
       <div className="relation-actions">
         {components.length === 1 && curves.length === 1 && (
           <>
@@ -217,14 +321,17 @@ export function RelationPanel({ project, selectedIds, dispatchCommand }: Relatio
           </>
         )}
         {components.length === 2 && (
-          <>
-            <button data-testid="relation-concentric" onClick={concentric}>
-              Concentric with {describeRelationEntity(project, components[0])}
-            </button>
+          <button data-testid="relation-concentric" onClick={concentric}>
+            Concentric with {describeRelationEntity(project, components[0])}
+          </button>
+        )}
+        {selected.length === 2 && (
+          <div className="relation-option-row">
+            <select aria-label="Symmetry axis" value={axis} onChange={(event) => setAxis(event.target.value as 'x' | 'y')}><option value="x">X axis</option><option value="y">Y axis</option></select>
             <button data-testid="relation-symmetric" onClick={symmetric}>
-              Mirror of {describeRelationEntity(project, components[0])}
+              Mirror of {describeRelationEntity(project, selected[0])}
             </button>
-          </>
+          </div>
         )}
         {curves.length === 2 && (
           <>

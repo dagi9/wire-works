@@ -24,7 +24,7 @@ export interface ClipboardGroup {
 export function collectClipboardCurves(project: Project, ids: ObjectId[]): ClipboardCurve[] {
   const out: ClipboardCurve[] = [];
   for (const object of Object.values(project.objects)) {
-    if (object.type !== 'sketch') continue;
+    if (object.type !== 'sketch' || object.weaveOwner) continue;
     for (const id of ids) {
       const record = object.curves[id];
       if (!record) continue;
@@ -42,7 +42,7 @@ export function collectClipboardCurves(project: Project, ids: ObjectId[]): Clipb
 /** Find which sketch owns a curve. */
 export function findCurveOwner(project: Project, curveId: ObjectId): { sketchId: ObjectId; visible: boolean } | null {
   for (const object of Object.values(project.objects)) {
-    if (object.type !== 'sketch') continue;
+    if (object.type !== 'sketch' || object.weaveOwner) continue;
     const record = object.curves[curveId];
     if (record) return { sketchId: object.id, visible: record.visible !== false };
   }

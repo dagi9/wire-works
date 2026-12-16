@@ -820,7 +820,7 @@ export function SketchView({
         at: new Date().toISOString()
       } as never);
       if (ok) {
-        useAppStore.setState({ status: `OK: stroke.add — ${segments.length} Bézier segments` });
+        useAppStore.setState({ status: `Freehand stroke added — ${segments.length} Bézier segments` });
       }
       return;
     }
@@ -1034,7 +1034,7 @@ export function SketchView({
         onPointerLeave={onPointerLeave}
         onContextMenu={onContextMenu}
       >
-        <rect x={vb.minX} y={-vb.maxY} width={vb.maxX - vb.minX} height={vb.maxY - vb.minY} fill="#0c0e12" />
+        <rect x={vb.minX} y={-vb.maxY} width={vb.maxX - vb.minX} height={vb.maxY - vb.minY} fill="var(--color-canvas)" />
         {gridLines.map((l, i) =>
           l.x !== undefined ? (
             <line
@@ -1091,7 +1091,7 @@ export function SketchView({
                     points={points}
                     fill={component.style.fill}
                     fillOpacity={component.style.fillOpacity}
-                    stroke={selected ? '#ffd166' : component.style.stroke}
+                    stroke={selected ? 'var(--color-selection)' : component.style.stroke}
                     strokeWidth={selected ? 2.2 : 1.2}
                     strokeDasharray={component.style.strokeDash}
                     vectorEffect="non-scaling-stroke"
@@ -1101,7 +1101,7 @@ export function SketchView({
                   <polyline
                     points={points}
                     fill="none"
-                    stroke={selected ? '#ffd166' : component.style.stroke}
+                    stroke={selected ? 'var(--color-selection)' : component.style.stroke}
                     strokeWidth={selected ? 2.2 : 1.2}
                     strokeDasharray={component.style.strokeDash}
                     vectorEffect="non-scaling-stroke"
@@ -1112,7 +1112,7 @@ export function SketchView({
                   <polygon
                     points={inner}
                     fill="none"
-                    stroke={selected ? '#ffd166' : component.style.stroke}
+                    stroke={selected ? 'var(--color-selection)' : component.style.stroke}
                     strokeWidth={1}
                     strokeDasharray="2 2"
                     vectorEffect="non-scaling-stroke"
@@ -1191,7 +1191,7 @@ export function SketchView({
           const common = {
             points: toPoints(curve),
             fill: curve.closed ? 'rgba(53,196,220,0.08)' : 'none',
-            stroke: selected ? '#ffd166' : 'var(--accent)',
+            stroke: selected ? 'var(--color-selection)' : 'var(--accent)',
             strokeWidth: selected ? 2.6 : 1.6,
             vectorEffect: 'non-scaling-stroke' as const,
             className: 'sketch-curve',
@@ -1334,7 +1334,7 @@ export function SketchView({
       {curves.length === 0 && tool !== 'pen' && (
         <div className="canvas-empty">
           <div style={{ fontSize: 18, marginBottom: 6 }}>Sketch canvas</div>
-          <div>Press <span className="mono">P</span> and click to draw, or run <span className="mono">sketch Earring</span> then <span className="mono">circle 0 0 12</span></div>
+          <div>Press <span className="mono">P</span> and click to draw, or use the Create menu to add a sketch and shape.</div>
           <div style={{ marginTop: 6, color: 'var(--muted)' }}>V select · P pen · K knife · R/E/N/S shapes · H pan · G snap · Space-drag to pan · wheel to zoom</div>
           {onOpenGuide && <button className="help-empty-action" onClick={onOpenGuide}>New here? Open the 5-minute guide</button>}
         </div>

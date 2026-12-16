@@ -8,6 +8,7 @@ import { evaluateParameters } from '../math/expressions';
 import { minimumBendRadiusMm } from '../domain/checks';
 import { minimumBendRadiusPrediction, wrapAllowancePrediction } from '../domain/wireMechanics';
 import { DEFAULT_WIRE_DIAMETER_MM } from '../domain/makeability';
+import { CURVE_SPLIT_POSITION_ERROR, DEFAULT_CURVE_SPLIT_T, isValidCurveSplitPosition } from '../geometry/curveEdit';
 
 const WIRE_PRESETS = [0.2, 0.3, 0.4, 0.5, 0.6, 0.8, 1.0, 1.2, 1.6, 2.0];
 
@@ -42,7 +43,7 @@ function fieldsFor(segment: CurveSegment): FieldDef[] {
       return [
         { key: 'cx', label: 'Center X', value: segment.center.x, apply: (s, v) => ({ ...(s as ArcSegment), center: { ...(s as ArcSegment).center, x: v } }) },
         { key: 'cy', label: 'Center Y', value: segment.center.y, apply: (s, v) => ({ ...(s as ArcSegment), center: { ...(s as ArcSegment).center, y: v } }) },
-        { key: 'r', label: 'Radius', value: segment.radiusMm, apply: (s, v) => ({ ...(s as ArcSegment), radiusMm: Math.max(0.05, v) }) },
+        { key: 'r', label: 'Radius', value: segment.radiusMm, apply: (s, v) => ({ ...(s as ArcSegment), radiusMm: v }) },
         { key: 'sa', label: 'Start angle °', value: radiansToDegrees(segment.startAngleRad), apply: (s, v) => ({ ...(s as ArcSegment), startAngleRad: degreesToRadians(v) }) },
         { key: 'sw', label: 'Sweep °', value: radiansToDegrees(segment.sweepAngleRad), apply: (s, v) => ({ ...(s as ArcSegment), sweepAngleRad: degreesToRadians(v) }) }
       ];
@@ -68,7 +69,13 @@ function NumberField({ label, value, onCommit, unit }: { label: string; value: n
         onFocus={() => { setDraft(String(round3(value))); setEditing(true); }}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={commit}
-        onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            commit();
+            e.currentTarget.blur();
+          }
+        }}
         aria-label={label}
       />
       {unit && <em>{unit}</em>}
@@ -94,6 +101,8 @@ export function CurveInspector({ curve }: { curve: RenderedCurve }) {
 
   const fields = fieldsFor(curve.segment);
   const wireValue = curve.wireDiameterMm;
+  const [splitPosition, setSplitPosition] = useState(String(DEFAULT_CURVE_SPLIT_T));
+  const [splitError, setSplitError] = useState<string | null>(null);
 
   // Always-on makeability numbers (E22-T7): effective wire, modelled bend,
   // required bend radius for the temper in use and the wrap allowance.
@@ -152,7 +161,17 @@ export function CurveInspector({ curve }: { curve: RenderedCurve }) {
       </div>
       <div className="num-grid">
         {fields.map((f) => (
-          <NumberField key={f.key} label={f.label} value={f.value} onCommit={(v) => commit(f.apply(curve.segment, v))} unit="mm" />
+          <NumberField
+            key={f.key}
+            label={f.label}
+            value={f.value}
+            onCommit={(v) => {
+              const segment = f.apply(curve.segment, v);
+              if (segment.type === 'arc' && (!Number.isFinite(segment.radiusMm) || segment.radiusMm <= 0)) return;
+              commit(segment);
+            }}
+            unit="mm"
+          />
         ))}
       </div>
       <div className="row">
@@ -178,14 +197,38 @@ export function CurveInspector({ curve }: { curve: RenderedCurve }) {
           ))}
         </select>
       </div>
-      <div className="row" style={{ gap: 6 }}>
+      <div className="row">
+        <label htmlFor="curve-split-position">Split position</label>
+        <input
+          id="curve-split-position"
+          type="number"
+          min="0.001"
+          max="0.999"
+          step="0.001"
+          value={splitPosition}
+          onChange={(event) => {
+            setSplitPosition(event.target.value);
+            setSplitError(null);
+          }}
+        />
         <button
           disabled={curve.kind === 'arc'}
-          title="Split at the parametric midpoint (arcs split later)"
-          onClick={() => dispatchCommand({ type: 'curve.split', projectId, sketchId, curveId: curve.id, t: 0.5, at: new Date().toISOString() } as never)}
+          title="Split the curve at the chosen parametric position"
+          onClick={() => {
+            const position = Number(splitPosition);
+            if (!isValidCurveSplitPosition(position)) {
+              setSplitError(CURVE_SPLIT_POSITION_ERROR);
+              return;
+            }
+            setSplitError(null);
+            dispatchCommand({ type: 'curve.split', projectId, sketchId, curveId: curve.id, t: position, at: new Date().toISOString() } as never);
+          }}
         >
-          Split @ mid
+          Split curve
         </button>
+        {splitError && <span className="error">{splitError}</span>}
+      </div>
+      <div className="row" style={{ gap: 6 }}>
         <button
           style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}
           onClick={() => {

@@ -8,6 +8,9 @@
   "main": "electron/main.cjs",
   "scripts": {
     "dev": "vite",
+    "assets:brand": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/prepare-brand-assets.ps1 -SourceLogo public/brand/koko-mark.png",
+    "prebuild": "npm run assets:brand",
+    "prepack": "npm run assets:brand",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",

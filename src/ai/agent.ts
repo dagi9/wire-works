@@ -1,5 +1,6 @@
 import type { AiMessage, AiSettings, AiTransport } from './types';
 import { ASSISTANT_TOOLS, runAssistantTool, type AssistantEnvironment } from './tools';
+import { presentCommandLine } from '../app/actionPresentation';
 
 /**
  * E29 — the agent loop.
@@ -21,8 +22,12 @@ export const DEFAULT_MAX_STEPS = 8;
 
 /** One command the assistant ran. */
 export interface AgentCommandRecord {
-  /** The command line. */
+  /** The command line (kept internally for the model and logs). */
   command: string;
+  /** What the maker sees. */
+  title: string;
+  /** Extra values the maker sees. */
+  detail: string;
   /** Did it run? */
   ok: boolean;
   /** What the app said. */
@@ -131,8 +136,11 @@ export async function runAssistantTurn(options: AgentTurnOptions): Promise<Agent
       const args = parseArguments(call.arguments);
       const result = await runAssistantTool(call.name, args, options.environment);
       if (call.name === 'run_command' && typeof args.command === 'string') {
+        const presentation = presentCommandLine(args.command);
         commands.push({
           command: args.command,
+          title: presentation.title,
+          detail: presentation.detail,
           ok: result.ok,
           message: result.content
         });

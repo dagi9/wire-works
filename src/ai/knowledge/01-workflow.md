@@ -58,21 +58,29 @@ project
 └── exports           the manifest of every generated file
 ```
 
-## How to talk to the app
+## How to work in the app
 
-The **command bar** (bottom of the window) is the fastest way to do anything:
-type a verb, press Run. The assistant in the app uses exactly the same verbs,
-so anything the assistant can do, the maker can type.
+Use the task menus and focused forms:
 
-Useful first commands:
+- **Create → Sketch…** starts a named sketch.
+- **Create → Line… / Circle… / Arc… / Cubic curve…** opens an exact-geometry
+  form where every value is visible before it is placed.
+- **Create → Stone… / Bead… / Resin region… / Finding…** creates a real
+  component with editable dimensions.
+- **Create → Ring… / Pendant… / Cuff… / Weave…** opens a configuration form
+  for a ready-made product.
+- The **Library** tab inserts a catalogue part or opens **New entry…** for a
+  maker-owned preset.
+- The **Inspector** edits the selected curve, component or relation. Numeric
+  fields commit on blur or Enter.
+- The **Bench** tab records material, calibration, fixture, measurement,
+  specimen, result and release evidence.
+- The **Edit** menu provides Undo, Redo, Cut, Copy, Paste, Duplicate, Select all
+  and Delete.
 
-- `sketch Earring` — start a sketch
-- `line 0 0 30 0` — a straight wire run
-- `arc 0 0 30 30 0 90` — an arc (centre x y, radius, start, end in degrees)
-- `stone add 8 6 4` — a stone 8 × 6 × 4 mm
-- `finding add earring-hook` — a bought earring hook
-- `group add "Earring hook"` — name the section of the selected paths
-- `jig v2` — derive the peg board, the operation sequence and the cut list
+The assistant can follow the same GUI actions. It reads the document, searches
+this knowledge and proposes a plain-language action. The maker approves or
+dismisses it before anything changes.
 
 ## What the assistant may and may not do
 
@@ -82,7 +90,7 @@ filesystem, run a shell, write code, or reach anything but the model API. Every
 action it takes is a command in the log, so it can be undone like any other
 change.
 
-If the assistant proposes a change, the maker sees the exact command line and
-can approve or dismiss it. When the maker asks for a tip, the assistant answers
-from the knowledge of the app and the workshop rules — and says when a number
-is a heuristic.
+If the assistant proposes a change, the maker sees the action and its values in
+plain language and can approve or dismiss it. When the maker asks for a tip,
+the assistant answers from the knowledge of the app and the workshop rules — and
+says when a number is a heuristic.

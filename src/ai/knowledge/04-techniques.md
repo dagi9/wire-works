@@ -5,8 +5,9 @@ paths, relations and checks with numbers you can change — never a frozen shape
 The built-in catalogue carries the twelve techniques below; the maker's own
 entries live beside them in the library panel and survive a restart.
 
-To insert one from the command line: `recipe <id> [key=value …]`, for example
-`recipe rcp_bezel_stone stoneWidthMm=10 stoneHeightMm=8 wireDiameterMm=0.8`.
+To insert one, open the **Library** panel, choose the technique and select
+**Insert**. The configuration form shows the editable stone, bead, pin and wire
+dimensions before the technique is placed.
 
 ## The techniques
 

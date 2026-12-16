@@ -2,19 +2,11 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-/**
- * The koko shell layout.
- *
- * The workspace holds the two drawer panels. At narrow widths they become
- * overlays, and an overlay that escapes its container covers the header and
- * the command dock — the maker's clicks land on the panel instead of on the
- * button, so the command never runs. These tests read the stylesheet and
- * lock the containing block and the floating overlay in place.
- */
+const APP_DIR = resolve(process.cwd(), 'src/app');
+const ENTRY = readFileSync(resolve(APP_DIR, 'styles.css'), 'utf8');
+const IMPORTS = [...ENTRY.matchAll(/@import\s+['"]([^'"]+)['"]/g)].map((match) => match[1]);
+const CSS = IMPORTS.map((file) => readFileSync(resolve(APP_DIR, file), 'utf8')).join('\n');
 
-const CSS = readFileSync(resolve(process.cwd(), 'src/app/styles.css'), 'utf8');
-
-/** The declarations of one rule, by selector. */
 function rule(selector: string): string {
   const pattern = new RegExp(`(^|\\})\\s*${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\{([^}]*)\\}`, 'm');
   const match = CSS.match(pattern);
@@ -23,37 +15,45 @@ function rule(selector: string): string {
 
 describe('koko shell layout', () => {
   it('makes the workspace the containing block of the drawer panels', () => {
-    // Without this, the absolutely positioned drawers resolve against the
-    // body and slide over the header and the command dock.
     expect(rule('.workspace')).toMatch(/position:\s*relative/);
   });
 
-  it('keeps the wide assistant overlay clear of the command dock', () => {
+  it('keeps the wide assistant overlay inside the workspace', () => {
     const overlay = rule('.assistant-overlay');
-    // The overlay starts below the header and the command bar, and it ends
-    // above the footer.
-    expect(overlay).toMatch(/inset:/);
-    expect(overlay).toContain('var(--shell-header-h)');
-    expect(overlay).toContain('var(--shell-commandbar-h)');
-    expect(overlay).toContain('var(--shell-footer-h)');
+    expect(overlay).toMatch(/position:\s*absolute/);
+    expect(overlay).toMatch(/inset:\s*12px/);
   });
 
-  it('drives the shell rows and the floating overlay from the same tokens', () => {
+  it('drives the three shell rows from the header and footer tokens only', () => {
     const app = rule('.app');
     expect(app).toContain('var(--shell-header-h)');
-    expect(app).toContain('var(--shell-commandbar-h)');
+    expect(app).toContain('minmax(0, 1fr)');
     expect(app).toContain('var(--shell-footer-h)');
-    for (const token of ['--shell-header-h', '--shell-commandbar-h', '--shell-footer-h']) {
-      expect(CSS).toMatch(new RegExp(`${token}:\\s*\\d+px`));
-    }
+    expect(CSS).toMatch(/--shell-header-h:\s*\d+px/);
+    expect(CSS).toMatch(/--shell-footer-h:\s*\d+px/);
+    expect(CSS).not.toContain('--shell-commandbar-h');
   });
 
-  it('gives the narrow-width drawers their bounds from the workspace, not the page', () => {
+  it('keeps narrow drawers clear of the floating canvas controls', () => {
     const narrow = CSS.slice(CSS.indexOf('@media (max-width: 940px)'));
-    const inspector = narrow.match(/\.inspector\s*\{([^}]*)\}/)?.[1] ?? '';
-    expect(inspector).toMatch(/position:\s*absolute/);
-    // top/bottom keep the drawer inside the workspace row.
-    expect(inspector).toMatch(/top:\s*0/);
-    expect(inspector).toMatch(/bottom:\s*0/);
+    const drawers = narrow.match(/\.sidebar,\s*\.inspector\s*\{([^}]*)\}/)?.[1] ?? '';
+    const controls = narrow.match(/\.viewport-tools,\s*\.canvas-tool-rail\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(drawers).toMatch(/position:\s*absolute/);
+    expect(drawers).toMatch(/top:\s*72px/);
+    expect(drawers).toMatch(/bottom:\s*0/);
+    expect(drawers).toMatch(/width:\s*min\(280px,\s*32vw\)/);
+    expect(controls).toMatch(/z-index:\s*25/);
+  });
+
+  it('closes narrow drawers without leaving an overlay over the canvas', () => {
+    const narrow = CSS.slice(CSS.indexOf('@media (max-width: 940px)'));
+    const closed = narrow.match(/\.workspace\.left-closed\s+\.sidebar,\s*\.workspace\.right-closed\s+\.inspector\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(closed).toMatch(/display:\s*none/);
+  });
+
+  it('leaves a usable canvas between open narrow drawers', () => {
+    const drawerWidth = (width: number) => Math.min(280, width * 0.32);
+    expect(900 - drawerWidth(900) * 2).toBeGreaterThanOrEqual(320);
+    expect(678 - drawerWidth(678) * 2).toBeGreaterThanOrEqual(230);
   });
 });

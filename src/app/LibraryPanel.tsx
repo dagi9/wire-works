@@ -31,6 +31,10 @@ export interface LibraryPanelProps {
   project: Project;
   selectedIds: ObjectId[];
   dispatchCommand: (command: Command) => boolean;
+  /** Opens a focused insert/configuration form when the shell provides one. */
+  onConfigure?: (entry: LibraryEntry) => void;
+  /** Opens the custom-entry form when the shell provides one. */
+  onNewEntry?: (kind?: 'stone' | 'bead' | 'finding' | 'recipe' | 'technique') => void;
 }
 
 /** The kind of an entry, readable in the list. */
@@ -84,7 +88,7 @@ export function insertionPosition(project: Project): { x: number; y: number } {
   return { x: (count % 5) * 25, y: Math.floor(count / 5) * 25 };
 }
 
-export function LibraryPanel({ project, selectedIds, dispatchCommand }: LibraryPanelProps) {
+export function LibraryPanel({ project, selectedIds, dispatchCommand, onConfigure, onNewEntry }: LibraryPanelProps) {
   const [search, setSearch] = useState('');
   const [tag, setTag] = useState<string | undefined>(undefined);
   const [restored, setRestored] = useState(false);
@@ -136,6 +140,10 @@ export function LibraryPanel({ project, selectedIds, dispatchCommand }: LibraryP
   const now = () => new Date().toISOString();
 
   const insertEntry = (entry: LibraryEntry) => {
+    if (onConfigure) {
+      onConfigure(entry);
+      return;
+    }
     if (entry.recipeId) {
       const recipe = recipeById(entry.recipeId);
       if (!recipe) return;
@@ -207,22 +215,46 @@ export function LibraryPanel({ project, selectedIds, dispatchCommand }: LibraryP
         ))}
       </div>
 
-      <button
-        className="library-save"
-        data-testid="library-save-selection"
-        disabled={!selectedComponent}
-        title={
-          selectedComponent
-            ? `Save ${selectedComponent.name} in the library`
-            : 'Select a stone, a bead or a finding first'
-        }
-        onClick={saveSelection}
-      >
-        {selectedComponent ? `Save “${selectedComponent.name}”` : 'Save the selected part'}
-      </button>
+      <div className="library-create-actions">
+        <button
+          className="library-save"
+          data-testid="library-save-selection"
+          disabled={!selectedComponent}
+          title={
+            selectedComponent
+              ? `Save ${selectedComponent.name} in the library`
+              : 'Select a stone, a bead or a finding first'
+          }
+          onClick={saveSelection}
+        >
+          {selectedComponent ? `Save “${selectedComponent.name}”` : 'Save the selected part'}
+        </button>
+        <button
+          className="library-new"
+          data-testid="library-new"
+          disabled={!onNewEntry}
+          title={onNewEntry ? 'Add your own part or technique preset' : 'The shell does not provide the custom-entry form'}
+          onClick={() => onNewEntry?.()}
+        >
+          New entry…
+        </button>
+      </div>
 
       <div className="library-list" data-testid="library-list">
-        {visible.length === 0 && <div style={{ color: 'var(--muted)' }}>Nothing matches.</div>}
+        {visible.length === 0 && (
+          <div className="empty-note">
+            <div>Nothing matches. Clear the search or choose another tag.</div>
+            <button
+              type="button"
+              onClick={() => {
+                setSearch('');
+                setTag(undefined);
+              }}
+            >
+              Clear search
+            </button>
+          </div>
+        )}
         {visible.map((entry) => (
           <div key={entry.id} className="library-entry" data-testid="library-entry" data-entry-id={entry.id}>
             <div className="library-entry-body">

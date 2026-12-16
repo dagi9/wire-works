@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { exportCurrentDocumentJson, importDocumentJson, useAppStore } from './store';
 import { HelpPanel } from './HelpPanel';
 import { DesktopUpdateStatus } from './DesktopUpdateStatus';
@@ -17,7 +17,7 @@ import { projectWeaves } from './weaveRendering';
 import type { Vec3 } from '../features/weave/engine/geometry/path3d';
 import { projectComponents } from './componentRendering';
 import { isComponentObject, type ComponentObject } from '../domain/components';
-import { groupObjects, isEntityHidden, isGroupObject } from '../domain/groups';
+import { groupMemberRemovals, groupObjects, isEntityHidden, isGroupObject } from '../domain/groups';
 import { panelsFor, registerPanel } from './panels/registry';
 import { componentPanel } from './panels/componentPanel';
 import { weavePanel } from './panels/weavePanel';
@@ -29,6 +29,10 @@ import { libraryPanel } from './panels/libraryPanel';
 import { assistantPanel } from './panels/assistantPanel';
 import { useAssistantStore } from './assistantStore';
 import { Menu } from './Menu';
+import { WorkspaceDialogs } from './dialogs/WorkspaceDialogs';
+import type { DialogRequest } from './dialogs/types';
+import { BenchWorkspace, type BenchAction } from './BenchWorkspace';
+import type { GuideAction } from './helpContent';
 import { startApplicationWarmup } from './startup';
 import { runMakeability } from '../domain/makeability';
 import { DEFAULT_VIEW } from './canvas/viewTransform';
@@ -58,6 +62,17 @@ import { jobManager } from '../platform/jobs';
 import { parseSvg } from './svgImport';
 import { createId } from '../domain/ids';
 import type { ShapeKind } from '../geometry/shapes';
+import { selectAllWithGroups } from './canvas/selection';
+
+type SaveState = 'saved' | 'saving' | 'unsaved' | 'error';
+type StatusSeverity = 'neutral' | 'success' | 'warning' | 'danger';
+
+function statusSeverity(status: string): StatusSeverity {
+  if (/could not|failed|error|refused|rejected/i.test(status)) return 'danger';
+  if (/warning|requires|invalid|outside|missing/i.test(status)) return 'warning';
+  if (/done|saved|undo|redo|created|added|changed|updated|removed|exported|recorded/i.test(status)) return 'success';
+  return 'neutral';
+}
 
 export function App() {
   const {
@@ -66,22 +81,28 @@ export function App() {
     status,
     jobs,
     activeSketchId,
-    runCommandLine,
     dispatchCommand,
     setActiveSketch,
     undo,
     redo,
-    newDocument,
-    saveNow
+    saveNow,
+    copySelection,
+    cutSelection,
+    pasteClipboard,
+    duplicateSelection
   } = useAppStore();
-  const [commandText, setCommandText] = useState('');
-  const commandInputRef = useRef<HTMLInputElement>(null);
+  const [dialog, setDialog] = useState<DialogRequest | null>(null);
+  const openDialog = useCallback((request: DialogRequest) => setDialog(request), []);
+  const closeDialog = useCallback(() => setDialog(null), []);
   const [helpPanel, setHelpPanel] = useState<{ open: boolean; tab: HelpTabId }>({ open: false, tab: 'quick-start' });
   // koko workspace chrome state — UI only, never part of the document.
   const [leftArea, setLeftArea] = useState<'design' | 'library' | 'bench'>('design');
+  const [benchAction, setBenchAction] = useState<BenchAction | null>(null);
   const [rightArea, setRightArea] = useState<'inspector' | 'weave' | 'assistant'>('inspector');
   const [leftPanelOpen, setLeftPanelOpen] = useState(true);
   const [rightPanelOpen, setRightPanelOpen] = useState(true);
+  const [saveState, setSaveState] = useState<SaveState>('saved');
+  const commandCountRef = useRef(doc.commands.length);
   const viewMode = useAppStore((s) => s.viewMode);
   const setViewMode = useAppStore((s) => s.setViewMode);
   const weaveContentsId = useAppStore((s) => s.weaveContentsId);
@@ -163,6 +184,21 @@ export function App() {
     () => curves.find((c) => c.id === primaryCurveId),
     [curves, primaryCurveId]
   );
+  const selectedReleaseLabel = useMemo(() => {
+    const candidates = [...selectedCurveIds].reverse();
+    if (selectedWeaveId) candidates.push(selectedWeaveId);
+    if (selectedStrandId) candidates.push(selectedStrandId);
+    const features = Object.values(project.features);
+    for (const candidate of candidates) {
+      const direct = features.find((feature) => feature.objectId === candidate);
+      if (direct) return direct.confidence;
+      const curve = curves.find((item) => item.id === candidate);
+      if (!curve) continue;
+      const owner = features.find((feature) => feature.objectId === curve.sketchId);
+      if (owner) return owner.confidence;
+    }
+    return 'Preview';
+  }, [curves, project.features, selectedCurveIds, selectedStrandId, selectedWeaveId]);
   // E22: the design-health findings of the whole project (advisory by default).
   const findings = useMemo(() => runMakeability(project), [project]);
   const setSelection = useAppStore((s) => s.setSelection);
@@ -257,12 +293,25 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    if (commandCountRef.current === doc.commands.length) return;
+    commandCountRef.current = doc.commands.length;
+    setSaveState('unsaved');
+    const timer = window.setTimeout(() => setSaveState('saved'), 2100);
+    return () => window.clearTimeout(timer);
+  }, [doc.commands.length]);
+
+  const saveDocument = () => {
+    setSaveState('saving');
+    try {
+      saveNow();
+      setSaveState('saved');
+    } catch {
+      setSaveState('error');
+    }
+  };
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        commandInputRef.current?.focus();
-        return;
-      }
       const t = e.target as HTMLElement | null;
       const tag = t?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t?.isContentEditable) return;
@@ -279,15 +328,24 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const submitCommand = () => {
-    if (runCommandLine(commandText)) setCommandText('');
-  };
-
-  const loadGuideExample = (command: string) => {
-    setCommandText(command);
-    setHelpPanel({ open: false, tab: 'quick-start' });
-    useAppStore.setState({ status: 'Guide example loaded — review it, then press Run' });
-    requestAnimationFrame(() => commandInputRef.current?.focus());
+  const handleGuideAction = (action: GuideAction) => {
+    setHelpPanel((current) => ({ ...current, open: false }));
+    if (action.target === 'dialog') {
+      openDialog(action.request);
+      return;
+    }
+    if (action.target === 'tool') {
+      if (action.shape) setShapeKind(action.shape);
+      setTool(action.shape ? 'shape' : action.tool === 'freehand' ? 'stroke' : action.tool);
+      setLeftPanelOpen(true);
+      setRightPanelOpen(true);
+      return;
+    }
+    setLeftPanelOpen(true);
+    setRightPanelOpen(true);
+    if (action.area === 'weave') setRightArea('weave');
+    else if (action.area === 'inspector') setRightArea('inspector');
+    else setLeftArea(action.area === 'bench' ? 'bench' : action.area === 'library' ? 'library' : 'design');
   };
 
   const exportJson = () => {
@@ -332,7 +390,7 @@ export function App() {
   // E27: place a reference image under the active sketch.
   const placeUnderlay = async (file: File) => {
     if (!activeSketchId) {
-      useAppStore.setState({ status: 'Place an underlay in a sketch — run: sketch <name>' });
+      useAppStore.setState({ status: 'Create or select a sketch before placing an underlay.' });
       return;
     }
     try {
@@ -387,7 +445,7 @@ export function App() {
   const exportJigSheets = () => {
     const jigs = projectJigs(project);
     if (jigs.length === 0) {
-      useAppStore.setState({ status: 'No jig to print — run: jig v2' });
+      useAppStore.setState({ status: 'No jig to print. Use Create → Jig to generate one.' });
       return;
     }
     for (const jig of jigs) {
@@ -402,7 +460,7 @@ export function App() {
         at: new Date().toISOString()
       });
     }
-    useAppStore.setState({ status: `OK: ${jigs.length} jig sheet(s) exported` });
+    useAppStore.setState({ status: `Exported ${jigs.length} jig sheet(s)` });
   };
 
   const exportCutList = () => {
@@ -429,6 +487,45 @@ export function App() {
     });
   };
 
+  const selectAll = () => {
+    setSelection(selectAllWithGroups(curves, components, project));
+  };
+
+  const deleteSelection = () => {
+    if (selectedCurveIds.length === 0) {
+      useAppStore.setState({ status: 'Nothing selected to delete' });
+      return;
+    }
+    const removedCurveIds = new Set<string>();
+    const removedComponentIds = new Set<string>();
+    for (const id of selectedCurveIds) {
+      const object = project.objects[id];
+      if (!object || !isGroupObject(object)) continue;
+      const removals = groupMemberRemovals(project, object);
+      for (const removal of removals.curveRemovals) {
+        removedCurveIds.add(removal.curveId);
+        dispatchCommand({ type: 'curve.remove', projectId: project.id, sketchId: removal.sketchId, curveId: removal.curveId, at: new Date().toISOString() } as never);
+      }
+      for (const componentId of removals.componentIds) {
+        removedComponentIds.add(componentId);
+        dispatchCommand({ type: 'component.remove', projectId: project.id, componentId, at: new Date().toISOString() } as never);
+      }
+      dispatchCommand({ type: 'group.delete', projectId: project.id, groupId: id, at: new Date().toISOString() } as never);
+    }
+    for (const curve of curves) {
+      if (selectedCurveIds.includes(curve.id) && !removedCurveIds.has(curve.id)) {
+        dispatchCommand({ type: 'curve.remove', projectId: project.id, sketchId: curve.sketchId, curveId: curve.id, at: new Date().toISOString() } as never);
+      }
+    }
+    for (const component of components) {
+      if (selectedCurveIds.includes(component.id) && !removedComponentIds.has(component.id)) {
+        dispatchCommand({ type: 'component.remove', projectId: project.id, componentId: component.id, at: new Date().toISOString() } as never);
+      }
+    }
+    setSelection([]);
+    useAppStore.setState({ status: 'Deleted the selection' });
+  };
+
   const panelContext = {
     project,
     curves,
@@ -438,7 +535,8 @@ export function App() {
     findings,
     selectEntity,
     setSelection,
-    underlay
+    underlay,
+    openDialog
   };
   /** Renders one registered panel with the shared workspace context. */
   const renderPanel = (panel: { id: string; isVisible?: (context: typeof panelContext) => boolean; render: (context: typeof panelContext) => ReactNode }) => {
@@ -480,13 +578,17 @@ export function App() {
         </div>
         <div className="document-block">
           <span className="document-name" title={project.name}>{project.name}</span>
-          <span className="preview-badge" title="Sketches and derived products stay Preview until a measured part agrees">
-            Preview
+          <span
+            className="preview-badge"
+            data-release-label={selectedReleaseLabel}
+            title="The persisted release label of the selected feature"
+          >
+            {selectedReleaseLabel}
           </span>
         </div>
         <div className="header-actions">
           <Menu label="File">
-            <button onClick={() => newDocument()}>New project</button>
+            <button onClick={() => openDialog({ kind: 'new-project' })}>New project…</button>
             <label className="row" style={{ margin: 0 }}>
               <span>Import project…</span>
               <input type="file" accept=".json,application/json" onChange={(e) => e.target.files?.[0] && importJson(e.target.files[0])} />
@@ -496,26 +598,63 @@ export function App() {
               <input type="file" accept=".svg,image/svg+xml" onChange={(e) => e.target.files?.[0] && importSvg(e.target.files[0])} />
             </label>
             <div className="menu-separator" />
+            <button onClick={() => openDialog({ kind: 'project-settings' })}>Project settings…</button>
             <button onClick={exportJson}>Export project JSON</button>
           </Menu>
-          <Menu label="Create">
-            <button onClick={() => runCommandLine(`ring finger=17 wire=${wireDiameterMm} jig=true${materialBatch ? ` material=${materialBatch.id}` : ''}`)}>Ring</button>
-            <button onClick={() => runCommandLine(`pendant width=30 height=40 bail=6 corner=5 wire=${wireDiameterMm}${materialBatch ? ` material=${materialBatch.id}` : ''}`)}>Pendant</button>
-            <button onClick={() => runCommandLine(`cuff wrist=60 wire=${wireDiameterMm} gapDeg=45 jig=true${materialBatch ? ` material=${materialBatch.id}` : ''}`)}>Cuff</button>
-            <button
-              onClick={() => {
-                runCommandLine(`weave width=40 height=30 warp=8 weft=6 wire=${wireDiameterMm} base=1 weaveWire=0.8 pattern=twill2 name="Cuff weave"`);
-                // The new panel is worth looking at: open the weaving tab.
-                setRightArea('weave');
-              }}
-            >
-              Weave
-            </button>
+          <Menu label="Edit">
+            <button onClick={undo} disabled={doc.commands.length === 0}>Undo</button>
+            <button onClick={redo} disabled={future.length === 0}>Redo</button>
+            <div className="menu-separator" />
+            <button onClick={cutSelection} disabled={selectedCurveIds.length === 0}>Cut</button>
+            <button onClick={copySelection} disabled={selectedCurveIds.length === 0}>Copy</button>
+            <button onClick={pasteClipboard}>Paste</button>
+            <button onClick={duplicateSelection} disabled={selectedCurveIds.length === 0}>Duplicate</button>
+            <button onClick={selectAll} disabled={curves.length === 0 && components.length === 0}>Select all</button>
+            <button onClick={deleteSelection} disabled={selectedCurveIds.length === 0}>Delete</button>
+            <div className="menu-separator" />
+            <button onClick={() => openDialog({ kind: 'parameters' })}>Project parameters…</button>
+          </Menu>
+          <Menu label="Create" className="menu-wide">
+            <button onClick={() => openDialog({ kind: 'sketch' })}>Sketch…</button>
+            <div className="menu-separator" />
+            <button onClick={() => openDialog({ kind: 'geometry', geometry: 'line' })}>Line…</button>
+            <button onClick={() => openDialog({ kind: 'geometry', geometry: 'circle' })}>Circle…</button>
+            <button onClick={() => openDialog({ kind: 'geometry', geometry: 'arc' })}>Arc…</button>
+            <button onClick={() => openDialog({ kind: 'geometry', geometry: 'cubic' })}>Cubic curve…</button>
+            <button onClick={() => openDialog({ kind: 'geometry', geometry: 'rect' })}>Rectangle…</button>
+            <button onClick={() => openDialog({ kind: 'geometry', geometry: 'ellipse' })}>Ellipse…</button>
+            <button onClick={() => openDialog({ kind: 'geometry', geometry: 'polygon' })}>Polygon…</button>
+            <button onClick={() => openDialog({ kind: 'geometry', geometry: 'star' })}>Star…</button>
+            <div className="menu-separator" />
+            <button onClick={() => openDialog({ kind: 'product', product: 'ring', values: { jig: true } })}>Ring…</button>
+            <button onClick={() => openDialog({ kind: 'product', product: 'pendant', values: { jig: false } })}>Pendant…</button>
+            <button onClick={() => openDialog({ kind: 'product', product: 'cuff', values: { jig: true } })}>Cuff…</button>
+            <button onClick={() => { setRightArea('weave'); setRightPanelOpen(true); openDialog({ kind: 'weave' }); }}>Weave…</button>
+            <div className="menu-separator" />
+            <button onClick={() => openDialog({ kind: 'component', component: 'stone' })}>Stone…</button>
+            <button onClick={() => openDialog({ kind: 'component', component: 'bead' })}>Bead…</button>
+            <button onClick={() => openDialog({ kind: 'component', component: 'resin' })}>Resin region…</button>
+            <button onClick={() => openDialog({ kind: 'component', component: 'finding' })}>Finding…</button>
+            <div className="menu-separator" />
+            <button onClick={() => openDialog({ kind: 'strand' })}>Strand from active sketch…</button>
+            <button onClick={() => openDialog({ kind: 'mirror-sketch' })}>Mirror active sketch…</button>
+            <button onClick={() => openDialog({ kind: 'jig' })}>Jig…</button>
+          </Menu>
+          <Menu label="Bench">
+            <button onClick={() => { setLeftArea('bench'); setLeftPanelOpen(true); }}>Open Bench</button>
+            <div className="menu-separator" />
+            <button onClick={() => openDialog({ kind: 'jig' })}>Generate jig…</button>
+            <div className="menu-separator" />
+            <button onClick={() => { setLeftArea('bench'); setLeftPanelOpen(true); setBenchAction('material'); }}>Material batch…</button>
+            <button onClick={() => { setLeftArea('bench'); setLeftPanelOpen(true); setBenchAction('calibration'); }}>Calibration set…</button>
+            <button onClick={() => { setLeftArea('bench'); setLeftPanelOpen(true); setBenchAction('fixture'); }}>Fixture…</button>
+            <button onClick={() => { setLeftArea('bench'); setLeftPanelOpen(true); setBenchAction('measurement'); }}>Measurement…</button>
+            <button onClick={() => { setLeftArea('bench'); setLeftPanelOpen(true); setBenchAction('specimen'); }}>Specimen…</button>
+            <button onClick={() => { setLeftArea('bench'); setLeftPanelOpen(true); setBenchAction('result'); }}>Result…</button>
+            <button onClick={() => { setLeftArea('bench'); setLeftPanelOpen(true); setBenchAction('release'); }}>Release…</button>
           </Menu>
           <span className="header-divider" aria-hidden="true" />
-          <button className="compact-action" onClick={undo} disabled={doc.commands.length === 0} title="Undo the last command">Undo</button>
-          <button className="compact-action" onClick={redo} disabled={future.length === 0} title="Redo the undone command">Redo</button>
-          <button className="primary-action" onClick={saveNow} title="Save the document now">Save</button>
+          <button className="compact-action" onClick={saveDocument} title="Save the document now">Save</button>
           <Menu label="Export" align="end" className="menu-wide">
             <button
               onClick={() => {
@@ -635,20 +774,6 @@ export function App() {
         </div>
       </header>
 
-      <div className="commandbar">
-        <span className="command-prompt" aria-hidden="true">›</span>
-        <input
-          ref={commandInputRef}
-          className="command-input mono"
-          aria-label="Command line"
-          value={commandText}
-          placeholder="Type a command — sketch Earring · circle 0 0 12 · jig v2 · recipe rcp_bezel_stone · param wireDiameter = 0.8"
-          onChange={(e) => setCommandText(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && submitCommand()}
-        />
-        <button className="primary-action" onClick={submitCommand}>Run</button>
-        <kbd className="command-hint">Ctrl K</kbd>
-      </div>
       <div className={`workspace${leftPanelOpen ? '' : ' left-closed'}${rightPanelOpen ? '' : ' right-closed'}`}>
         {leftPanelOpen && (
         <aside className="sidebar">
@@ -679,7 +804,7 @@ export function App() {
                 <div className="panel-stack">{designPanels.map(renderPanel)}</div>
                 <section className="panel-section">
                   <h3>Parameters</h3>
-                  {parameters.length === 0 && <p className="empty-note">No parameters yet.</p>}
+                  {parameters.length === 0 && <p className="empty-note">No parameters yet. Open Edit → Project parameters… to add one.</p>}
                   {parameters.map((p) => {
                     const value = evaluated[p.name];
                     return (
@@ -696,7 +821,7 @@ export function App() {
                 </section>
                 <section className="panel-section">
                   <h3>Sketches</h3>
-                  {sketches.length === 0 && <p className="empty-note">No sketches yet.</p>}
+                  {sketches.length === 0 && <p className="empty-note">No sketches yet. Use Create → Sketch… to start one.</p>}
                   {sketches.map((sketch) => (
                     <div key={sketch.id} className="tree-group">
                       <button
@@ -737,7 +862,7 @@ export function App() {
                   <h3>Components</h3>
                   {componentObjects.length === 0 && (
                     <p className="empty-note">
-                      No stones, beads, resin or findings yet. Run: <span className="mono">stone add 8 6 3</span>
+                      No stones, beads, resin or findings yet. Use Create → Stone, Bead, Resin region or Finding.
                     </p>
                   )}
                   {componentObjects.map((component) => (
@@ -802,9 +927,10 @@ export function App() {
             {leftArea === 'bench' && (
               <>
                 <div className="panel-stack">{benchPanels.map(renderPanel)}</div>
+                <BenchWorkspace action={benchAction ?? undefined} onActionHandled={() => setBenchAction(null)} />
                 <section className="panel-section">
                   <h3>Jigs</h3>
-                  {Object.keys(project.jigs).length === 0 && <p className="empty-note">No jigs yet. Run: <span className="mono">jig v2</span></p>}
+                  {Object.keys(project.jigs).length === 0 && <p className="empty-note">No jigs yet. Use Create → Jig to generate one.</p>}
                   {Object.values(project.jigs).map((jig) => (
                     <div key={jig.id} className="row">
                       <span>{jig.name}</span>
@@ -814,7 +940,7 @@ export function App() {
                 </section>
                 <section className="panel-section">
                   <h3>Jobs</h3>
-                  {jobs.length === 0 && <p className="empty-note">No background jobs.</p>}
+                  {jobs.length === 0 && <p className="empty-note">No background jobs. Start a long export from the Export menu to see progress here.</p>}
                   {jobs.map((j) => (
                     <div key={j.id} className="row">
                       <span>{j.name}</span>
@@ -1198,16 +1324,26 @@ export function App() {
           )}
         </aside>
         )}
+        <div id="workspace-overlay-host" className="workspace-overlay-host" />
       </div>
 
       <div className="statusbar">
-        <span>{status}</span>
+        <span className="footer-status status-message" data-severity={statusSeverity(status)} role="status" aria-live="polite">
+          {status}
+        </span>
         <div className="spacer" />
         <DesktopUpdateStatus />
-        <span>commands: {doc.commands.length}</span>
+        <span className="save-status" data-state={saveState}>
+          {saveState === 'saved' ? 'Saved' : saveState === 'saving' ? 'Saving…' : saveState === 'unsaved' ? 'Unsaved changes' : 'Save failed'}
+        </span>
+        <span className="autosave-status" data-save-state={saveState}>
+          {saveState === 'saved' ? 'Autosave on' : saveState === 'saving' ? 'Autosaving…' : saveState === 'unsaved' ? 'Autosave pending' : 'Autosave failed'}
+        </span>
+        <span>changes: {doc.commands.length}</span>
       </div>
 
-      {helpPanel.open && <HelpPanel initialTab={helpPanel.tab} onClose={() => setHelpPanel((current) => ({ ...current, open: false }))} onLoadExample={loadGuideExample} />}
+      {dialog && <WorkspaceDialogs request={dialog} onClose={closeDialog} />}
+      {helpPanel.open && <HelpPanel initialTab={helpPanel.tab} onClose={() => setHelpPanel((current) => ({ ...current, open: false }))} onGuideAction={handleGuideAction} />}
     </div>
   );
 }

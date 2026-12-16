@@ -6,6 +6,7 @@ import type { Project } from '../../domain/project';
 import type { RenderedComponent } from '../componentRendering';
 import type { RenderedCurve } from '../sketchGeometry';
 import type { UnderlayRecord } from '../../domain/objects';
+import type { DialogRequest } from '../dialogs/types';
 
 /**
  * E21 panel registry (roadmap invariant I13).
@@ -32,6 +33,8 @@ export interface PanelContext {
   setSelection: (ids: ObjectId[]) => void;
   /** E27: the reference image under the active sketch. */
   underlay?: UnderlayRecord;
+  /** Opens a focused creation/configuration form when the shell provides one. */
+  openDialog?: (request: DialogRequest) => void;
 }
 
 export interface PanelDefinition {

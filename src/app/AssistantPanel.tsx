@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AI_MODELS, type AiReasoningEffort, type AiSettings } from '../ai/types';
 import { takesReasoningEffort, takesTools } from '../ai/providerModels';
 import { createAiTransport } from '../platform/aiTransport';
 import { useAssistantStore } from './assistantStore';
+import { sanitizeAssistantText } from './assistantText';
 
 /**
  * E29 — the bench assistant in the panel.
@@ -40,12 +42,12 @@ function ApprovalCard(): React.ReactElement | null {
   return (
     <div className="assistant-approval" role="group" aria-label="Action waiting for approval">
       <div className="assistant-approval-title">{approval.title}</div>
-      <code className="assistant-approval-detail mono">{approval.detail}</code>
+      <div className="assistant-approval-detail">{approval.detail}</div>
       <div className="assistant-approval-actions">
-        <button type="button" onClick={approve} aria-label="Run this command">
-          Run
+        <button type="button" onClick={approve} aria-label="Approve action">
+          Approve
         </button>
-        <button type="button" onClick={dismiss} aria-label="Dismiss this command">
+        <button type="button" onClick={dismiss} aria-label="Dismiss action">
           Dismiss
         </button>
       </div>
@@ -65,8 +67,8 @@ function Transcript(): React.ReactElement {
   if (messages.length === 0) {
     return (
       <p className="assistant-hint">
-        Ask for a tip, or ask it to draw something. It knows the workflow, the commands, the numbers of the
-        workshop and the bench tips — and it can run the app&rsquo;s own commands (never anything else).
+        Ask for a tip, or ask it to draw something. It knows the workflow, the numbers of the
+        workshop and the bench tips — and it can apply the app&rsquo;s own actions (never anything else).
       </p>
     );
   }
@@ -76,12 +78,15 @@ function Transcript(): React.ReactElement {
       {messages.map((message) => (
         <div key={message.id} className={`assistant-message assistant-message-${message.role}`}>
           <div className="assistant-message-role">{message.role === 'maker' ? 'You' : 'Assistant'}</div>
-          <div className="assistant-message-text">{message.text}</div>
+          <div className="assistant-message-text">
+            {message.role === 'assistant' ? sanitizeAssistantText(message.text) : message.text}
+          </div>
           {message.commands.length > 0 ? (
             <ul className="assistant-command-log">
               {message.commands.map((command, index) => (
                 <li key={`${message.id}-${index}`} className={command.ok ? 'ok' : 'failed'}>
-                  <code className="mono">{command.command}</code>
+                  <span className="assistant-action-title">{command.title}</span>
+                  {command.detail ? <span className="assistant-action-detail">{command.detail}</span> : null}
                   <span>{command.ok ? ' — done' : ' — refused'}</span>
                 </li>
               ))}
@@ -295,17 +300,17 @@ function SettingsDrawer(): React.ReactElement {
       )}
       {takesTools(draft.baseUrl, draft.model) ? null : (
         <p className="assistant-settings-note">
-          This model takes no tools — it can talk, but it cannot run the commands of the app.
+          This model takes no tools — it can talk, but it cannot apply the app’s actions.
         </p>
       )}
       <label className="assistant-settings-check">
         <input
           type="checkbox"
-          aria-label="Ask before every command"
+          aria-label="Ask before every action"
           checked={draft.confirmActions}
           onChange={(event) => setDraft({ ...draft, confirmActions: event.target.checked })}
         />
-        <span>Ask before every command</span>
+        <span>Ask before every action</span>
       </label>
       <div className="assistant-settings-actions">
         <button type="button" onClick={() => void submit()}>
@@ -358,9 +363,111 @@ function Chat(): React.ReactElement {
   );
 }
 
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])'
+].join(',');
+
+function focusableElements(container: HTMLElement): HTMLElement[] {
+  return [...container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)].filter(
+    (element) => !element.hasAttribute('hidden') && element.getAttribute('aria-hidden') !== 'true'
+  );
+}
+
+function useOverlayFocusTrap(containerRef: React.RefObject<HTMLElement | null>, onClose: () => void): void {
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusFirst = () => {
+      const items = focusableElements(container);
+      (items[0] ?? container).focus();
+    };
+    focusFirst();
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        closeRef.current();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const items = focusableElements(container);
+      if (items.length === 0) {
+        event.preventDefault();
+        container.focus();
+        return;
+      }
+      const first = items[0];
+      const last = items[items.length - 1];
+      const active = document.activeElement;
+      if (!container.contains(active)) {
+        event.preventDefault();
+        first.focus();
+      } else if (event.shiftKey && active === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown, true);
+      if (previous?.isConnected) previous.focus();
+    };
+  }, [containerRef]);
+}
+
+function WorkspaceOverlay({ children }: { children: React.ReactNode }): React.ReactElement {
+  const host = typeof document === 'undefined'
+    ? null
+    : document.getElementById('workspace-overlay-host') ?? document.querySelector('.workspace');
+  return host ? <>{createPortal(children, host)}</> : <>{children}</>;
+}
+
+function AssistantWideOverlayContent(): React.ReactElement {
+  const toggleWide = useAssistantStore((state) => state.toggleWide);
+  const overlayRef = useRef<HTMLDivElement>(null);
+  useOverlayFocusTrap(overlayRef, toggleWide);
+
+  return (
+    <div ref={overlayRef} className="assistant-overlay" role="dialog" aria-modal="true" aria-label="Bench assistant" tabIndex={-1}>
+      <div className="assistant-overlay-head">
+        <strong>Bench assistant</strong>
+        <button type="button" onClick={toggleWide} aria-label="Close the wide assistant">
+          Close
+        </button>
+      </div>
+      <div className="assistant-overlay-body">
+        <Chat />
+      </div>
+    </div>
+  );
+}
+
+export function AssistantWideOverlay(): React.ReactElement | null {
+  const wide = useAssistantStore((state) => state.wide);
+  if (!wide) return null;
+  return (
+    <WorkspaceOverlay>
+      <AssistantWideOverlayContent />
+    </WorkspaceOverlay>
+  );
+}
+
 /** The panel of the assistant (the inspector region). */
 export function AssistantPanel(): React.ReactElement {
-  const wide = useAssistantStore((state) => state.wide);
   const toggleWide = useAssistantStore((state) => state.toggleWide);
   const settingsLoaded = useAssistantStore((state) => state.settingsLoaded);
   const loadSettings = useAssistantStore((state) => state.loadSettings);
@@ -370,34 +477,21 @@ export function AssistantPanel(): React.ReactElement {
     if (!settingsLoaded) void loadSettings();
   }, [settingsLoaded, loadSettings]);
 
-  if (wide) {
-    return (
-      <div className="assistant-overlay" role="dialog" aria-label="Bench assistant">
-        <div className="assistant-overlay-head">
-          <strong>Bench assistant</strong>
-          <button type="button" onClick={toggleWide} aria-label="Close the wide assistant">
-            Close
-          </button>
-        </div>
-        <div className="assistant-overlay-body">
-          <Chat />
-        </div>
-      </div>
-    );
-  }
-
   return (
-    <div className="assistant-panel">
-      <div className="assistant-panel-head">
-        <strong>Bench assistant</strong>
-        <div className="assistant-panel-head-actions">
-          {!hasKey ? <span className="assistant-badge">no key</span> : null}
-          <button type="button" onClick={toggleWide} aria-label="Open the assistant wide">
-            Wide
-          </button>
+    <>
+      <div className="assistant-panel">
+        <div className="assistant-panel-head">
+          <strong>Bench assistant</strong>
+          <div className="assistant-panel-head-actions">
+            {!hasKey ? <span className="assistant-badge">no key</span> : null}
+            <button type="button" onClick={toggleWide} aria-label="Open the assistant wide">
+              Wide
+            </button>
+          </div>
         </div>
+        <Chat />
       </div>
-      <Chat />
-    </div>
+      <AssistantWideOverlay />
+    </>
   );
 }

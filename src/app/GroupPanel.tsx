@@ -50,6 +50,7 @@ export function GroupPanel({ project, selectedIds, dispatchCommand, setSelection
   );
   const [editing, setEditing] = useState<ObjectId | null>(null);
   const [draft, setDraft] = useState('');
+  const [newName, setNewName] = useState(`Section ${groups.length + 1}`);
 
   const now = () => new Date().toISOString();
 
@@ -60,7 +61,7 @@ export function GroupPanel({ project, selectedIds, dispatchCommand, setSelection
     dispatchCommand({
       type: 'group.add',
       projectId: project.id,
-      name: `Section ${groups.length + 1}`,
+      name: newName.trim() || `Section ${groups.length + 1}`,
       memberIds: selectedMembers,
       at: now()
     });
@@ -161,6 +162,20 @@ export function GroupPanel({ project, selectedIds, dispatchCommand, setSelection
                 Rename
               </button>
               <button
+                title="Add the current selection to this group"
+                disabled={!selectedMembers.some((id) => !members.some((member) => member.id === id))}
+                onClick={() => dispatchCommand({ type: 'group.addMembers', projectId: project.id, groupId: group.id, memberIds: selectedMembers.filter((id) => !members.some((member) => member.id === id)), at: now() })}
+              >
+                Add selected
+              </button>
+              <button
+                title="Remove the current selection from this group"
+                disabled={!selectedMembers.some((id) => members.some((member) => member.id === id))}
+                onClick={() => dispatchCommand({ type: 'group.removeMembers', projectId: project.id, groupId: group.id, memberIds: selectedMembers.filter((id) => members.some((member) => member.id === id)), at: now() })}
+              >
+                Remove selected
+              </button>
+              <button
                 title="Remove the group — the members stay in the document"
                 data-testid="group-delete"
                 onClick={() =>
@@ -174,15 +189,18 @@ export function GroupPanel({ project, selectedIds, dispatchCommand, setSelection
         );
       })}
 
-      <button
-        className="group-create"
-        data-testid="group-create"
-        disabled={selectedMembers.length === 0}
-        title="Group the current selection"
-        onClick={createGroup}
-      >
-        Group selection ({selectedMembers.length})
-      </button>
+      <div className="group-create-form">
+        <input aria-label="New group name" value={newName} onChange={(event) => setNewName(event.target.value)} />
+        <button
+          className="group-create"
+          data-testid="group-create"
+          disabled={selectedMembers.length === 0 || !newName.trim()}
+          title="Group the current selection"
+          onClick={createGroup}
+        >
+          Group selection ({selectedMembers.length})
+        </button>
+      </div>
     </div>
   );
 }

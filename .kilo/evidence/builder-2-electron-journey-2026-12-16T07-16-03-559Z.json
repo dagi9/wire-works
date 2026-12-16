@@ -1,0 +1,242 @@
+{
+  "route": "A",
+  "status": "passed",
+  "startedAt": "2026-12-16T07:16:03.570Z",
+  "completedAt": "2026-12-16T07:16:18.302Z",
+  "profileDir": "C:\\Users\\mahea\\AppData\\Local\\Temp\\wireworks-electron-journey-1120-1797405363566",
+  "cdpPort": 9333,
+  "steps": [
+    {
+      "name": "Launch Electron with isolated profile",
+      "status": "passed",
+      "at": "2026-12-16T07:16:04.535Z",
+      "executable": "C:\\Users\\mahea\\Documents\\wire-works\\node_modules\\electron\\dist\\electron.exe",
+      "profileDir": "C:\\Users\\mahea\\AppData\\Local\\Temp\\wireworks-electron-journey-1120-1797405363566",
+      "remoteDebuggingPort": 9333,
+      "visibleRawCommandMarkers": []
+    },
+    {
+      "name": "Discover the production renderer target",
+      "status": "passed",
+      "at": "2026-12-16T07:16:05.945Z",
+      "url": "file:///C:/Users/mahea/Documents/wire-works/dist/index.html",
+      "title": "",
+      "webSocketDebuggerUrl": "ws://127.0.0.1:9333/devtools/page/163B2148817029457D3624DE57539E22",
+      "visibleRawCommandMarkers": []
+    },
+    {
+      "name": "Attach over Chrome DevTools Protocol",
+      "status": "passed",
+      "at": "2026-12-16T07:16:07.638Z",
+      "targetUrl": "file:///C:/Users/mahea/Documents/wire-works/dist/index.html",
+      "visibleRawCommandMarkers": []
+    },
+    {
+      "name": "Create a named project",
+      "status": "passed",
+      "at": "2026-12-16T07:16:08.238Z",
+      "projectName": "Electron Journey Pendant",
+      "screenshot": ".kilo/evidence/builder-2-electron-journey-2026-12-16T07-16-03-559Z-01-new-project.png",
+      "visibleRawCommandMarkers": []
+    },
+    {
+      "name": "Record a material batch",
+      "status": "passed",
+      "at": "2026-12-16T07:16:09.117Z",
+      "screenshot": ".kilo/evidence/builder-2-electron-journey-2026-12-16T07-16-03-559Z-02-material-batch.png",
+      "visibleRawCommandMarkers": []
+    },
+    {
+      "name": "Record a calibration set",
+      "status": "passed",
+      "at": "2026-12-16T07:16:09.226Z",
+      "materialFamily": "copper",
+      "diameterRangeMm": [
+        0.2,
+        2
+      ],
+      "visibleRawCommandMarkers": []
+    },
+    {
+      "name": "Record a calibration fixture",
+      "status": "passed",
+      "at": "2026-12-16T07:16:09.337Z",
+      "fixtureName": "Journey mandrel set",
+      "fixtureType": "mandrel",
+      "visibleRawCommandMarkers": []
+    },
+    {
+      "name": "Record a calibration measurement",
+      "status": "passed",
+      "at": "2026-12-16T07:16:09.459Z",
+      "operator": "Builder 2",
+      "specimenIdentifier": "CAL-SPEC-1",
+      "method": "Mandrel bend and unload check",
+      "visibleRawCommandMarkers": []
+    },
+    {
+      "name": "Create the pendant through the Create menu",
+      "status": "passed",
+      "at": "2026-12-16T07:16:09.894Z",
+      "materialBatchId": "mat_prj_f89f950a-08b8-4015-be91-48d1030d1999_1",
+      "projectNameInHeader": "Electron Journey Pendant",
+      "pendantVisibleInDesignTree": true,
+      "screenshot": ".kilo/evidence/builder-2-electron-journey-2026-12-16T07-16-03-559Z-03-pendant-created.png",
+      "visibleRawCommandMarkers": []
+    },
+    {
+      "name": "Edit a numeric curve field",
+      "status": "passed",
+      "at": "2026-12-16T07:16:11.441Z",
+      "field": "Start X",
+      "original": -10,
+      "edited": -8.75,
+      "commandCount": 6,
+      "legibility": {
+        "legible": true,
+        "label": "Start X",
+        "value": "-8.75",
+        "valueLength": 5,
+        "rect": {
+          "width": 72,
+          "height": 32
+        },
+        "clientWidth": 70,
+        "clientHeight": 30,
+        "scrollWidth": 70,
+        "usableWidth": 52,
+        "measuredTextWidth": 29.04052734375,
+        "maximumReadableCharacters": 8,
+        "color": "rgb(243, 246, 244)",
+        "colorAlpha": 1,
+        "opacity": 1,
+        "nonZeroBox": true,
+        "nonTransparent": true,
+        "readable": true,
+        "scrollClipped": false,
+        "valueClipped": false
+      },
+      "narrowLegibility": {
+        "legible": true,
+        "label": "Start X",
+        "value": "-8.75",
+        "valueLength": 5,
+        "rect": {
+          "width": 158.59375,
+          "height": 32
+        },
+        "clientWidth": 157,
+        "clientHeight": 30,
+        "scrollWidth": 157,
+        "usableWidth": 139,
+        "measuredTextWidth": 29.04052734375,
+        "maximumReadableCharacters": 23,
+        "color": "rgb(243, 246, 244)",
+        "colorAlpha": 1,
+        "opacity": 1,
+        "nonZeroBox": true,
+        "nonTransparent": true,
+        "readable": true,
+        "scrollClipped": false,
+        "valueClipped": false
+      },
+      "narrowScreenshot": ".kilo/evidence/builder-2-electron-journey-2026-12-16T07-16-03-559Z-04b-curve-edited-narrow.png",
+      "screenshot": ".kilo/evidence/builder-2-electron-journey-2026-12-16T07-16-03-559Z-04-curve-edited.png",
+      "visibleRawCommandMarkers": []
+    },
+    {
+      "name": "Verify undo and redo restore exact document state",
+      "status": "passed",
+      "at": "2026-12-16T07:16:15.810Z",
+      "exactUndoMatch": true,
+      "exactRedoMatch": true,
+      "screenshot": ".kilo/evidence/builder-2-electron-journey-2026-12-16T07-16-03-559Z-05-undo-redo.png",
+      "visibleRawCommandMarkers": []
+    },
+    {
+      "name": "Reload and recover the saved document",
+      "status": "passed",
+      "at": "2026-12-16T07:16:16.730Z",
+      "exactReloadRecovery": true,
+      "recoveredCommandCount": 6,
+      "recoveredProjectName": "Electron Journey Pendant",
+      "recoveredEditedValue": -8.75,
+      "legibility": {
+        "legible": true,
+        "label": "Start X",
+        "value": "-8.75",
+        "valueLength": 5,
+        "rect": {
+          "width": 72,
+          "height": 32
+        },
+        "clientWidth": 70,
+        "clientHeight": 30,
+        "scrollWidth": 70,
+        "usableWidth": 52,
+        "measuredTextWidth": 29.04052734375,
+        "maximumReadableCharacters": 8,
+        "color": "rgb(243, 246, 244)",
+        "colorAlpha": 1,
+        "opacity": 1,
+        "nonZeroBox": true,
+        "nonTransparent": true,
+        "readable": true,
+        "scrollClipped": false,
+        "valueClipped": false
+      },
+      "screenshot": ".kilo/evidence/builder-2-electron-journey-2026-12-16T07-16-03-559Z-06-reload-recovered.png",
+      "visibleRawCommandMarkers": []
+    },
+    {
+      "name": "Refuse ManufacturingValidated before physical evidence",
+      "status": "passed",
+      "at": "2026-12-16T07:16:17.100Z",
+      "refusal": "ManufacturingValidated requires an accepted physical test result for the feature or its material batch",
+      "visibleRawCommandMarkers": []
+    },
+    {
+      "name": "Record a physical specimen and accepted result",
+      "status": "passed",
+      "at": "2026-12-16T07:16:17.769Z",
+      "screenshot": ".kilo/evidence/builder-2-electron-journey-2026-12-16T07-16-03-559Z-08-physical-result.png",
+      "visibleRawCommandMarkers": []
+    },
+    {
+      "name": "Promote the feature to ManufacturingValidated",
+      "status": "passed",
+      "at": "2026-12-16T07:16:17.998Z",
+      "releaseLabel": "ManufacturingValidated",
+      "screenshot": ".kilo/evidence/builder-2-electron-journey-2026-12-16T07-16-03-559Z-09-manufacturing-validated.png",
+      "visibleRawCommandMarkers": []
+    },
+    {
+      "name": "Export and inspect project JSON",
+      "status": "passed",
+      "at": "2026-12-16T07:16:18.175Z",
+      "exportPath": ".kilo/evidence/builder-2-electron-journey-2026-12-16T07-16-03-559Z-export.json",
+      "download": {
+        "filename": "electron-journey-pendant.wireworks.json",
+        "href": "blob:file:///ec3dd720-f0aa-4aa8-b785-f34192f3b3bc"
+      },
+      "releaseLabels": [
+        "ManufacturingValidated",
+        "Preview"
+      ],
+      "commandCount": 9,
+      "visibleRawCommandMarkers": [],
+      "screenshot": ".kilo/evidence/builder-2-electron-journey-2026-12-16T07-16-03-559Z-10-exported-json.png"
+    },
+    {
+      "name": "Journey complete",
+      "status": "passed",
+      "at": "2026-12-16T07:16:18.298Z",
+      "screenshot": ".kilo/evidence/builder-2-electron-journey-2026-12-16T07-16-03-559Z-11-final.png",
+      "summaryPath": ".kilo/evidence/builder-2-electron-journey-2026-12-16T07-16-03-559Z.json"
+    }
+  ],
+  "electronLogs": [
+    "\r\n",
+    "\r\nDevTools listening on ws://127.0.0.1:9333/devtools/browser/1acb0bd7-f5b6-4991-a73a-92b339662db8\r\n"
+  ]
+}

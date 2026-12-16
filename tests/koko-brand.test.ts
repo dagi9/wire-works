@@ -7,7 +7,6 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { HelpPanel } from '../src/app/HelpPanel';
 import { ASSISTANT_ROLE } from '../src/ai/prompt';
-import { COMMAND_REFERENCE } from '../src/ai/tools';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const readBytes = (path: string) => readFileSync(resolve(ROOT, path));
@@ -69,10 +68,9 @@ describe('koko product naming', () => {
   });
 
   it('uses the current name in the guide and assistant surfaces', () => {
-    render(createElement(HelpPanel, { onClose: () => undefined, onLoadExample: () => undefined }));
+    render(createElement(HelpPanel, { onClose: () => undefined, onGuideAction: () => undefined }));
     expect(screen.getByRole('dialog', { name: 'koko wire works guide' })).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Learn koko wire works in five minutes' })).toBeTruthy();
     expect(ASSISTANT_ROLE).toContain('bench assistant of koko wire works');
-    expect(COMMAND_REFERENCE).toContain('command line of koko wire works');
   });
 });

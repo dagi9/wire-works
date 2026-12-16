@@ -71,15 +71,37 @@ function worstCornerDeg(path: Path3D): number {
   return worst;
 }
 
-/** The closest the two wires come to each other, in millimetres. */
-function closestApproach(a: Path3D, b: Path3D): number {
+/** Whether the sampled wires approach closer than the given clearance. */
+function approachesCloserThan(a: Path3D, b: Path3D, clearanceMm: number): boolean {
   const samplesA = pathSample(a, 600);
   const samplesB = pathSample(b, 600);
-  let closest = Number.POSITIVE_INFINITY;
-  for (const point of samplesA) {
-    for (const other of samplesB) closest = Math.min(closest, distance3(point, other));
+  const cellSize = Math.max(clearanceMm, 0.001);
+  const cellKey = (x: number, y: number, z: number) => `${Math.floor(x / cellSize)},${Math.floor(y / cellSize)},${Math.floor(z / cellSize)}`;
+  const grid = new Map<string, Vec3[]>();
+  for (const point of samplesB) {
+    const key = cellKey(point.x, point.y, point.z);
+    const cell = grid.get(key);
+    if (cell) cell.push(point);
+    else grid.set(key, [point]);
   }
-  return closest;
+
+  for (const point of samplesA) {
+    const x = Math.floor(point.x / cellSize);
+    const y = Math.floor(point.y / cellSize);
+    const z = Math.floor(point.z / cellSize);
+    for (let dx = -1; dx <= 1; dx += 1) {
+      for (let dy = -1; dy <= 1; dy += 1) {
+        for (let dz = -1; dz <= 1; dz += 1) {
+          const candidates = grid.get(`${x + dx},${y + dy},${z + dz}`);
+          if (!candidates) continue;
+          for (const other of candidates) {
+            if (distance3(point, other) < clearanceMm) return true;
+          }
+        }
+      }
+    }
+  }
+  return false;
 }
 
 describe('weave — shape', () => {
@@ -129,7 +151,7 @@ describe('weave — shape', () => {
     const bases = weave.strands.filter((strand) => strand.role === 'base');
     for (const weft of wefts) {
       for (const base of bases) {
-        expect(closestApproach(weft.path, base.path)).toBeGreaterThan(h - 0.05);
+        expect(approachesCloserThan(weft.path, base.path, h - 0.05)).toBe(false);
       }
     }
   });

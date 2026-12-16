@@ -93,6 +93,8 @@ describe('weave panel — the panel as a smart object', () => {
     );
     const x = screen.getByTestId('weave-placement-x') as HTMLInputElement;
     fireEvent.change(x, { target: { value: '55' } });
+    expect(commands).toHaveLength(0);
+    fireEvent.blur(x);
     const command = commands.at(-1);
     expect(command.type).toBe('weave.setPlacement');
     expect(command.positionMm).toEqual({ x: 55 });
@@ -113,6 +115,8 @@ describe('weave panel — the panel as a smart object', () => {
     );
     const turn = screen.getByTestId('weave-placement-rz') as HTMLInputElement;
     fireEvent.change(turn, { target: { value: '30' } });
+    expect(commands).toHaveLength(0);
+    fireEvent.blur(turn);
     const command = commands.at(-1);
     expect(command.type).toBe('weave.setPlacement');
     expect(command.rotationDeg).toEqual({ z: 30 });
@@ -179,6 +183,8 @@ describe('weave panel — the panel as a smart object', () => {
     );
     const moveZ = screen.getByTestId('weave-strand-move-z') as HTMLInputElement;
     fireEvent.change(moveZ, { target: { value: '2.5' } });
+    expect(commands).toHaveLength(0);
+    fireEvent.blur(moveZ);
     const command = commands.at(-1);
     expect(command.type).toBe('weave.setOverride');
     expect(command.patch.kind).toBe('moveStrand');

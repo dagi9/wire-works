@@ -10,6 +10,7 @@ import { mapWeaveToCylinder } from './geometry/cylinder';
 import { solveCord } from './geometry/cord';
 import { solveWhip } from './geometry/whip';
 import { solveShapeWeave } from './geometry/shapeWeave';
+import { solveSmartShapeWeave } from './geometry/smartShapeWeave';
 import type { ShapeOutline } from './geometry/outline';
 import { CORD_DEFAULTS, SHAPE_DEFAULTS, WHIP_DEFAULTS, type WeaveTechnique, type ShapeWeaveMode } from './techniques';
 import {
@@ -89,6 +90,8 @@ export interface WeaveRecipeParams {
   outline?: ShapeOutline;
   /** Shape weave: follow the sketch when the outline is rebuilt. */
   followSketch?: boolean;
+  /** Smart-object semantics: fixed stations and edited bases resolved before wefts. */
+  shapeSemanticsVersion?: 2;
 }
 
 export const DEFAULT_RECIPE_PARAMS: WeaveRecipeParams = {
@@ -638,6 +641,50 @@ function solveShapeRecipe(recipe: WeaveRecipe, overrides: WeaveOverrides): Solve
   const offStations = (overrides.stationOff ?? []).filter(
     (station) => station >= 0 && station < matrix.pickCount
   );
+  if (params.shapeSemanticsVersion === 2) {
+    const keyMap = strandKeyMap(recipe, overrides);
+    const baseKeys = [...keyMap.entries()]
+      .filter(([, ref]) => ref.role === 'base')
+      .sort((a, b) => a[1].index - b[1].index)
+      .map(([key]) => key);
+    const handShaped: boolean[] = [];
+    const basePaths = baseKeys.map((key, index) => {
+      const recipeEnd = key.startsWith('base:') ? Number(key.slice(5)) : -1;
+      const path = overrides.wirePaths?.[key];
+      const edits = (overrides.strandEdits ?? []).filter((edit) => edit.strandKey === key);
+      if (path || edits.length > 0 || (overrides.wireShapeOps ?? []).some((op) => op.end === recipeEnd)) {
+        handShaped[index] = true;
+      }
+      return path;
+    });
+    // Loop/wave operations on a default base must also happen before wefts.
+    const defaultShapes = baseKeys.map((key) => {
+      const recipeEnd = key.startsWith('base:') ? Number(key.slice(5)) : -1;
+      return (overrides.wireShapeOps ?? []).filter((op) => op.end === recipeEnd);
+    });
+    const baseEdits = baseKeys.map((key) => (overrides.strandEdits ?? []).filter((edit) => edit.strandKey === key));
+    const solved = solveSmartShapeWeave(
+      matrix,
+      {
+        outline,
+        mode: params.shapeMode ?? 'threading',
+        baseWireMm: params.baseWireMm,
+        weaveWireMm: params.weaveWireMm,
+        bendFactor: params.bendFactor,
+        clearanceMm: params.clearanceMm,
+        tailMm: params.tailMm,
+        stackPitchMm: params.stackPitchMm,
+        nestStepMm: params.nestStepMm
+      },
+      { offStations, basePaths, handShaped, defaultShapes, baseEdits }
+    );
+    const postOverrides: WeaveOverrides = {
+      ...overrides,
+      strandEdits: (overrides.strandEdits ?? []).filter((edit) => !edit.strandKey.startsWith('base:') && !edit.strandKey.startsWith('baseAdded:'))
+    };
+    const weave = applyStrandEdits(withAdditions(solved, overrides), recipe, postOverrides);
+    return { weave, matrix, diagnostics: weave.diagnostics };
+  }
 
   const solved = solveShapeWeave(
     matrix,

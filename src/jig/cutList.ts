@@ -84,7 +84,7 @@ export function cutListBySection(project: Project): CutListEntry[] {
     const wrapLengthsMm: number[] = [];
     for (const curveId of curveIds) {
       for (const sketch of Object.values(project.objects)) {
-        if (sketch.type !== 'sketch') continue;
+        if (sketch.type !== 'sketch' || sketch.weaveOwner) continue;
         const record = sketch.curves[curveId];
         if (!record) continue;
         const lengthMm = arcLengthMm({
