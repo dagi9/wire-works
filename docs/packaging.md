@@ -11,7 +11,7 @@ The current `electron-builder.yml` configuration is authoritative:
 - Target: assisted, per-user NSIS installer (`oneClick: false`, `perMachine: false`) for `x64`
 - Installer name: `koko-wire-works-Setup-${version}-${arch}.${ext}`
 - Output directory: `release/`
-- Publish target: GitHub Releases in `dagi9/wire-works`
+- Updater metadata target: GitHub Releases in `dagi9/wire-works` (the `publish:` block in `electron-builder.yml` remains authoritative)
 
 These compatibility and product identifiers do not change between releases.
 
@@ -28,7 +28,9 @@ The release directory contains:
 - `koko-wire-works-Setup-<version>-x64.exe.blockmap`
 - `latest.yml` (used by `electron-updater`)
 
-The installer is currently unsigned because no code-signing certificate is configured. Windows SmartScreen may warn on first launch. The package remains functional, but a production release should configure a trusted code-signing certificate before distribution.
+Electron-builder also writes `release/win-unpacked/resources/app-update.yml` from the `publish:` configuration in `electron-builder.yml`, even when packaging runs with `--publish never`. The file points `electron-updater` at the GitHub provider, owner `dagi9`, and repository `wire-works`; the installed application explicitly uses the `latest` update channel.
+
+The installer is currently unsigned because no code-signing certificate is configured. Windows SmartScreen will warn on first launch; the maker may need to choose **More info → Run anyway**. The package remains functional, but a production release should configure a trusted code-signing certificate before distribution.
 
 ## Smoke-test the installer
 
@@ -46,10 +48,12 @@ The release workflow is:
 2. Commit the versioned tree.
 3. Push the version commit to `main`: `git push origin main`.
 4. Create and push the release tag: `git tag vX.Y.Z` followed by `git push origin vX.Y.Z`.
-5. `.github/workflows/release.yml` runs the bounded test command and then publishes with `npm run release:win`.
+5. `.github/workflows/release.yml` runs the bounded test command, packages with `npm run dist:win` (`electron-builder --publish never`), and then makes exactly one `gh release create` call for the pushed tag with the installer, `.blockmap`, and `latest.yml`.
 
-The GitHub Release for the tag contains the installer, its `.blockmap`, and `latest.yml`. The release uses the `latest` update channel: `electron-updater` reads `latest.yml` from that release, downloads updates in the background, and applies them on restart. The installer and its update metadata must be attached to the same release.
+The workflow uses the tag-scoped concurrency group `release-${{ github.ref }}` with `cancel-in-progress: false`, so two runs cannot publish the same tag concurrently. It verifies that the three expected assets exist on the created release and fails if `gh release create` fails or if a release for the tag already exists.
 
-Publish through the tag-triggered CI workflow. Do not run `npm run release:win` locally for this release path: that script publishes with `--publish always` and can create a duplicate GitHub Release record for the same tag. If CI fails for an environmental reason, `npm run dist:win` is the local fallback for producing installer artefacts without publishing.
+Electron-builder's own publisher is deliberately disabled because version 26.18.0 has a publisher-cache race that can create two GitHub Release records for one tag. The `publish:` configuration remains in `electron-builder.yml` so packaging still generates `app-update.yml` and preserves updater metadata. The `release:win` script is a package-only alias for `dist:win`; no package script publishes to GitHub.
+
+The GitHub Release uses the `latest` update channel: `electron-updater` reads `latest.yml` from that release, downloads updates in the background, and applies them on restart. The installer, its `.blockmap`, and `latest.yml` are attached to the same release. Release notes always state that the installer is unsigned, that Windows SmartScreen may require **More info → Run anyway**, that installation is per-user and assisted, and that updates use the `latest` channel.
 
 The source repository and release artifacts are public, so end users do not need GitHub credentials to download them.

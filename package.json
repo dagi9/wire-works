@@ -18,7 +18,7 @@
     "desktop": "electron .",
     "desktop:pack": "npm run build && electron-builder --config electron-builder.yml --dir",
     "dist:win": "npm run build && electron-builder --config electron-builder.yml --publish never",
-    "release:win": "npm run build && electron-builder --config electron-builder.yml --publish always"
+    "release:win": "npm run dist:win"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.7",

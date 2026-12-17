@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: windows-latest
@@ -29,8 +33,54 @@ jobs:
       - name: Run tests
         run: npx vitest run --maxWorkers=2 --testTimeout=5000
 
-      - name: Build and publish desktop release
-        run: npm run release:win
+      - name: Build desktop package
+        run: npm run dist:win
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - name: Write release notes
+        shell: pwsh
+        run: |
+          @'
+          **Installer status:** UNSIGNED. Windows SmartScreen will warn; choose **More info → Run anyway** if you trust this release.
+
+          This is a per-user assisted installer. Updates use the `latest` channel.
+          '@ | Set-Content -LiteralPath "$env:RUNNER_TEMP\release-notes.md" -Encoding utf8
+
+      - name: Publish exactly one GitHub release
+        shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = '${{ github.ref_name }}'
+          $repo = '${{ github.repository }}'
+          $version = (Get-Content -LiteralPath package.json -Raw | ConvertFrom-Json).version
+          $releaseDirectory = Join-Path (Get-Location) 'release'
+          $installers = @(Get-ChildItem -LiteralPath $releaseDirectory -File -Filter "koko-wire-works-Setup-$version-x64.exe")
+          $blockMaps = @(Get-ChildItem -LiteralPath $releaseDirectory -File -Filter "koko-wire-works-Setup-$version-x64.exe.blockmap")
+          $latestMetadata = @(Get-ChildItem -LiteralPath $releaseDirectory -File -Filter 'latest.yml')
+
+          if ($installers.Count -ne 1) { throw "Expected exactly one installer for version $version; found $($installers.Count)." }
+          if ($blockMaps.Count -ne 1) { throw "Expected exactly one blockmap for version $version; found $($blockMaps.Count)." }
+          if ($latestMetadata.Count -ne 1) { throw "Expected exactly one latest.yml; found $($latestMetadata.Count)." }
+
+          $existingReleaseIds = @(gh api "repos/$repo/releases" --paginate --jq ".[] | select(.tag_name == '$tag') | .id")
+          if ($LASTEXITCODE -ne 0) { throw "Could not check existing releases for $tag." }
+          if ($existingReleaseIds.Count -gt 0) { throw "A GitHub release already exists for $tag; refusing to create another." }
+
+          $notes = Get-Content -LiteralPath "$env:RUNNER_TEMP\release-notes.md" -Raw
+          $installerPath = $installers[0].FullName
+          $blockMapPath = $blockMaps[0].FullName
+          $latestMetadataPath = $latestMetadata[0].FullName
+          gh release create $tag $installerPath $blockMapPath $latestMetadataPath --repo $repo --title $tag --verify-tag --generate-notes --notes $notes
+          if ($LASTEXITCODE -ne 0) { throw "gh release create failed for $tag." }
+
+          $releaseIds = @(gh api "repos/$repo/releases" --paginate --jq ".[] | select(.tag_name == '$tag') | .id")
+          if ($LASTEXITCODE -ne 0 -or $releaseIds.Count -ne 1) { throw "Expected exactly one GitHub release for $tag; found $($releaseIds.Count)." }
+          $releaseId = $releaseIds[0]
+          $assetNames = @(gh release view $tag --repo $repo --json assets --jq '.assets[].name')
+          if ($LASTEXITCODE -ne 0) { throw "Could not verify assets for release $releaseId." }
+          foreach ($requiredAsset in @($installers[0].Name, $blockMaps[0].Name, $latestMetadata[0].Name)) {
+            if ($assetNames -notcontains $requiredAsset) { throw "Release $releaseId is missing asset $requiredAsset." }
+          }
