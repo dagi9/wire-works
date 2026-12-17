@@ -65,7 +65,8 @@ jobs:
           if ($blockMaps.Count -ne 1) { throw "Expected exactly one blockmap for version $version; found $($blockMaps.Count)." }
           if ($latestMetadata.Count -ne 1) { throw "Expected exactly one latest.yml; found $($latestMetadata.Count)." }
 
-          $existingReleaseIds = @(gh api "repos/$repo/releases" --paginate --jq ".[] | select(.tag_name == '$tag') | .id")
+          $releaseIdFilter = '.[] | select(.tag_name == \"' + $tag + '\") | .id'
+          $existingReleaseIds = @(gh api "repos/$repo/releases" --paginate --jq $releaseIdFilter)
           if ($LASTEXITCODE -ne 0) { throw "Could not check existing releases for $tag." }
           if ($existingReleaseIds.Count -gt 0) { throw "A GitHub release already exists for $tag; refusing to create another." }
 
@@ -73,10 +74,10 @@ jobs:
           $installerPath = $installers[0].FullName
           $blockMapPath = $blockMaps[0].FullName
           $latestMetadataPath = $latestMetadata[0].FullName
-          gh release create $tag $installerPath $blockMapPath $latestMetadataPath --repo $repo --title $tag --verify-tag --generate-notes --notes $notes
+          gh release create $tag $installerPath $blockMapPath $latestMetadataPath --repo $repo --title $version --verify-tag --generate-notes --notes $notes --latest
           if ($LASTEXITCODE -ne 0) { throw "gh release create failed for $tag." }
 
-          $releaseIds = @(gh api "repos/$repo/releases" --paginate --jq ".[] | select(.tag_name == '$tag') | .id")
+          $releaseIds = @(gh api "repos/$repo/releases" --paginate --jq $releaseIdFilter)
           if ($LASTEXITCODE -ne 0 -or $releaseIds.Count -ne 1) { throw "Expected exactly one GitHub release for $tag; found $($releaseIds.Count)." }
           $releaseId = $releaseIds[0]
           $assetNames = @(gh release view $tag --repo $repo --json assets --jq '.assets[].name')

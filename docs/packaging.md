@@ -52,6 +52,8 @@ The release workflow is:
 
 The workflow uses the tag-scoped concurrency group `release-${{ github.ref }}` with `cancel-in-progress: false`, so two runs cannot publish the same tag concurrently. It verifies that the three expected assets exist on the created release and fails if `gh release create` fails or if a release for the tag already exists.
 
+If an asset upload fails, GitHub CLI can leave one draft release for the tag. The corrected preflight detects that record and refuses the tag, preventing a second release record. Recovery requires deliberately completing the draft or removing it before retrying the tag.
+
 Electron-builder's own publisher is deliberately disabled because version 26.18.0 has a publisher-cache race that can create two GitHub Release records for one tag. The `publish:` configuration remains in `electron-builder.yml` so packaging still generates `app-update.yml` and preserves updater metadata. The `release:win` script is a package-only alias for `dist:win`; no package script publishes to GitHub.
 
 The GitHub Release uses the `latest` update channel: `electron-updater` reads `latest.yml` from that release, downloads updates in the background, and applies them on restart. The installer, its `.blockmap`, and `latest.yml` are attached to the same release. Release notes always state that the installer is unsigned, that Windows SmartScreen may require **More info → Run anyway**, that installation is per-user and assisted, and that updates use the `latest` channel.
