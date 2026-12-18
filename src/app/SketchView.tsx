@@ -33,6 +33,8 @@ import { sub2, type Vec2 } from '../math/vector';
 import { stabilizeStroke } from './stroke/stabilizer';
 import { fitSpline } from './stroke/fitSpline';
 import type { UnderlayRecord } from '../domain/objects';
+import { sampleOutline } from '../features/weave/engine/geometry/outline';
+import { applyPlacementToPoints } from '../features/weave/engine/geometry/placement';
 
 export interface SketchViewProps {
   curves: RenderedCurve[];
@@ -228,6 +230,7 @@ export function SketchView({
   const clearSelection = useAppStore((s) => s.clearSelection);
   const fitViewTo = useAppStore((s) => s.fitViewTo);
   const projectId = useAppStore((s) => s.doc.project.id);
+  const projectObjects = useAppStore((s) => s.doc.project.objects);
   const activeSketchId = useAppStore((s) => s.activeSketchId);
   const dispatchCommand = useAppStore((s) => s.dispatchCommand);
   const guides = useAppStore((s) => s.guides);
@@ -1125,66 +1128,89 @@ export function SketchView({
         </g>
         {/* Woven panels drawn as a weaving draft: base wires plus crossings */}
         <g className="weave-layer" data-testid="weave-layer">
-          {weaves.map((weave) => (
-            <g key={weave.id} data-weave-id={weave.id}>
-              {weave.strands
-                .filter((strand) => strand.role === 'base')
-                .map((strand) => (
-                  <polyline
-                    key={strand.id}
-                    points={strand.points.map((p) => `${p.x},${-p.y}`).join(' ')}
-                    fill="none"
-                    stroke="#e8b04b"
-                    strokeWidth={1.4}
-                    strokeDasharray="6 3"
-                    vectorEffect="non-scaling-stroke"
-                    pointerEvents="none"
-                  />
-                ))}
-              {/* A cord or a whip-stitch has no crossings: show the strands themselves. */}
-              {weave.crossings.length === 0 &&
-                weave.strands
-                  .filter((strand) => strand.role === 'weft')
+          {weaves.map((weave) => {
+            const object = projectObjects[weave.id];
+            const recipe = object?.type === 'weave' ? object.recipe : undefined;
+            const isShape = recipe?.params.technique === 'shape';
+            const isFill = isShape && recipe?.params.layout === 'fill';
+            const outline = isFill ? recipe?.params.outline : undefined;
+            const boundary = outline
+              ? applyPlacementToPoints(
+                  sampleOutline(outline).points.map((point) => ({ x: point.x, y: point.y, z: 0 })),
+                  weave.placement,
+                  weave.pivot
+                )
+              : [];
+            return (
+              <g key={weave.id} data-weave-id={weave.id}>
+                {weave.strands
+                  .filter((strand) => strand.role === 'base')
                   .map((strand) => (
                     <polyline
                       key={strand.id}
                       points={strand.points.map((p) => `${p.x},${-p.y}`).join(' ')}
                       fill="none"
-                      stroke="#35c4dc"
-                      strokeWidth={1.2}
+                      stroke={isFill ? 'var(--color-selection)' : '#e8b04b'}
+                      strokeWidth={1.4}
+                      strokeDasharray="6 3"
                       vectorEffect="non-scaling-stroke"
                       pointerEvents="none"
+                      data-testid={isFill ? 'weave-fill-base' : undefined}
                     />
                   ))}
-              {/* A woven shape has its stations on the outline; its crossings
-                  all sit on top of one another, so they are not drawn. */}
-              {weave.stations.length === 0 &&
-                weave.crossings.map((crossing) => (
-                  <circle
-                    key={crossing.id}
-                    cx={crossing.xMm}
-                    cy={-crossing.yMm}
-                    r={3.4 * u}
-                    className={crossing.warpOver ? 'weave-cell weave-cell-warp' : 'weave-cell weave-cell-weft'}
-                    data-weave-cell={`${weave.id}:${crossing.pickIndex}:${crossing.endIndex}`}
-                    data-over={crossing.warpOver ? 'warp' : 'weft'}
+                {(isShape || weave.crossings.length === 0) &&
+                  weave.strands
+                    .filter((strand) => strand.role === 'weft')
+                    .map((strand) => (
+                      <polyline
+                        key={strand.id}
+                        points={strand.points.map((p) => `${p.x},${-p.y}`).join(' ')}
+                        fill="none"
+                        stroke={isFill ? 'var(--color-accent)' : '#35c4dc'}
+                        strokeWidth={1.2}
+                        vectorEffect="non-scaling-stroke"
+                        pointerEvents="none"
+                        data-testid={isFill ? 'weave-fill-weft' : undefined}
+                      />
+                    ))}
+                {boundary.length > 2 && (
+                  <polygon
+                    points={boundary.map((point) => `${point.x},${-point.y}`).join(' ')}
+                    fill="none"
+                    stroke="var(--color-text-muted)"
+                    strokeWidth={1}
+                    strokeDasharray="4 3"
+                    vectorEffect="non-scaling-stroke"
+                    pointerEvents="none"
                   />
-                ))}
-              {/* The stations of a woven shape: the places where the maker
-                  switches a weaving wire on or off. */}
-              {weave.stations.map((station) => (
-                <circle
-                  key={`station_${station.index}`}
-                  cx={station.point.x}
-                  cy={-station.point.y}
-                  r={3.2 * u}
-                  className={station.enabled ? 'weave-station weave-station-on' : 'weave-station weave-station-off'}
-                  data-weave-station={`${weave.id}:${station.index}`}
-                  data-enabled={station.enabled ? 'true' : 'false'}
-                />
-              ))}
-            </g>
-          ))}
+                )}
+                {weave.stations.length === 0 &&
+                  weave.crossings.map((crossing) => (
+                    <circle
+                      key={crossing.id}
+                      cx={crossing.xMm}
+                      cy={-crossing.yMm}
+                      r={3.4 * u}
+                      className={crossing.warpOver ? 'weave-cell weave-cell-warp' : 'weave-cell weave-cell-weft'}
+                      data-weave-cell={`${weave.id}:${crossing.pickIndex}:${crossing.endIndex}`}
+                      data-over={crossing.warpOver ? 'warp' : 'weft'}
+                    />
+                  ))}
+                {!isFill &&
+                  weave.stations.map((station) => (
+                    <circle
+                      key={`station_${station.index}`}
+                      cx={station.point.x}
+                      cy={-station.point.y}
+                      r={3.2 * u}
+                      className={station.enabled ? 'weave-station weave-station-on' : 'weave-station weave-station-off'}
+                      data-weave-station={`${weave.id}:${station.index}`}
+                      data-enabled={station.enabled ? 'true' : 'false'}
+                    />
+                  ))}
+              </g>
+            );
+          })}
         </g>
         {displayCurves.map((curve) => {
           const selected = selSet.has(curve.id);

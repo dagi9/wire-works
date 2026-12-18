@@ -159,6 +159,7 @@ describe('weave — shape in the document', () => {
       weftCount: 12,
       wireDiameterMm: 1,
       pattern: 'plain',
+      layout: 'outline',
       baseWireMm: 1,
       weaveWireMm: 0.8,
       at: AT
@@ -172,6 +173,55 @@ describe('weave — shape in the document', () => {
     return weave;
   }
 
+  function convertedPlainShape() {
+    let state = createDocument('Converted plain shape');
+    state = dispatch(state, {
+      type: 'sketch.add',
+      projectId: state.project.id,
+      sketchId: 'sk_square',
+      featureId: 'feat_sk_square',
+      name: 'Square source',
+      at: AT
+    });
+    const points = [
+      { x: -20, y: -15 },
+      { x: 20, y: -15 },
+      { x: 20, y: 15 },
+      { x: -20, y: 15 }
+    ];
+    points.forEach((point, index) => {
+      state = dispatch(state, {
+        type: 'curve.add',
+        projectId: state.project.id,
+        sketchId: 'sk_square',
+        curveId: `crv_square_${index + 1}`,
+        kind: 'line',
+        closed: false,
+        segment: { type: 'line', start: point, end: points[(index + 1) % points.length] },
+        at: AT
+      });
+    });
+    state = dispatch(state, {
+      type: 'weave.convert',
+      projectId: state.project.id,
+      sourceSketchId: 'sk_square',
+      curveIds: ['crv_square_1', 'crv_square_2', 'crv_square_3', 'crv_square_4'],
+      weaveId: 'wv_converted_plain',
+      featureId: 'feat_converted_plain',
+      sketchId: 'wsk_converted_plain',
+      name: 'Converted plain shape',
+      warpCount: 3,
+      weftCount: 12,
+      wireDiameterMm: 1,
+      baseWireMm: 1,
+      weaveWireMm: 0.8,
+      pattern: 'plain',
+      layout: 'outline',
+      at: AT
+    });
+    return state;
+  }
+
   it('stores the outline in the recipe and the wires in the object', () => {
     const state = shapeProject();
     const weave = objectOf(state);
@@ -180,6 +230,14 @@ describe('weave — shape in the document', () => {
     expect(weave.strands).toHaveLength(15);
     expect(weave.widthMm).toBeGreaterThan(100);
     expect(weave.heightMm).toBeGreaterThan(1);
+  });
+
+  it('records the requested plain pattern when converting a drawing', () => {
+    const state = convertedPlainShape();
+    const weave = objectOf(state, 'wv_converted_plain');
+    expect(weave.recipe?.source).toEqual({ kind: 'library', patternId: 'plain' });
+    expect(weave.pattern).toBe('plain');
+    expect(weave.recipe?.matrix.rows[0]).toBe('UDU');
   });
 
   it('switches a station off from the document', () => {

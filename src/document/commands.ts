@@ -33,6 +33,7 @@ import { arcEnd as pathArcEnd, arcStart as pathArcStart, pathSample, type Path3D
 import type { WeaveDraft } from '../features/weave/engine/draft/types';
 import type { CellState } from '../features/weave/engine/matrix/types';
 import { resolveWeaveProvider } from '../features/weave/registry';
+import { buildShapeWeave } from '../features/weave/engine/shapeWeaveFactory';
 import { hasAcceptedResultForBatch, type CalibrationFixture, type CalibrationMeasurement, type PhysicalTestResult, type PhysicalTestSpecimen } from '../domain/validation';
 import type { FeatureReleaseLabel } from '../domain/confidence';
 import type { CalibrationSet, WireBatch } from '../domain/material';
@@ -474,6 +475,7 @@ export type Command =
       nestStepMm?: number;
       /** Shape weave: follow the sketch when the outline is rebuilt. */
       followSketch?: boolean;
+      layout?: 'fill' | 'outline';
       at: string;
     }
   | {
@@ -498,6 +500,7 @@ export type Command =
       shapeMode?: ShapeWeaveMode;
       stackPitchMm?: number;
       nestStepMm?: number;
+      layout?: 'fill' | 'outline';
       at: string;
     }
   | {
@@ -2515,25 +2518,33 @@ function applyCommandInner(project: Project, command: Command): Project {
             params.stackPitchMm = command.stackPitchMm;
             params.nestStepMm = command.nestStepMm;
             params.followSketch = command.followSketch ?? SHAPE_DEFAULTS.followSketch;
+            params.layout = command.layout ?? 'fill';
             params.outline = resolveShapeOutline(project, {
               outline: command.outline,
               sketchId: command.sketchId,
               curveIds: command.curveIds
             });
+            params.shapeSemanticsVersion = 2;
           }
         }
         validateRecipeParams(params);
         // E28: the weaving goes through the provider contract. The core does
         // not call the solver itself — the fork can take the algorithm over.
-        const provider = resolveWeaveProvider({ version: 2, technique, weaveId });
-        const { object: weave } = provider.generate({
-          weaveId,
-          name: command.name ?? defaultWeaveName(technique, params),
-          version: 2,
-          technique,
-          source,
-          params
-        });
+        const { object: weave } = technique === 'shape'
+          ? { object: buildShapeWeave(params, {
+              name: command.name ?? defaultWeaveName(technique, params),
+              weaveId,
+              pattern: command.pattern
+            }) }
+          : resolveWeaveProvider({ version: 2, technique, weaveId }).generate({
+              weaveId,
+              name: command.name ?? defaultWeaveName(technique, params),
+              version: 2,
+              technique,
+              source,
+              params
+            });
+        if (technique === 'shape') assertSmartWeaveValid(weave);
         const feature: Feature = { id: featureId, kind: 'weave', name: weave.name, objectId: weaveId, confidence: 'Preview', calculationConfidence: 'Exact' };
         return {
           ...project,
@@ -2577,6 +2588,8 @@ function applyCommandInner(project: Project, command: Command): Project {
       const featureId = command.featureId!;
       const sketchId = command.sketchId!;
       if (project.objects[weaveId] || project.objects[sketchId]) throw new Error('A woven object or embedded sketch id already exists');
+      const duplicateCurveId = command.curveIds.find((id, index) => command.curveIds.indexOf(id) !== index);
+      if (duplicateCurveId) throw new Error(`Duplicate curve id in conversion selection: ${duplicateCurveId}`);
       const selected = new Set(command.curveIds);
       const curves = source.curveIds.filter((id) => selected.has(id)).map((id) => ({ id, segment: source.curves[id].segment }));
       if (curves.length !== selected.size) throw new Error('The conversion selection contains curves from another sketch');
@@ -2629,16 +2642,19 @@ function applyCommandInner(project: Project, command: Command): Project {
         shapeMode: command.shapeMode ?? SHAPE_DEFAULTS.shapeMode,
         stackPitchMm: command.stackPitchMm,
         nestStepMm: command.nestStepMm,
+        layout: command.layout ?? 'fill',
         outline: { ...canonical.outline, sketchId, curveIds: canonical.curveIds },
         shapeSemanticsVersion: 2
       };
       validateRecipeParams(params);
       const pattern = findPattern(command.pattern);
       if (!pattern) throw new Error(`Unknown weave pattern: ${command.pattern}`);
-      const sourceSpec: WeaveSource = { kind: 'library', patternId: pattern.id };
-      const provider = resolveWeaveProvider({ version: 2, technique: 'shape', weaveId });
-      const generated = provider.generate({ weaveId, name: command.name?.trim() || 'Woven object', version: 2, technique: 'shape', source: sourceSpec, params });
-      const weave: WeaveObject = { ...generated.object, sketchContents };
+      const generated = buildShapeWeave(params, {
+        name: command.name?.trim() || 'Woven object',
+        weaveId,
+        pattern: command.pattern
+      });
+      const weave: WeaveObject = { ...generated, sketchContents };
       assertSmartWeaveValid(weave);
 
       const objects = { ...project.objects, [sketchId]: embedded };

@@ -1,0 +1,71 @@
+{
+  "status": "failed",
+  "startedAt": "2026-12-18T01:54:39.113Z",
+  "completedAt": "2026-12-18T01:55:08.309Z",
+  "profileDir": "C:\\Users\\mahea\\AppData\\Local\\Temp\\wireworks-weave-profile-8476-1797558879105",
+  "cdpPort": 9347,
+  "steps": [
+    {
+      "name": "Launch Electron with an isolated profile",
+      "status": "passed",
+      "at": "2026-12-18T01:54:40.905Z",
+      "executable": "C:\\Users\\mahea\\Documents\\wire-works\\node_modules\\electron\\dist\\electron.exe",
+      "profileDir": "C:\\Users\\mahea\\AppData\\Local\\Temp\\wireworks-weave-profile-8476-1797558879105",
+      "remoteDebuggingPort": 9347
+    },
+    {
+      "name": "Discover the production renderer target",
+      "status": "passed",
+      "at": "2026-12-18T01:54:42.528Z",
+      "url": "file:///C:/Users/mahea/Documents/wire-works/dist/index.html",
+      "title": ""
+    },
+    {
+      "name": "Attach over Chrome DevTools Protocol",
+      "status": "passed",
+      "at": "2026-12-18T01:54:44.566Z",
+      "targetUrl": "file:///C:/Users/mahea/Documents/wire-works/dist/index.html"
+    },
+    {
+      "name": "Create a project and sketch",
+      "status": "passed",
+      "at": "2026-12-18T01:54:45.311Z",
+      "screenshot": "01-project-and-sketch.png"
+    },
+    {
+      "name": "Draw a rectangle through the Create menu",
+      "status": "passed",
+      "at": "2026-12-18T01:54:46.452Z",
+      "dialogs": [],
+      "alerts": [],
+      "visibleCurveCount": 0,
+      "domCurveCount": 4,
+      "treeEntityCount": 4,
+      "sketchCurveCounts": [],
+      "bodyText": "koko wire works\nJEWELLERY CAD\nWeave Reproduction\nPREVIEW\nFile\n⌄\nEdit\n⌄\nCreate\n⌄\nBench\n⌄\nSave\nExport\n⌄\nAssistant\nGuide\nDesign health\nAll clear\n0 would block\n0 warnings\n0 info\nDesign\nLibrary\nBench\nGROUPS\nNo groups yet. Select the wire paths of one section and group them — the section becomes the unit of the cut list.\nGroup selection (0)\nPARAMETERS\n\nNo parameters yet. Open Edit → Project parameters… to add one.\n\nSKETCHES\nWeave outline\n•\nline 10_2_0\nHide\nline 10_2_1\nHide\nline 10_2_2\nHide\nline 10_2_3\nHide\nCOMPONENTS\n\nNo stones, beads, resin or findings yet. Use Create → Stone, Bead, Resin region or Finding.\n\nWEAVES\n\nNo woven panels yet. Open the Weave tab on the right to weave one.\n\nSECTIONS\n\nNo named sections yet. Group the wire paths of one section — the section is the unit of the cut list.\n\nSelect\nPen\nFreehand\nShapes\n⌄\nKnife\nPan\n‹\n›\n2D\n3D\n−\n1543%\n+\nFit\nOptions\n⌄\nReference\n⌄\n?\n— · 1543% · grid 2 mm\nInspector\nWeave\nAssistant\nPROJECT\nName\nWeave Reproduction\nUnits\nmm / degree\nSELECTION\nWire Ø\n0.8 mm\n\nClick a curve or a component in the tree or canvas — shift-click or marquee to multi-select.\n\nRELATIONS\nNo relations yet. Select a stone and a wire path, then wrap the wire around it.\nRelati",
+      "screenshot": "02-rectangle-created.png"
+    },
+    {
+      "name": "Select all four drawn segments",
+      "status": "passed",
+      "at": "2026-12-18T01:54:47.132Z",
+      "screenshot": "03-rectangle-selected.png"
+    },
+    {
+      "name": "Configure the fill woven shape from the Weave inspector",
+      "status": "failed",
+      "at": "2026-12-18T01:55:08.281Z",
+      "error": "Error: Timed out waiting for derived fill counts\n    at waitFor (C:\\Users\\mahea\\Documents\\wire-works\\scripts\\ui-smoke\\weave-repro.cjs:264:11)\n    at async C:\\Users\\mahea\\Documents\\wire-works\\scripts\\ui-smoke\\weave-repro.cjs:392:7\n    at async runStep (C:\\Users\\mahea\\Documents\\wire-works\\scripts\\ui-smoke\\weave-repro.cjs:229:23)\n    at async main (C:\\Users\\mahea\\Documents\\wire-works\\scripts\\ui-smoke\\weave-repro.cjs:377:5)"
+    },
+    {
+      "name": "Journey aborted",
+      "status": "failed",
+      "at": "2026-12-18T01:55:08.282Z",
+      "error": "Error: Timed out waiting for derived fill counts\n    at waitFor (C:\\Users\\mahea\\Documents\\wire-works\\scripts\\ui-smoke\\weave-repro.cjs:264:11)\n    at async C:\\Users\\mahea\\Documents\\wire-works\\scripts\\ui-smoke\\weave-repro.cjs:392:7\n    at async runStep (C:\\Users\\mahea\\Documents\\wire-works\\scripts\\ui-smoke\\weave-repro.cjs:229:23)\n    at async main (C:\\Users\\mahea\\Documents\\wire-works\\scripts\\ui-smoke\\weave-repro.cjs:377:5)"
+    }
+  ],
+  "electronLogs": [
+    "\r\n",
+    "\r\nDevTools listening on ws://127.0.0.1:9347/devtools/browser/e4d653df-4ba2-41bb-86f0-26ec82cb83c4\r\n"
+  ]
+}

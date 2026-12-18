@@ -61,19 +61,20 @@ export function buildWeaveObject(
   }));
   const strands: WeaveStrandRecord[] = strandRecords(solved.weave);
   const technique = recipe.params.technique ?? 'weave';
+  const isShapeFill = technique === 'shape' && recipe.params.layout === 'fill';
   // A cord and a whip-stitch are measured along their axis, not across a panel.
   // A woven shape is measured around its outline and across its stack.
   const along =
     technique === 'weave'
       ? recipe.params.widthMm
       : technique === 'shape'
-        ? (solved.weave.outlineLengthMm ?? recipe.params.widthMm)
+        ? (solved.weave.fillLongExtentMm ?? solved.weave.outlineLengthMm ?? recipe.params.widthMm)
         : (recipe.params.lengthMm ?? recipe.params.widthMm);
   const across =
     technique === 'weave'
       ? recipe.params.heightMm
       : technique === 'shape'
-        ? (solved.weave.stackHeightMm ?? solved.weave.actualHeightMm)
+        ? (solved.weave.fillShortExtentMm ?? solved.weave.stackHeightMm ?? solved.weave.actualHeightMm)
         : solved.weave.actualHeightMm;
   const strandDiameter =
     technique === 'cord'
@@ -87,8 +88,8 @@ export function buildWeaveObject(
     name,
     widthMm: along,
     heightMm: across,
-    warpCount: recipe.params.endCount,
-    weftCount: recipe.params.pickCount,
+    warpCount: isShapeFill ? strands.filter((strand) => strand.role === 'base').length : recipe.params.endCount,
+    weftCount: isShapeFill ? strands.filter((strand) => strand.role === 'weft').length : recipe.params.pickCount,
     wireDiameterMm: strandDiameter,
     pattern: recipe.source.kind === 'library' ? (recipe.source.patternId as PatternId) : 'plain',
     crossingIds: crossings.map((crossing) => crossing.id),

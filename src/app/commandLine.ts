@@ -1271,7 +1271,7 @@ function parseWeaveGenerate(rest: string): WeaveCliResult {
   for (const key of required) {
     if (kv.values[key] === undefined) return { ok: false, error: `weave requires ${key}=...` };
   }
-  const pattern = (kv.values.pattern ?? 'plain').toLowerCase();
+  const pattern = (kv.values.pattern ?? (technique === 'shape' ? 'twill2' : 'plain')).toLowerCase();
   const v2Keys = [
     'base',
     'weavewire',
@@ -1294,6 +1294,7 @@ function parseWeaveGenerate(rest: string): WeaveCliResult {
     'coretail',
     'technique',
     'mode',
+    'layout',
     'stackpitch',
     'neststep',
     'follow',
@@ -1359,6 +1360,10 @@ function parseWeaveGenerate(rest: string): WeaveCliResult {
     if (mode !== undefined && mode !== 'threading' && mode !== 'crossing') {
       return { ok: false, error: 'weave parameter mode must be threading or crossing' };
     }
+    const layout = kv.values.layout?.toLowerCase();
+    if (layout !== undefined && layout !== 'fill' && layout !== 'outline') {
+      return { ok: false, error: 'weave parameter layout must be fill or outline' };
+    }
     const follow = kv.values.follow === undefined ? undefined : kv.values.follow.toLowerCase() === 'true';
     let outline: ShapeOutline | undefined;
     if (technique === 'shape') {
@@ -1422,6 +1427,7 @@ function parseWeaveGenerate(rest: string): WeaveCliResult {
         turns: numbers.turns,
         coreTailMm: numbers.coretail,
         shapeMode: mode as 'threading' | 'crossing' | undefined,
+        layout: layout as 'fill' | 'outline' | undefined,
         stackPitchMm: numbers.stackpitch,
         nestStepMm: numbers.neststep,
         followSketch: follow,
@@ -1510,6 +1516,14 @@ function parseWeaveParam(args: string): WeaveCliResult {
         return { ok: false, error: 'weave parameter mode must be threading or crossing' };
       }
       changes.shapeMode = mode;
+      continue;
+    }
+    if (key === 'layout') {
+      const layout = raw.toLowerCase();
+      if (layout !== 'fill' && layout !== 'outline') {
+        return { ok: false, error: 'weave parameter layout must be fill or outline' };
+      }
+      changes.layout = layout;
       continue;
     }
     if (key === 'follow') {

@@ -27,14 +27,14 @@ vi.mock('../src/geometry/occKernel', () => ({
 
 const AT = '2026-12-07T00:00:00.000Z';
 
-function install(state: DocumentState): void {
+function install(state: DocumentState, selectedCurveIds: string[] = [], activeSketchId?: string): void {
   act(() => {
     useAppStore.setState({
       base: state.project,
       doc: state,
       future: [],
-      selectedCurveIds: [],
-      activeSketchId: undefined,
+      selectedCurveIds,
+      activeSketchId,
       status: 'Ready',
       selectedWeaveId: null,
       weaveContentsId: null,
@@ -66,6 +66,46 @@ function documentWithWeave(): DocumentState {
     pattern: 'plain',
     at: AT
   });
+}
+
+function documentWithConcaveSelection(): { state: DocumentState; curveIds: string[] } {
+  let state = createDocument('koko concave weave');
+  const projectId = state.project.id;
+  state = dispatch(state, {
+    type: 'sketch.add',
+    projectId,
+    sketchId: 'sk_concave',
+    name: 'Notched shape',
+    at: AT
+  });
+  const corners = [
+    { x: 0, y: 0 },
+    { x: 40, y: 0 },
+    { x: 40, y: 10 },
+    { x: 25, y: 10 },
+    { x: 25, y: 20 },
+    { x: 40, y: 20 },
+    { x: 40, y: 30 },
+    { x: 0, y: 30 }
+  ];
+  const curveIds = corners.map((_, index) => `c${index}`);
+  for (let index = 0; index < corners.length; index++) {
+    state = dispatch(state, {
+      type: 'curve.add',
+      projectId,
+      sketchId: 'sk_concave',
+      curveId: curveIds[index],
+      kind: 'line',
+      closed: false,
+      segment: {
+        type: 'line',
+        start: corners[index],
+        end: corners[(index + 1) % corners.length]
+      },
+      at: AT
+    });
+  }
+  return { state, curveIds };
 }
 
 beforeEach(() => {
@@ -174,6 +214,24 @@ describe('koko weave discoverability', () => {
     });
     expect(screen.getByRole('tab', { name: 'Weave' }).getAttribute('aria-selected')).toBe('true');
     expect(document.querySelector('[data-panel-id="weave"]')).toBeTruthy();
+  });
+
+  it('shows a notched shape fill as an inline error without a partial preview', () => {
+    const { state, curveIds } = documentWithConcaveSelection();
+    install(state, curveIds, 'sk_concave');
+    render(<App />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Weave' }));
+    fireEvent.change(screen.getByDisplayValue('Woven panel'), { target: { value: 'shape' } });
+    fireEvent.change(screen.getByDisplayValue('circle'), { target: { value: 'selection' } });
+
+    expect(screen.getByTestId('weave-create-error').textContent).toMatch(/wrap the outline/i);
+    expect(screen.queryByTestId('weave-plan-preview')).toBeNull();
+    expect(screen.queryByTestId('weave-shape-derived-counts')).toBeNull();
+    expect(screen.getByTestId('weave-shape-counts-unavailable').textContent).toMatch(/wrap the outline/i);
+
+    const before = useAppStore.getState().doc.commands.length;
+    fireEvent.click(screen.getByText('Create woven shape'));
+    expect(useAppStore.getState().doc.commands.length).toBe(before);
   });
 
   it('never lets a chrome action change the document', () => {

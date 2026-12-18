@@ -10,6 +10,7 @@ import { mapWeaveToCylinder } from './geometry/cylinder';
 import { solveCord } from './geometry/cord';
 import { solveWhip } from './geometry/whip';
 import { solveShapeWeave } from './geometry/shapeWeave';
+import { shapeFillCounts, solveFillShapeWeave } from './geometry/shapeFillWeave';
 import { solveSmartShapeWeave } from './geometry/smartShapeWeave';
 import type { ShapeOutline } from './geometry/outline';
 import { CORD_DEFAULTS, SHAPE_DEFAULTS, WHIP_DEFAULTS, type WeaveTechnique, type ShapeWeaveMode } from './techniques';
@@ -84,8 +85,10 @@ export interface WeaveRecipeParams {
   shapeMode?: ShapeWeaveMode;
   /** Shape weave: distance between two neighbouring base wires, across the stack. */
   stackPitchMm?: number;
-  /** Shape weave: distance between two neighbouring base wires, outwards from the outline. */
+  /** Shape weave: distance between neighbouring base wires — across the stack in outline mode, across the shape in fill mode. */
   nestStepMm?: number;
+  /** Shape weave: 'fill' = base wires fill the shape interior; 'outline' = base wires nest along the contour. */
+  layout?: 'fill' | 'outline';
   /** Shape weave: the shape the base wires are bent into. */
   outline?: ShapeOutline;
   /** Shape weave: follow the sketch when the outline is rebuilt. */
@@ -466,11 +469,12 @@ export function strandKeyMap(recipe: WeaveRecipe, overrides: WeaveOverrides): Ma
   const map = new Map<string, StrandRef>();
   const technique = recipe.params.technique ?? 'weave';
   if (technique === 'shape') {
-    // The base wires are the same as in the panel: a wire removed by hand
-    // does not make the next one move.
+    const counts = shapeFillCounts(recipe.params);
+    const endCount = counts?.baseWires ?? recipe.params.endCount;
+    const pickCount = counts?.weavingPasses ?? recipe.params.pickCount;
     const removedEnds = new Set(overrides.removedEnds ?? []);
     const ends: string[] = [];
-    for (let end = 0; end < recipe.params.endCount; end++) {
+    for (let end = 0; end < endCount; end++) {
       if (removedEnds.has(end)) continue;
       ends.push(`base:${end}`);
     }
@@ -480,12 +484,9 @@ export function strandKeyMap(recipe: WeaveRecipe, overrides: WeaveOverrides): Ma
     });
     ends.forEach((key, index) => map.set(key, { role: 'base', index }));
 
-    // The weaving wires are numbered by their station, not by their order:
-    // a station that is switched off has no wire, but the stations after it
-    // keep their numbers.
     const off = new Set(overrides.stationOff ?? []);
     let ordinal = 0;
-    for (let station = 0; station < recipe.params.pickCount; station++) {
+    for (let station = 0; station < pickCount; station++) {
       if (off.has(station)) continue;
       map.set(`weft:${station}`, { role: 'weft', index: ordinal });
       ordinal++;
@@ -634,6 +635,18 @@ function solveShapeRecipe(recipe: WeaveRecipe, overrides: WeaveOverrides): Solve
   const outline = params.outline;
   if (!outline || outline.segments.length === 0) {
     throw new Error('A woven shape needs an outline to bend the base wires into');
+  }
+  if (params.layout === 'fill') {
+    const counts = shapeFillCounts(params);
+    if (!counts) throw new Error('A filled shape needs an outline');
+    const matrix = matrixFromSource(
+      recipe.source,
+      Math.max(1, counts.baseWires),
+      Math.max(1, counts.weavingPasses)
+    );
+    const solved = solveFillShapeWeave(matrix, params);
+    const weave = withAdditions(solved, overrides);
+    return { weave, matrix, diagnostics: weave.diagnostics };
   }
   // The rows of the interlacement travel with their station, so a shape
   // weave never removes a pick — it switches the station off instead.

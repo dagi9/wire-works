@@ -129,6 +129,8 @@ export interface SolvedWeave {
   shapeMode?: ShapeWeaveMode;
   /** Shape weave: the stations along the outline, for the markers on the canvas. */
   stations?: ShapeStation[];
+  fillLongExtentMm?: number;
+  fillShortExtentMm?: number;
 }
 
 /**

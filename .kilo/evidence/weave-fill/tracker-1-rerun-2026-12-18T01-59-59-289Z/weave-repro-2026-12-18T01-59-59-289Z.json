@@ -1,0 +1,176 @@
+{
+  "status": "failed",
+  "startedAt": "2026-12-18T01:59:59.294Z",
+  "completedAt": "2026-12-18T02:00:16.562Z",
+  "profileDir": "C:\\Users\\mahea\\AppData\\Local\\Temp\\wireworks-weave-profile-5292-1797559199291",
+  "cdpPort": 9347,
+  "steps": [
+    {
+      "name": "Launch Electron with an isolated profile",
+      "status": "passed",
+      "at": "2026-12-18T01:59:59.827Z",
+      "executable": "C:\\Users\\mahea\\Documents\\wire-works\\node_modules\\electron\\dist\\electron.exe",
+      "profileDir": "C:\\Users\\mahea\\AppData\\Local\\Temp\\wireworks-weave-profile-5292-1797559199291",
+      "remoteDebuggingPort": 9347
+    },
+    {
+      "name": "Discover the production renderer target",
+      "status": "passed",
+      "at": "2026-12-18T02:00:00.215Z",
+      "url": "file:///C:/Users/mahea/Documents/wire-works/dist/index.html",
+      "title": ""
+    },
+    {
+      "name": "Attach over Chrome DevTools Protocol",
+      "status": "passed",
+      "at": "2026-12-18T02:00:02.563Z",
+      "targetUrl": "file:///C:/Users/mahea/Documents/wire-works/dist/index.html"
+    },
+    {
+      "name": "Create a project and sketch",
+      "status": "passed",
+      "at": "2026-12-18T02:00:03.394Z",
+      "screenshot": "01-project-and-sketch.png"
+    },
+    {
+      "name": "Draw a rectangle through the Create menu",
+      "status": "passed",
+      "at": "2026-12-18T02:00:04.599Z",
+      "dialogs": [],
+      "alerts": [],
+      "visibleCurveCount": 0,
+      "domCurveCount": 4,
+      "treeEntityCount": 4,
+      "sketchCurveCounts": [],
+      "bodyText": "koko wire works\nJEWELLERY CAD\nWeave Reproduction\nPREVIEW\nFile\n⌄\nEdit\n⌄\nCreate\n⌄\nBench\n⌄\nSave\nExport\n⌄\nAssistant\nGuide\nDesign health\nAll clear\n0 would block\n0 warnings\n0 info\nDesign\nLibrary\nBench\nGROUPS\nNo groups yet. Select the wire paths of one section and group them — the section becomes the unit of the cut list.\nGroup selection (0)\nPARAMETERS\n\nNo parameters yet. Open Edit → Project parameters… to add one.\n\nSKETCHES\nWeave outline\n•\nline b3_2_0\nHide\nline b3_2_1\nHide\nline b3_2_2\nHide\nline b3_2_3\nHide\nCOMPONENTS\n\nNo stones, beads, resin or findings yet. Use Create → Stone, Bead, Resin region or Finding.\n\nWEAVES\n\nNo woven panels yet. Open the Weave tab on the right to weave one.\n\nSECTIONS\n\nNo named sections yet. Group the wire paths of one section — the section is the unit of the cut list.\n\nSelect\nPen\nFreehand\nShapes\n⌄\nKnife\nPan\n‹\n›\n2D\n3D\n−\n1543%\n+\nFit\nOptions\n⌄\nReference\n⌄\n?\n— · 1543% · grid 2 mm\nInspector\nWeave\nAssistant\nPROJECT\nName\nWeave Reproduction\nUnits\nmm / degree\nSELECTION\nWire Ø\n0.8 mm\n\nClick a curve or a component in the tree or canvas — shift-click or marquee to multi-select.\n\nRELATIONS\nNo relations yet. Select a stone and a wire path, then wrap the wire around it.\nRelati",
+      "screenshot": "02-rectangle-created.png"
+    },
+    {
+      "name": "Select all four drawn segments",
+      "status": "passed",
+      "at": "2026-12-18T02:00:05.317Z",
+      "screenshot": "03-rectangle-selected.png"
+    },
+    {
+      "name": "Configure the fill woven shape from the Weave inspector",
+      "status": "passed",
+      "at": "2026-12-18T02:00:08.857Z",
+      "controls": {
+        "technique": "shape",
+        "shape": "selection",
+        "pattern": "twill2",
+        "fillChecked": true,
+        "outlineChecked": false,
+        "fillLabel": "Fill the shape (recommended)",
+        "derivedCounts": "8 base wires × 6 passes",
+        "baseWiresInputVisible": false,
+        "stationsInputVisible": false,
+        "baseDiameter": "1.2",
+        "weaveDiameter": "1.2"
+      },
+      "screenshot": "04-woven-shape-fill-panel-before-creation.png",
+      "derivedCountsScreenshot": "04b-woven-shape-fill-derived-counts.png"
+    },
+    {
+      "name": "Create the filled woven shape",
+      "status": "passed",
+      "at": "2026-12-18T02:00:12.351Z",
+      "weaveId": "wv_prj_90eb769c-d0af-4e4c-bbe9-f7025aec00b3_3",
+      "layout": "fill",
+      "pattern": "twill2",
+      "baseStrands": 15,
+      "weftStrands": 20,
+      "crossings": 300,
+      "stations": 0,
+      "fillBases": 15,
+      "fillWefts": 20,
+      "baseSpacingMm": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "weftSpacingMm": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "minSurfaceMarginMm": 2.275957200481571e-14,
+      "lateralClearanceMm": 1,
+      "endInsetMm": 0.6000000000000227,
+      "screenshot": "05-woven-shape-fill-created-2d.png"
+    },
+    {
+      "name": "Inspect the filled 2D representation",
+      "status": "passed",
+      "at": "2026-12-18T02:00:12.505Z",
+      "warpCount": 15,
+      "weftCount": 20,
+      "crossings": 300,
+      "stations": 0,
+      "screenshot": "06-woven-shape-fill-2d-detail.png"
+    },
+    {
+      "name": "Open the real 3D viewport",
+      "status": "passed",
+      "at": "2026-12-18T02:00:15.462Z",
+      "canvas": {
+        "width": 738,
+        "height": 559
+      },
+      "screenshot": "07-woven-shape-fill-created-3d.png"
+    },
+    {
+      "name": "Inspect the design-health finding",
+      "status": "passed",
+      "at": "2026-12-18T02:00:16.228Z",
+      "finding": "findings yet. Use Create → Stone, Bead, Resin region or Finding.\n\nWEAVES\nweave · Woven shape\nSECTIONS\n\nNo named sections yet. Group the wire paths of one section — the section is the unit of the cut list.\n\n‹\n›\n2D\n3D\nIso\nFront\nLeft\nMove\nTurn\n?\nInspector\nWeave\nAssistant\nWEAVE\nWoven shape\nNEW WEAVE\nWOVEN SHAPE\nTechnique\nWoven shape\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU\nU\nD\nD\nU = the weaving wire passes inside the hoop, D = outside it. Click a cell to turn it over.\nSTATIONS\nEvery station is a place where a weaving wire crosses the stack. Click one to leave it bare; shift-click or drag across the strip to switch a whole run.\nEdit contents in 3D\nPLACEMENT\nThe panel is one object: it moves and turns as a whole. Its size is a recipe, not a transform.\nX mm\nY mm\nZ mm\nTurn X °\nTurn Y °\nTurn Z °\nReset placement\nBase wires\nStations\nBase Ø\nWeave Ø\nCrossing\nthreading — inside and outside\ncrossing — over and under\nStack pitch\nNest step\nFollow the sketch\nre-read the shape when it is rebuilt\nBASE WIRES\nat\nloop ⌀\nwave\nbase wire 1\n38.8 mm\nloop\nwave\ndrawn curve\nbase wire 2\n38.8 mm\nloop\nwave\ndrawn curve\nbase wire 3\n38.8 mm\nloop\nwave\ndrawn curve\nbase wire 4\n38.8 mm\nloop\nwave\ndrawn curve\nbase wire 5\n38.8 mm\nloop\nwave\ndrawn curve\nbase wire 6\n38.8 mm",
+      "screenshot": "08-woven-shape-fill-design-finding.png"
+    },
+    {
+      "name": "Capture the final app state",
+      "status": "passed",
+      "at": "2026-12-18T02:00:16.510Z",
+      "screenshot": "09-woven-shape-fill-final.png",
+      "commandCount": 3
+    },
+    {
+      "name": "Journey acceptance checks",
+      "status": "failed",
+      "at": "2026-12-18T02:00:16.511Z",
+      "errors": [
+        "Panel derived counts are 8 base wires × 6 passes; expected 15 base wires × 20 passes"
+      ]
+    }
+  ],
+  "electronLogs": [
+    "\r\n",
+    "\r\nDevTools listening on ws://127.0.0.1:9347/devtools/browser/07293b3b-8e56-428e-a05a-5538d597f795\r\n"
+  ]
+}

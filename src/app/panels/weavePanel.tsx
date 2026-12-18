@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { PanelContext, PanelDefinition } from './registry';
-import type { WeaveObject } from '../../domain/objects';
+import type { SketchObject, WeaveObject } from '../../domain/objects';
 import { PATTERN_LIBRARY, findPattern, type PatternId } from '../../features/weave/engine/patterns/library';
 import {
   buildRecipe,
@@ -23,7 +23,8 @@ import { CORD_DEFAULTS, WEAVE_TECHNIQUES, WHIP_DEFAULTS, type WeaveTechnique } f
 import type { WeaveDiagnostic } from '../../features/weave/engine/matrix/rules';
 import type { WeaveRecipeParams } from '../../features/weave/engine/recipe';
 import type { WeaveOverrides } from '../../features/weave/engine/recipe';
-import { circleOutline, outlineFromCurves, outlineFromShape } from '../shapeOutline';
+import { buildShapeWeave } from '../../features/weave/engine/shapeWeaveFactory';
+import { canonicalizeOutlineCurves, circleOutline, outlineFromCurves, outlineFromShape } from '../shapeOutline';
 import { featureEnabled } from '../../platform/features';
 import { useAppStore } from '../store';
 
@@ -59,11 +60,24 @@ function hasHandEdits(overrides: WeaveOverrides | undefined): boolean {
 }
 
 /** A plan view of the solved panel: the base wires, the weaving wire and the order at every crossing. */
-function WeavePlanPreview({ solved }: { solved: SolvedWeave }) {
-  const strands = solved.strands.map((strand) => ({
+function WeavePlanPreview({ solved }: { solved: SolvedWeave | WeaveObject }) {
+  const strands = (solved.strands ?? []).map((strand) => ({
     role: strand.role,
     points: pathSample(strand.path, Math.max(6, Math.min(160, Math.ceil(strand.path.lengthMm / 3))))
   }));
+  const crossings = Array.isArray(solved.crossings)
+    ? solved.crossings.map((crossing) => ({
+        id: crossing.id,
+        xMm: crossing.xMm,
+        yMm: crossing.yMm,
+        warpOver: crossing.warpOver
+      }))
+    : Object.values(solved.crossings).map((crossing) => ({
+        id: crossing.id,
+        xMm: crossing.xMm,
+        yMm: crossing.yMm,
+        warpOver: crossing.over === 'warp'
+      }));
   let minX = Number.POSITIVE_INFINITY;
   let minY = Number.POSITIVE_INFINITY;
   let maxX = Number.NEGATIVE_INFINITY;
@@ -95,7 +109,7 @@ function WeavePlanPreview({ solved }: { solved: SolvedWeave }) {
       {points(strands.filter((strand) => strand.role === 'weft')).map((list, index) => (
         <polyline key={`weft_${index}`} fill="none" stroke="var(--color-material-resin)" strokeWidth={0.7} strokeDasharray="2.5 1.5" points={list} />
       ))}
-      {solved.crossings.map((crossing) => (
+      {crossings.map((crossing) => (
         <circle
           key={crossing.id}
           cx={px(crossing.xMm)}
@@ -274,6 +288,24 @@ function outlineForSource(
 /** Where the outline of a new woven shape comes from. */
 type ShapeSource = 'circle' | 'rect' | 'polygon' | 'star' | 'selection';
 
+/** How base wires occupy the drawn shape. */
+type ShapeLayout = 'fill' | 'outline';
+
+type ShapeRecipeParams = WeaveRecipeParams & { layout: ShapeLayout };
+
+function shapePreviewErrorMessage(shapeWeave: WeaveObject, layout: ShapeLayout): string | null {
+  const error = (shapeWeave.diagnostics ?? []).find((diagnostic) => diagnostic.severity === 'error');
+  if (!error) return null;
+  const message = [error.message, error.fix]
+    .filter((part): part is string => Boolean(part))
+    .join('. ')
+    .replace(/\.\.+/g, '.');
+  if (layout === 'fill' && !/wrap the outline/i.test(message)) {
+    return `${message} Choose “Wrap the outline”, or draw a shape without a notch.`;
+  }
+  return message;
+}
+
 function DiagnosticList({ diagnostics }: { diagnostics: WeaveDiagnostic[] }) {
   if (diagnostics.length === 0) return <div className="muted">No problems found.</div>;
   return (
@@ -389,6 +421,9 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
   // The shape of a new woven shape: where its outline comes from.
   const [shapeSource, setShapeSource] = useState<ShapeSource>('circle');
   const [shapeRadius, setShapeRadius] = useState(20);
+  const [shapeLayout, setShapeLayout] = useState<ShapeLayout>('fill');
+  const [createError, setCreateError] = useState<string | null>(null);
+  const activeSketchId = useAppStore((s) => s.activeSketchId);
   // The tools that shape one base wire of a woven shape.
   const [shapeTool, setShapeTool] = useState({ at: 0.25, radiusMm: 2, amplitudeMm: 1.5, spanMm: 20 });
 
@@ -407,19 +442,88 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
     setParams({ ...params, technique: next, ...techniqueDefaults(next) });
   };
 
+  const selectedShape = useMemo(() => {
+    const activeSketch = activeSketchId ? project.objects[activeSketchId] : undefined;
+    if (!activeSketch || activeSketch.type !== 'sketch') {
+      return { curveIds: [] as string[], outline: undefined, error: 'Choose the sketch that contains the curves you drew.' };
+    }
+    const owners = new Map<string, string>();
+    for (const object of Object.values(project.objects)) {
+      if (object.type !== 'sketch') continue;
+      for (const curveId of object.curveIds) owners.set(curveId, object.id);
+    }
+    const selectedCurveIds = ctx.selectedIds.filter((id) => owners.has(id));
+    const foreign = selectedCurveIds.filter((id) => owners.get(id) !== activeSketchId);
+    if (foreign.length > 0) {
+      return { curveIds: [] as string[], outline: undefined, error: 'The selection contains curves from another sketch.' };
+    }
+    const curveIds = selectedCurveIds.filter((id) => owners.get(id) === activeSketchId);
+    if (curveIds.length === 0) {
+      return { curveIds: [] as string[], outline: undefined, error: 'Select the closed curves you drew in the active sketch.' };
+    }
+    try {
+      const canonical = canonicalizeOutlineCurves(
+        curveIds.map((id) => ({ id, segment: (activeSketch as SketchObject).curves[id].segment })),
+        { toleranceMm: project.tolerances.modellingMm, sketchId: activeSketchId }
+      );
+      return { curveIds, outline: canonical.outline, error: null };
+    } catch (error) {
+      return { curveIds, outline: undefined, error: error instanceof Error ? error.message : String(error) };
+    }
+  }, [activeSketchId, ctx.selectedIds, project]);
+
   /** The outline a new woven shape is cut from. */
-  const newShapeOutline = () =>
-    outlineForSource(
-      shapeSource,
-      shapeRadius,
-      ctx.curves.filter((curve) => ctx.selectedIds.includes(curve.id)).map((curve) => ({
-        id: curve.id,
-        segment: curve.segment
-      }))
-    );
+  const newShapeOutline = () => {
+    if (shapeSource === 'selection') return selectedShape.outline;
+    return outlineForSource(shapeSource, shapeRadius, []);
+  };
+
+  const shapeRecipeParams = useMemo<ShapeRecipeParams | null>(() => {
+    const outline = newShapeOutline();
+    if (!outline) return null;
+    const common: ShapeRecipeParams = {
+      widthMm: 0,
+      heightMm: 0,
+      endCount: params.endCount,
+      pickCount: params.pickCount,
+      baseWireMm: params.baseWireMm,
+      weaveWireMm: params.weaveWireMm,
+      bendFactor: params.bendFactor,
+      clearanceMm: params.clearanceMm,
+      tailMm: params.tailMm,
+      allowBow: true,
+      cylinderRadiusMm: null,
+      technique: 'shape',
+      shapeMode: shapeSource === 'selection' ? 'threading' : params.shapeMode ?? 'threading',
+      outline,
+      layout: shapeLayout,
+      shapeSemanticsVersion: 2
+    };
+    if (shapeSource === 'selection') return common;
+    return {
+      ...common,
+      stackPitchMm: params.stackPitchMm,
+      nestStepMm: params.nestStepMm,
+      followSketch: params.followSketch ?? false
+    };
+  }, [params, selectedShape.outline, shapeLayout, shapeRadius, shapeSource]);
 
   const preview = useMemo(() => {
     try {
+      if (technique === 'shape') {
+        if (!shapeRecipeParams) {
+          return {
+            recipe: null,
+            solved: null,
+            shapeWeave: null,
+            error: shapeSource === 'selection' ? selectedShape.error : 'Choose a shape for the woven piece.'
+          };
+        }
+        const shapeWeave = buildShapeWeave(shapeRecipeParams, { name: 'Woven shape', weaveId: 'wv_preview', pattern });
+        const error = shapePreviewErrorMessage(shapeWeave, shapeLayout);
+        if (error) return { recipe: null, solved: null, shapeWeave: null, error };
+        return { recipe: shapeWeave.recipe ?? null, solved: null, shapeWeave, error: null as string | null };
+      }
       const source = technique !== 'weave'
         ? { kind: 'library' as const, patternId: 'plain' as PatternId }
         : draftText.trim()
@@ -427,14 +531,17 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
           : seedText.trim() !== ''
             ? { kind: 'random' as const, seed: Number(seedText) || 0 }
             : { kind: 'library' as const, patternId: pattern };
-      const outline = technique === 'shape' ? newShapeOutline() ?? circleOutline(20) : undefined;
-      const recipe = buildRecipe(source, { ...params, technique, ...(outline ? { outline } : {}) });
+      const recipe = buildRecipe(source, { ...params, technique });
       const solved = solveRecipe(recipe, emptyOverrides());
-      return { recipe, solved, error: null as string | null };
+      return { recipe, solved, shapeWeave: null, error: null as string | null };
     } catch (error) {
-      return { recipe: null, solved: null, error: error instanceof Error ? error.message : String(error) };
+      const message = error instanceof Error ? error.message : String(error);
+      const failure = technique === 'shape' && shapeLayout === 'fill' && !/wrap the outline/i.test(message)
+        ? `${message} Choose “Wrap the outline”, or draw a shape without a notch.`
+        : message;
+      return { recipe: null, solved: null, shapeWeave: null, error: failure };
     }
-  }, [pattern, seedText, draftText, params, technique, shapeSource, shapeRadius, ctx.selectedIds]);
+  }, [draftText, params, pattern, seedText, selectedShape.error, shapeLayout, shapeRecipeParams, shapeSource, technique]);
 
   const numberField = (
     label: string,
@@ -455,6 +562,13 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
     </label>
   );
 
+  const dispatchCreation = (command: Parameters<typeof dispatchCommand>[0]) => {
+    const ok = dispatchCommand(command);
+    if (!ok) setCreateError(useAppStore.getState().status);
+    else setCreateError(null);
+    return ok;
+  };
+
   const createWeave = () => {
     const source = draftText.trim()
       ? { kind: 'draft' as const, draft: parseDraft(draftText) }
@@ -472,7 +586,7 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
       at: new Date().toISOString()
     };
     if (technique === 'cord') {
-      dispatchCommand({
+      dispatchCreation({
         ...common,
         name: `Cord ${params.strandCount ?? CORD_DEFAULTS.strandCount}×${params.lengthMm ?? CORD_DEFAULTS.lengthMm} mm`,
         widthMm: params.lengthMm ?? CORD_DEFAULTS.lengthMm,
@@ -492,7 +606,7 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
       return;
     }
     if (technique === 'whip') {
-      dispatchCommand({
+      dispatchCreation({
         ...common,
         name: `Whip ${params.turns ?? WHIP_DEFAULTS.turns} turns`,
         widthMm: (params.turns ?? WHIP_DEFAULTS.turns) * (params.pitchMm ?? WHIP_DEFAULTS.pitchMm),
@@ -511,12 +625,38 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
       return;
     }
     if (technique === 'shape') {
-      const outline = newShapeOutline();
-      if (!outline) {
-        // The maker asked for the curves they drew, but nothing is selected.
+      if (preview.error) return;
+      if (shapeSource === 'selection') {
+        if (!activeSketchId || selectedShape.error || selectedShape.curveIds.length === 0) {
+          setCreateError(selectedShape.error ?? 'Choose the sketch that contains the curves you drew.');
+          return;
+        }
+        dispatchCreation({
+          type: 'weave.convert',
+          projectId: project.id,
+          sourceSketchId: activeSketchId,
+          curveIds: selectedShape.curveIds,
+          name: 'Woven shape',
+          warpCount: params.endCount,
+          weftCount: params.pickCount,
+          wireDiameterMm: params.baseWireMm,
+          pattern,
+          baseWireMm: params.baseWireMm,
+          weaveWireMm: params.weaveWireMm,
+          bendFactor: params.bendFactor,
+          clearanceMm: params.clearanceMm,
+          tailMm: params.tailMm,
+          layout: shapeLayout,
+          at: new Date().toISOString()
+        } as never);
         return;
       }
-      dispatchCommand({
+      const outline = newShapeOutline();
+      if (!outline) {
+        setCreateError('Choose a shape for the woven piece.');
+        return;
+      }
+      dispatchCreation({
         ...common,
         name: 'Woven shape',
         widthMm: 0,
@@ -531,11 +671,12 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
         stackPitchMm: params.stackPitchMm,
         nestStepMm: params.nestStepMm,
         followSketch: params.followSketch ?? false,
-        outline
+        outline,
+        layout: shapeLayout
       } as never);
       return;
     }
-    dispatchCommand({
+    dispatchCreation({
       ...common,
       name: `Weave ${params.endCount}x${params.pickCount}`,
       widthMm: params.widthMm,
@@ -886,18 +1027,24 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
         <div className="weave-note">
           {WEAVE_TECHNIQUES.find((entry) => entry.id === technique)?.hint}
         </div>
+        {(technique === 'weave' || technique === 'shape') && (
+          <div className="row">
+            <label>Pattern</label>
+            <select
+              value={pattern}
+              data-testid="weave-pattern"
+              onChange={(e) => setPattern(e.target.value as PatternId)}
+            >
+              {PATTERN_LIBRARY.map((entry) => (
+                <option key={entry.id} value={entry.id}>
+                  {entry.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
         {technique === 'weave' && (
           <>
-            <div className="row">
-              <label>Pattern</label>
-              <select value={pattern} onChange={(e) => setPattern(e.target.value as PatternId)}>
-                {PATTERN_LIBRARY.map((entry) => (
-                  <option key={entry.id} value={entry.id}>
-                    {entry.label}
-                  </option>
-                ))}
-              </select>
-            </div>
             <div className="row">
               <label>Seed</label>
               <input
@@ -957,6 +1104,33 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
                 <option value="selection">the curves you drew</option>
               </select>
             </div>
+            <div className="weave-fields" role="radiogroup" aria-label="How to weave the shape">
+              <label className="weave-field">
+                <span className="weave-field-label">Fill the shape (recommended)</span>
+                <input
+                  type="radio"
+                  name="weave-layout"
+                  data-testid="weave-layout-fill"
+                  checked={shapeLayout === 'fill'}
+                  onChange={() => setShapeLayout('fill')}
+                />
+              </label>
+              <label className="weave-field">
+                <span className="weave-field-label">Wrap the outline</span>
+                <input
+                  type="radio"
+                  name="weave-layout"
+                  data-testid="weave-layout-outline"
+                  checked={shapeLayout === 'outline'}
+                  onChange={() => setShapeLayout('outline')}
+                />
+              </label>
+            </div>
+            <div className="weave-note">
+              {shapeLayout === 'fill'
+                ? 'The shape you drew becomes a woven piece. Base wires fill the shape; a weaving wire binds them.'
+                : 'The base wires follow the outline in nested hoops; a weaving wire binds them.'}
+            </div>
             {shapeSource !== 'selection' && (
               <label className="row">
                 <span className="weave-field-label">Radius</span>
@@ -972,28 +1146,35 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
             )}
             {shapeSource === 'selection' && (
               <div className="weave-note">
-                {ctx.selectedIds.length} curve{ctx.selectedIds.length === 1 ? '' : 's'} selected — the base
-                wires are bent into them.
+                {selectedShape.curveIds.length} curve{selectedShape.curveIds.length === 1 ? '' : 's'} selected in the active sketch.
               </div>
             )}
-            {numberField('Base wires', 'endCount', 1, 1)}
-            {numberField('Stations', 'pickCount', 1, 1)}
+            {shapeLayout === 'outline' && (
+              <>
+                {numberField('Base wires', 'endCount', 1, 1)}
+                {numberField('Stations', 'pickCount', 1, 1)}
+              </>
+            )}
             {numberField('Base Ø', 'baseWireMm', 0.05, 0.05)}
             {numberField('Weave Ø', 'weaveWireMm', 0.05, 0.05)}
-            <div className="row">
-              <label>Crossing</label>
-              <select
-                value={params.shapeMode ?? 'threading'}
-                onChange={(e) =>
-                  setParams({ ...params, shapeMode: e.target.value as 'threading' | 'crossing' })
-                }
-              >
-                <option value="threading">threading — inside and outside</option>
-                <option value="crossing">crossing — over and under</option>
-              </select>
-            </div>
-            {numberField('Stack pitch', 'stackPitchMm')}
-            {numberField('Nest step', 'nestStepMm')}
+            {shapeSource !== 'selection' && (
+              <>
+                <div className="row">
+                  <label>Crossing</label>
+                  <select
+                    value={params.shapeMode ?? 'threading'}
+                    onChange={(e) =>
+                      setParams({ ...params, shapeMode: e.target.value as 'threading' | 'crossing' })
+                    }
+                  >
+                    <option value="threading">threading — inside and outside</option>
+                    <option value="crossing">crossing — over and under</option>
+                  </select>
+                </div>
+                {numberField('Stack pitch', 'stackPitchMm')}
+                {numberField('Nest step', 'nestStepMm')}
+              </>
+            )}
           </>
         )}
         {technique === 'whip' && (
@@ -1041,43 +1222,60 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
           <div className="weave-preview">
             {technique === 'weave' && preview.recipe && <DraftPreview rows={preview.recipe.matrix.rows} />}
             {preview.solved && <WeavePlanPreview solved={preview.solved.weave} />}
-            {preview.error && <div className="error">{preview.error}</div>}
+            {preview.shapeWeave && <WeavePlanPreview solved={preview.shapeWeave} />}
+            {preview.error && technique !== 'shape' && <div className="error">{preview.error}</div>}
           </div>
           <div className="weave-preview-meta">
-            {preview.solved && (
+            {technique === 'shape' && shapeLayout === 'fill' && !preview.shapeWeave && (
+              <div className="muted" data-testid="weave-shape-counts-unavailable">
+                Counts are unavailable. {preview.error ?? 'Choose “Wrap the outline”, or draw a shape without a notch.'}
+              </div>
+            )}
+            {(preview.solved || preview.shapeWeave) && (
               <>
-                {technique === 'weave' && (
+                {technique === 'weave' && preview.solved && (
                   <>
                     <div>{preview.solved.weave.actualHeightMm.toFixed(1)} mm tall</div>
                     <div>{preview.solved.weave.transitionGapMm.toFixed(2)} mm gap at the dive</div>
                     <div>bend {preview.solved.weave.transitionBendFactor.toFixed(2)}× Ø</div>
                   </>
                 )}
-                {technique === 'cord' && (
+                {technique === 'cord' && preview.solved && (
                   <>
                     <div>{(preview.solved.weave.cordDiameterMm ?? 0).toFixed(2)} mm across</div>
                     <div>lay {(preview.solved.weave.layAngleDeg ?? 0).toFixed(0)}°</div>
                     <div>bend {preview.solved.weave.transitionBendFactor.toFixed(2)}× Ø</div>
                   </>
                 )}
-                {technique === 'whip' && (
+                {technique === 'whip' && preview.solved && (
                   <>
                     <div>{(preview.solved.weave.coilDiameterMm ?? 0).toFixed(2)} mm coil</div>
                     <div>{(preview.solved.weave.turns ?? 0)} turns</div>
                     <div>bend {preview.solved.weave.transitionBendFactor.toFixed(2)}× Ø</div>
                   </>
                 )}
-                {technique === 'shape' && (
+                {technique === 'shape' && preview.shapeWeave && (
                   <>
-                    <div>{(preview.solved.weave.outlineLengthMm ?? 0).toFixed(1)} mm around</div>
-                    <div>{(preview.solved.weave.stackHeightMm ?? 0).toFixed(1)} mm tall</div>
-                    <div>bend {preview.solved.weave.transitionBendFactor.toFixed(2)}× Ø</div>
+                    <div>{(preview.shapeWeave.metrics?.outlineLengthMm ?? 0).toFixed(1)} mm around</div>
+                    <div>{(preview.shapeWeave.metrics?.stackHeightMm ?? 0).toFixed(1)} mm tall</div>
+                    <div data-testid="weave-shape-derived-counts">
+                      {preview.shapeWeave.warpCount} base wires × {preview.shapeWeave.weftCount} passes
+                    </div>
                   </>
                 )}
               </>
             )}
           </div>
         </div>
+        {((technique === 'shape' && preview.error) ||
+          createError ||
+          (technique === 'shape' && shapeSource === 'selection' && selectedShape.error)) && (
+          <div className="error" data-testid="weave-create-error" role="alert">
+            {technique === 'shape' && preview.error
+              ? preview.error
+              : createError ?? selectedShape.error}
+          </div>
+        )}
         <button className="wide-action" onClick={createWeave}>
           Create{' '}
           {technique === 'weave'
