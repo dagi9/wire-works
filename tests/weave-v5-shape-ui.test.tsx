@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import React from 'react';
 import { weavePanel } from '../src/app/panels/weavePanel';
 import { buildShapeWeave } from '../src/features/weave/engine/shapeWeaveFactory';
+import { outlineFromShape } from '../src/app/shapeOutline';
 import { useAppStore } from '../src/app/store';
 import { DEFAULT_VIEW } from '../src/app/canvas/viewTransform';
 import { createDocument, dispatch } from '../src/document/store';
@@ -120,6 +121,86 @@ function resetStoreWithSelection(corners = RECTANGLE_CORNERS) {
       selectedWeaveId: null,
       selectedStrandId: null,
       gizmoMode: 'translate'
+    });
+  });
+  return state;
+}
+
+function resetStoreWithFilledShape() {
+  const doc = createDocument('Woven filled shape UI');
+  let state = doc;
+  const projectId = doc.project.id;
+  state = dispatch(state, {
+    type: 'weave.generate',
+    projectId,
+    version: 2,
+    technique: 'shape',
+    weaveId: 'wv_fill',
+    featureId: 'feat_fill',
+    name: 'Filled shape',
+    widthMm: 0,
+    heightMm: 0,
+    warpCount: 15,
+    weftCount: 20,
+    wireDiameterMm: 1,
+    baseWireMm: 1,
+    weaveWireMm: 0.8,
+    pattern: 'twill2',
+    layout: 'fill',
+    outline: outlineFromShape('rect', { cx: 0, cy: 0, w: 40, h: 30 }),
+    at: AT
+  });
+  act(() => {
+    useAppStore.setState({
+      base: state.project,
+      doc: state,
+      future: [],
+      selectedCurveIds: [],
+      tool: 'select',
+      view: { ...DEFAULT_VIEW },
+      canvasSize: { ...SIZE },
+      activeSketchId: undefined,
+      status: 'Ready',
+      viewMode: '3d',
+      weaveContentsId: null,
+      selectedWeaveId: 'wv_fill',
+      selectedStrandId: null,
+      gizmoMode: 'translate'
+    });
+  });
+  return state;
+}
+
+function resetStoreWithOutlineShapeSelection() {
+  let state = resetStoreWithSelection();
+  const projectId = state.project.id;
+  state = dispatch(state, {
+    type: 'weave.convert',
+    projectId,
+    sourceSketchId: 'sk_selection',
+    curveIds: ['c0', 'c1', 'c2', 'c3'],
+    weaveId: 'wv_outline_shape',
+    featureId: 'feat_outline_shape',
+    name: 'Outlined shape',
+    warpCount: 3,
+    weftCount: 8,
+    wireDiameterMm: 1,
+    baseWireMm: 1,
+    weaveWireMm: 0.8,
+    pattern: 'twill2',
+    layout: 'outline',
+    at: AT
+  });
+  act(() => {
+    useAppStore.setState({
+      base: state.project,
+      doc: state,
+      future: [],
+      selectedCurveIds: ['c0', 'c1', 'c2', 'c3'],
+      activeSketchId: 'sk_selection',
+      selectedWeaveId: 'wv_outline_shape',
+      weaveContentsId: null,
+      selectedStrandId: null
     });
   });
   return state;
@@ -427,7 +508,7 @@ describe('weave panel — the woven shape', () => {
     expect(commands.at(-1)).toMatchObject({ type: 'weave.convert', pattern: 'plain' });
   });
 
-  it('shows engine-derived fill counts and keeps count inputs for the outline', () => {
+  it('shows engine-derived fill counts and keeps count inputs for the outline', async () => {
     initFeatures();
     const state = resetStoreWithSelection();
     render(
@@ -446,8 +527,21 @@ describe('weave panel — the woven shape', () => {
     fireEvent.change(baseWire!, { target: { value: '1.2' } });
     fireEvent.change(weaveWire!, { target: { value: '1.2' } });
 
+    // Derive the expectation from the engine itself, not from a fixture count:
+    // the default fill spacing can change without this test drifting.
+    const [params, options] = vi.mocked(buildShapeWeave).mock.calls.at(-1)!;
+    const actual = await vi.importActual<typeof import('../src/features/weave/engine/shapeWeaveFactory')>(
+      '../src/features/weave/engine/shapeWeaveFactory'
+    );
+    const engineWeave = actual.buildShapeWeave(params, options);
+    const strands = engineWeave.strands ?? [];
+    const baseWires = strands.filter((strand) => strand.role === 'base').length;
+    const passes = strands.filter((strand) => strand.role === 'weft').length;
+    expect(engineWeave.warpCount).toBe(baseWires);
+    expect(engineWeave.weftCount).toBe(passes);
+    expect(Object.keys(engineWeave.crossings)).toHaveLength(baseWires * passes);
     expect(screen.getByTestId('weave-shape-derived-counts').textContent).toBe(
-      '15 base wires × 20 passes'
+      `${baseWires} base wires × ${passes} passes`
     );
 
     fireEvent.click(screen.getByTestId('weave-layout-outline'));
@@ -637,5 +731,154 @@ describe('weave panel — the woven shape', () => {
     fireEvent.click(screen.getByText('Create woven shape'));
 
     expect(screen.getByTestId('weave-create-error').textContent).toContain('The selection is not one closed contour');
+  });
+
+  it('does not re-solve the fill preview for a parameter the fill ignores', () => {
+    initFeatures();
+    const state = resetStoreWithSelection();
+    render(
+      weavePanel.render(
+        panelContext(state, () => true, ['c0', 'c1', 'c2', 'c3'])
+      ) as React.ReactElement
+    );
+    openShapeForm();
+    fireEvent.change(screen.getByDisplayValue('circle'), { target: { value: 'selection' } });
+
+    const before = vi.mocked(buildShapeWeave).mock.calls.length;
+    const tail = screen.getByText('Tail').closest('label')?.querySelector('input') as HTMLInputElement;
+    fireEvent.change(tail, { target: { value: '9' } });
+    fireEvent.blur(tail);
+    expect(vi.mocked(buildShapeWeave).mock.calls.length).toBe(before);
+  });
+
+  it('marks the outline-only controls unavailable in fill mode', () => {
+    initFeatures();
+    const state = resetStoreWithFilledShape();
+    render(weavePanel.render(panelContext(state)) as React.ReactElement);
+
+    expect(screen.getByTestId('weave-stations-unavailable')).toHaveTextContent(
+      /not available for a filled shape/i
+    );
+    expect(screen.queryByTestId('weave-station-0')).toBeNull();
+
+    expect(screen.getAllByTitle('Put a loop into this wire')[0]).toBeDisabled();
+    expect(screen.getAllByTitle('Ripple a stretch of this wire')[0]).toBeDisabled();
+    expect(screen.getAllByTitle('Bend this wire into the curve you drew on the canvas')[0]).toBeDisabled();
+    expect(screen.getByTestId('weave-shape-edits-unavailable')).toBeTruthy();
+
+    act(() => {
+      useAppStore.setState({ weaveContentsId: 'wv_fill', viewMode: '3d' });
+    });
+    const select = screen.getByDisplayValue('— pick a wire —') as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: select.options[1].value } });
+    expect(screen.getByTestId('weave-strand-move-z')).toBeDisabled();
+    expect(screen.getByTestId('weave-strand-edits-unavailable')).toBeTruthy();
+    expect(screen.getByTestId('weave-edit-contents')).toBeDisabled();
+    expect(screen.getByTestId('weave-add-drawn')).toBeDisabled();
+  });
+
+  it('keeps the outline-only controls available in outline mode', () => {
+    initFeatures();
+    const state = resetStoreWithOutlineShapeSelection();
+    const commands: any[] = [];
+    render(
+      weavePanel.render(
+        panelContext(state, (command: any) => {
+          commands.push(command);
+          return true;
+        }, ['c0', 'c1', 'c2', 'c3'])
+      ) as React.ReactElement
+    );
+
+    expect(screen.getByTestId('weave-station-0')).toBeEnabled();
+    fireEvent.click(screen.getByTestId('weave-station-2'));
+    expect(commands.at(-1)).toMatchObject({
+      type: 'weave.setOverride',
+      patch: { kind: 'setStation', station: 2, enabled: false }
+    });
+
+    expect(screen.getAllByTitle('Put a loop into this wire')[0]).toBeEnabled();
+    fireEvent.click(screen.getAllByTitle('Put a loop into this wire')[1]);
+    expect(commands.at(-1)).toMatchObject({
+      type: 'weave.setOverride',
+      patch: { kind: 'shapeWire', op: { kind: 'loop', end: 1 } }
+    });
+
+    expect(screen.getAllByTitle('Bend this wire into the curve you drew on the canvas')[0]).toBeEnabled();
+    expect(screen.getByTestId('weave-add-drawn')).toBeEnabled();
+    expect(screen.getByTestId('weave-edit-contents')).toBeEnabled();
+
+    act(() => {
+      useAppStore.setState({ weaveContentsId: 'wv_outline_shape', viewMode: '3d' });
+    });
+    const select = screen.getByDisplayValue('— pick a wire —') as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: select.options[1].value } });
+    expect(screen.getByTestId('weave-strand-move-z')).toBeEnabled();
+    const moveZ = screen.getByTestId('weave-strand-move-z') as HTMLInputElement;
+    fireEvent.change(moveZ, { target: { value: '2.5' } });
+    fireEvent.blur(moveZ);
+    expect(commands.at(-1)).toMatchObject({
+      type: 'weave.setOverride',
+      patch: { kind: 'moveStrand', strandKey: expect.any(String), dzMm: 2.5 }
+    });
+  });
+
+  it('carries the explicit layout in both conversion and primitive creation payloads', () => {
+    initFeatures();
+
+    const createPrimitive = (layout: 'fill' | 'outline') => {
+      const state = resetStoreWithShape();
+      const commands: any[] = [];
+      const view = render(
+        weavePanel.render(
+          panelContext(state, (command: any) => {
+            commands.push(command);
+            return true;
+          })
+        ) as React.ReactElement
+      );
+      openShapeForm();
+      fireEvent.click(screen.getByTestId(`weave-layout-${layout}`));
+      fireEvent.click(screen.getByText('Create woven shape'));
+      view.unmount();
+      return commands.at(-1);
+    };
+
+    expect(createPrimitive('fill')).toMatchObject({
+      type: 'weave.generate',
+      technique: 'shape',
+      layout: 'fill'
+    });
+    expect(createPrimitive('outline')).toMatchObject({
+      type: 'weave.generate',
+      technique: 'shape',
+      layout: 'outline'
+    });
+
+    const createSelection = (layout: 'fill' | 'outline') => {
+      const state = resetStoreWithSelection();
+      const commands: any[] = [];
+      const view = render(
+        weavePanel.render(
+          panelContext(
+            state,
+            (command: any) => {
+              commands.push(command);
+              return true;
+            },
+            ['c0', 'c1', 'c2', 'c3']
+          )
+        ) as React.ReactElement
+      );
+      openShapeForm();
+      fireEvent.change(screen.getByDisplayValue('circle'), { target: { value: 'selection' } });
+      fireEvent.click(screen.getByTestId(`weave-layout-${layout}`));
+      fireEvent.click(screen.getByText('Create woven shape'));
+      view.unmount();
+      return commands.at(-1);
+    };
+
+    expect(createSelection('fill')).toMatchObject({ type: 'weave.convert', layout: 'fill' });
+    expect(createSelection('outline')).toMatchObject({ type: 'weave.convert', layout: 'outline' });
   });
 });

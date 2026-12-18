@@ -199,10 +199,12 @@ function stationUnder(target: EventTarget | null): number | null {
 /** The places along the outline where a weaving wire may cross the stack. */
 function StationStrip({
   stations,
-  onToggle
+  onToggle,
+  disabled = false
 }: {
   stations: ShapeStation[];
   onToggle: (station: number, enabled: boolean, paint: boolean) => void;
+  disabled?: boolean;
 }) {
   // The state the pointer is painting with, and whether a press has already
   // spoken for the station under it.
@@ -213,7 +215,9 @@ function StationStrip({
     <div
       className="row weave-station-strip"
       data-testid="weave-station-strip"
+      aria-disabled={disabled || undefined}
       onPointerDown={(e) => {
+        if (disabled) return;
         const station = stationUnder(e.target);
         if (station === null) return;
         pressedRef.current = true;
@@ -244,12 +248,15 @@ function StationStrip({
           data-testid={`weave-station-${station.index}`}
           data-station={station.index}
           data-enabled={station.enabled ? 'true' : 'false'}
+          disabled={disabled}
+          aria-disabled={disabled || undefined}
           title={
             station.enabled
               ? `Station ${station.index + 1} — click to leave it bare, shift-click or drag to paint a run`
               : `Station ${station.index + 1} — click to weave it, shift-click or drag to paint a run`
           }
           onClick={(e) => {
+            if (disabled) return;
             // A press has already spoken for this station.
             if (pressedRef.current) {
               pressedRef.current = false;
@@ -329,7 +336,8 @@ function AtomicNumberInput({
   step = 0.1,
   min,
   max,
-  testId
+  testId,
+  disabled = false
 }: {
   value: number;
   onCommit: (value: number) => boolean;
@@ -337,6 +345,7 @@ function AtomicNumberInput({
   min?: number;
   max?: number;
   testId?: string;
+  disabled?: boolean;
 }) {
   const [draft, setDraft] = useState(String(value));
   const committedRef = useRef<number | null>(null);
@@ -377,6 +386,7 @@ function AtomicNumberInput({
       min={min}
       max={max}
       value={draft}
+      disabled={disabled}
       onChange={(event) => {
         committedRef.current = null;
         setDraft(event.target.value);
@@ -442,22 +452,19 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
     setParams({ ...params, technique: next, ...techniqueDefaults(next) });
   };
 
+  const activeSketch = activeSketchId ? project.objects[activeSketchId] : undefined;
+  // The outline follows the active sketch and the selected curves, not the
+  // whole document: an unrelated edit must not re-solve the preview.
   const selectedShape = useMemo(() => {
-    const activeSketch = activeSketchId ? project.objects[activeSketchId] : undefined;
     if (!activeSketch || activeSketch.type !== 'sketch') {
       return { curveIds: [] as string[], outline: undefined, error: 'Choose the sketch that contains the curves you drew.' };
     }
-    const owners = new Map<string, string>();
-    for (const object of Object.values(project.objects)) {
-      if (object.type !== 'sketch') continue;
-      for (const curveId of object.curveIds) owners.set(curveId, object.id);
-    }
-    const selectedCurveIds = ctx.selectedIds.filter((id) => owners.has(id));
-    const foreign = selectedCurveIds.filter((id) => owners.get(id) !== activeSketchId);
+    const selectedCurveIds = ctx.selectedIds.filter((id) => activeSketch.curveIds.includes(id));
+    const foreign = ctx.selectedIds.filter((id) => !activeSketch.curveIds.includes(id));
     if (foreign.length > 0) {
       return { curveIds: [] as string[], outline: undefined, error: 'The selection contains curves from another sketch.' };
     }
-    const curveIds = selectedCurveIds.filter((id) => owners.get(id) === activeSketchId);
+    const curveIds = selectedCurveIds;
     if (curveIds.length === 0) {
       return { curveIds: [] as string[], outline: undefined, error: 'Select the closed curves you drew in the active sketch.' };
     }
@@ -470,7 +477,7 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
     } catch (error) {
       return { curveIds, outline: undefined, error: error instanceof Error ? error.message : String(error) };
     }
-  }, [activeSketchId, ctx.selectedIds, project]);
+  }, [activeSketch, activeSketchId, ctx.selectedIds, project.tolerances.modellingMm]);
 
   /** The outline a new woven shape is cut from. */
   const newShapeOutline = () => {
@@ -478,10 +485,28 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
     return outlineForSource(shapeSource, shapeRadius, []);
   };
 
-  const shapeRecipeParams = useMemo<ShapeRecipeParams | null>(() => {
+  const emptyPreview = {
+    recipe: null,
+    solved: null,
+    shapeWeave: null,
+    error: null as string | null
+  };
+
+  // The fill preview re-solves only on the inputs the fill solve reads: the
+  // outline, the wire diameters, clearance, nest step, pattern and layout.
+  // Draft text, seed text, and parameters the fill ignores cannot re-solve it.
+  const shapeFillPreview = useMemo(() => {
+    if (technique !== 'shape' || shapeLayout !== 'fill') return emptyPreview;
     const outline = newShapeOutline();
-    if (!outline) return null;
-    const common: ShapeRecipeParams = {
+    if (!outline) {
+      return {
+        recipe: null,
+        solved: null,
+        shapeWeave: null,
+        error: shapeSource === 'selection' ? selectedShape.error : 'Choose a shape for the woven piece.'
+      };
+    }
+    const recipe: ShapeRecipeParams = {
       widthMm: 0,
       heightMm: 0,
       endCount: params.endCount,
@@ -496,34 +521,108 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
       technique: 'shape',
       shapeMode: shapeSource === 'selection' ? 'threading' : params.shapeMode ?? 'threading',
       outline,
-      layout: shapeLayout,
-      shapeSemanticsVersion: 2
-    };
-    if (shapeSource === 'selection') return common;
-    return {
-      ...common,
+      layout: 'fill',
+      shapeSemanticsVersion: 2,
       stackPitchMm: params.stackPitchMm,
       nestStepMm: params.nestStepMm,
       followSketch: params.followSketch ?? false
     };
-  }, [params, selectedShape.outline, shapeLayout, shapeRadius, shapeSource]);
-
-  const preview = useMemo(() => {
     try {
-      if (technique === 'shape') {
-        if (!shapeRecipeParams) {
-          return {
-            recipe: null,
-            solved: null,
-            shapeWeave: null,
-            error: shapeSource === 'selection' ? selectedShape.error : 'Choose a shape for the woven piece.'
-          };
-        }
-        const shapeWeave = buildShapeWeave(shapeRecipeParams, { name: 'Woven shape', weaveId: 'wv_preview', pattern });
-        const error = shapePreviewErrorMessage(shapeWeave, shapeLayout);
-        if (error) return { recipe: null, solved: null, shapeWeave: null, error };
-        return { recipe: shapeWeave.recipe ?? null, solved: null, shapeWeave, error: null as string | null };
-      }
+      const shapeWeave = buildShapeWeave(recipe, { name: 'Woven shape', weaveId: 'wv_preview', pattern });
+      const error = shapePreviewErrorMessage(shapeWeave, 'fill');
+      if (error) return { recipe: null, solved: null, shapeWeave: null, error };
+      return { recipe: shapeWeave.recipe ?? null, solved: null, shapeWeave, error: null };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return {
+        recipe: null,
+        solved: null,
+        shapeWeave: null,
+        error: /wrap the outline/i.test(message)
+          ? message
+          : `${message} Choose “Wrap the outline”, or draw a shape without a notch.`
+      };
+    }
+  }, [
+    technique,
+    shapeLayout,
+    shapeSource,
+    shapeRadius,
+    selectedShape.outline,
+    selectedShape.error,
+    pattern,
+    params.baseWireMm,
+    params.weaveWireMm,
+    params.clearanceMm,
+    params.nestStepMm
+  ]);
+
+  // The outline preview depends on every parameter the outline solve reads.
+  const shapeOutlinePreview = useMemo(() => {
+    if (technique !== 'shape' || shapeLayout !== 'outline') return emptyPreview;
+    const outline = newShapeOutline();
+    if (!outline) {
+      return {
+        recipe: null,
+        solved: null,
+        shapeWeave: null,
+        error: shapeSource === 'selection' ? selectedShape.error : 'Choose a shape for the woven piece.'
+      };
+    }
+    const recipe: ShapeRecipeParams = {
+      widthMm: 0,
+      heightMm: 0,
+      endCount: params.endCount,
+      pickCount: params.pickCount,
+      baseWireMm: params.baseWireMm,
+      weaveWireMm: params.weaveWireMm,
+      bendFactor: params.bendFactor,
+      clearanceMm: params.clearanceMm,
+      tailMm: params.tailMm,
+      allowBow: true,
+      cylinderRadiusMm: null,
+      technique: 'shape',
+      shapeMode: shapeSource === 'selection' ? 'threading' : params.shapeMode ?? 'threading',
+      outline,
+      layout: 'outline',
+      shapeSemanticsVersion: 2,
+      stackPitchMm: params.stackPitchMm,
+      nestStepMm: params.nestStepMm,
+      followSketch: params.followSketch ?? false
+    };
+    try {
+      const shapeWeave = buildShapeWeave(recipe, { name: 'Woven shape', weaveId: 'wv_preview', pattern });
+      const error = shapePreviewErrorMessage(shapeWeave, 'outline');
+      if (error) return { recipe: null, solved: null, shapeWeave: null, error };
+      return { recipe: shapeWeave.recipe ?? null, solved: null, shapeWeave, error: null };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return { recipe: null, solved: null, shapeWeave: null, error: message };
+    }
+  }, [
+    technique,
+    shapeLayout,
+    shapeSource,
+    shapeRadius,
+    selectedShape.outline,
+    selectedShape.error,
+    pattern,
+    params.endCount,
+    params.pickCount,
+    params.baseWireMm,
+    params.weaveWireMm,
+    params.bendFactor,
+    params.clearanceMm,
+    params.tailMm,
+    params.stackPitchMm,
+    params.nestStepMm,
+    params.shapeMode,
+    params.followSketch
+  ]);
+
+  const weavePreview = useMemo(() => {
+    if (technique === 'shape') return emptyPreview;
+    try {
       const source = technique !== 'weave'
         ? { kind: 'library' as const, patternId: 'plain' as PatternId }
         : draftText.trim()
@@ -536,12 +635,13 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
       return { recipe, solved, shapeWeave: null, error: null as string | null };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      const failure = technique === 'shape' && shapeLayout === 'fill' && !/wrap the outline/i.test(message)
-        ? `${message} Choose “Wrap the outline”, or draw a shape without a notch.`
-        : message;
-      return { recipe: null, solved: null, shapeWeave: null, error: failure };
+      return { recipe: null, solved: null, shapeWeave: null, error: message };
     }
-  }, [draftText, params, pattern, seedText, selectedShape.error, shapeLayout, shapeRecipeParams, shapeSource, technique]);
+  }, [technique, draftText, params, pattern, seedText]);
+
+  const preview = technique === 'shape'
+    ? (shapeLayout === 'fill' ? shapeFillPreview : shapeOutlinePreview)
+    : weavePreview;
 
   const numberField = (
     label: string,
@@ -708,9 +808,15 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
   /** The station the maker clicked last; a shift-click paints a run from there. */
   const lastStationRef = useRef<number | null>(null);
 
+  const activeRecipe = active?.recipe;
+  const activeTechnique: WeaveTechnique = activeRecipe?.params.technique ?? 'weave';
+  // Filled shapes reject station, wire-shape, wire-path and strand edits:
+  // those are outline-mode operations. Cell flips and derived counts still apply.
+  const isFilledShape = activeTechnique === 'shape' && activeRecipe?.params.layout === 'fill';
+
   /** Switches a station of a woven shape on or off. */
   const toggleStation = (station: number, enabled: boolean, paint: boolean) => {
-    if (!active) return;
+    if (!active || isFilledShape) return;
     const from = lastStationRef.current;
     const targets =
       paint && from !== null
@@ -754,7 +860,7 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
 
   /** Gives one base wire of a woven shape a loop or a wave. */
   const shapeWire = (end: number, kind: 'loop' | 'wave') => {
-    if (!active) return;
+    if (!active || isFilledShape) return;
     dispatchCommand({
       type: 'weave.setOverride',
       projectId: project.id,
@@ -772,7 +878,7 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
 
   /** Takes the loop or the wave out of a base wire again. */
   const clearWireShape = (end: number, kind: 'loop' | 'wave') => {
-    if (!active) return;
+    if (!active || isFilledShape) return;
     dispatchCommand({
       type: 'weave.setOverride',
       projectId: project.id,
@@ -784,7 +890,7 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
 
   /** Replaces a base wire with the curve the maker drew. */
   const replaceWire = (end: number) => {
-    if (!active) return;
+    if (!active || isFilledShape) return;
     const selected = ctx.curves.filter((curve) => ctx.selectedIds.includes(curve.id));
     const points = selected.flatMap((curve) =>
       curve.points.map((point) => ({ x: point.x, y: point.y, z: 0 }))
@@ -814,9 +920,7 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
     } as never);
   };
 
-  const activeRecipe = active?.recipe;
   const activeSolved = activeRecipe ? solveRecipe(activeRecipe, active.overrides ?? emptyOverrides()) : null;
-  const activeTechnique: WeaveTechnique = activeRecipe?.params.technique ?? 'weave';
   // The stack of a woven shape opens enough for the weaving wire to turn in.
   const defaultStackPitch = useMemo(
     () =>
@@ -905,7 +1009,7 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
     dzMm: number;
     falloffMm?: number;
   }): boolean => {
-    if (!active) return false;
+    if (!active || isFilledShape) return false;
     return dispatchCommand({
       type: 'weave.setOverride',
       projectId: project.id,
@@ -1322,20 +1426,29 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
           {activeTechnique === 'shape' && (
             <>
               <h3 className="weave-section-title">Stations</h3>
-              <div className="weave-note">
-                Every station is a place where a weaving wire crosses the stack. Click one to leave it bare;
-                shift-click or drag across the strip to switch a whole run.
-              </div>
+              {isFilledShape ? (
+                <div className="weave-note" data-testid="weave-stations-unavailable">
+                  Stations are not available for a filled shape. Switch to “Wrap the outline” to edit them.
+                </div>
+              ) : (
+                <div className="weave-note">
+                  Every station is a place where a weaving wire crosses the stack. Click one to leave it bare;
+                  shift-click or drag across the strip to switch a whole run.
+                </div>
+              )}
               <StationStrip
                 stations={activeSolved.weave.stations ?? []}
                 onToggle={toggleStation}
+                disabled={isFilledShape}
               />
             </>
           )}
           <div className="row weave-actions">
             <button
               className="weave-action"
-              title="Step inside the panel: the wires become separate objects you can grab in 3D"
+              data-testid="weave-edit-contents"
+              disabled={isFilledShape}
+              title={isFilledShape ? 'Not available for a filled shape' : 'Step inside the panel: the wires become separate objects you can grab in 3D'}
               onClick={() => {
                 if (!active) return;
                 setSelectedWeave(active.id);
@@ -1386,6 +1499,11 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
           {weaveContentsId === active.id && (
             <>
               <h3 className="weave-section-title">Wire in 3D</h3>
+              {isFilledShape && (
+                <div className="weave-note" data-testid="weave-strand-edits-unavailable">
+                  Not available for a filled shape. Switch to “Wrap the outline” to edit wires in 3D.
+                </div>
+              )}
               <div className="row">
                 <label>Wire</label>
                 <select
@@ -1411,6 +1529,7 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
                         value={moveEdit && moveEdit.kind === 'moveStrand' ? Number(moveEdit.dxMm.toFixed(3)) : 0}
                         step={0.1}
                         testId="weave-strand-move-x"
+                        disabled={isFilledShape}
                         onCommit={(value) =>
                           editStrand({
                             kind: 'moveStrand',
@@ -1428,6 +1547,7 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
                         value={moveEdit && moveEdit.kind === 'moveStrand' ? Number(moveEdit.dyMm.toFixed(3)) : 0}
                         step={0.1}
                         testId="weave-strand-move-y"
+                        disabled={isFilledShape}
                         onCommit={(value) =>
                           editStrand({
                             kind: 'moveStrand',
@@ -1445,6 +1565,7 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
                         value={moveEdit && moveEdit.kind === 'moveStrand' ? Number(moveEdit.dzMm.toFixed(3)) : 0}
                         step={0.1}
                         testId="weave-strand-move-z"
+                        disabled={isFilledShape}
                         onCommit={(value) =>
                           editStrand({
                             kind: 'moveStrand',
@@ -1466,6 +1587,7 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
                         min={0}
                         max={1}
                         testId="weave-strand-pull-t"
+                        disabled={isFilledShape}
                         onCommit={(value) =>
                           editStrand({
                             kind: 'pullStrand',
@@ -1485,6 +1607,7 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
                         value={pullEdit && pullEdit.kind === 'pullStrand' ? Number(pullEdit.dzMm.toFixed(3)) : 0}
                         step={0.1}
                         testId="weave-strand-pull-z"
+                        disabled={isFilledShape}
                         onCommit={(value) =>
                           editStrand({
                             kind: 'pullStrand',
@@ -1502,9 +1625,10 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
                   <div className="row weave-actions">
                     <button
                       className="weave-action"
+                      disabled={isFilledShape}
                       title="Undo every hand-made 3D edit of this wire"
                       onClick={() => {
-                        if (!active) return;
+                        if (!active || isFilledShape) return;
                         const remaining = strandEdits.filter(
                           (edit) => !(edit.strandKey === selectedStrand.key)
                         );
@@ -1739,6 +1863,11 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
                 <span className="muted">re-read the shape when it is rebuilt</span>
               </label>
               <h3 className="weave-section-title">Base wires</h3>
+              {isFilledShape && (
+                <div className="weave-note" data-testid="weave-shape-edits-unavailable">
+                  Wire-shape and drawn-curve edits are not available for a filled shape. Switch to “Wrap the outline” to edit them.
+                </div>
+              )}
               <div className="weave-fields">
                 <label className="weave-field">
                   <span className="weave-field-label">at</span>
@@ -1749,6 +1878,7 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
                     min={0}
                     max={1}
                     value={shapeTool.at}
+                    disabled={isFilledShape}
                     onChange={(e) => setShapeTool({ ...shapeTool, at: Number(e.target.value) })}
                   />
                 </label>
@@ -1760,6 +1890,7 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
                     step={0.1}
                     min={0.2}
                     value={shapeTool.radiusMm}
+                    disabled={isFilledShape}
                     onChange={(e) => setShapeTool({ ...shapeTool, radiusMm: Number(e.target.value) })}
                   />
                 </label>
@@ -1770,6 +1901,7 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
                     type="number"
                     step={0.1}
                     value={shapeTool.amplitudeMm}
+                    disabled={isFilledShape}
                     onChange={(e) => setShapeTool({ ...shapeTool, amplitudeMm: Number(e.target.value) })}
                   />
                 </label>
@@ -1790,6 +1922,7 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
                     <div className="row weave-actions">
                       <button
                         className="weave-action"
+                        disabled={isFilledShape}
                         title="Put a loop into this wire"
                         onClick={() => shapeWire(strand.index, 'loop')}
                       >
@@ -1797,6 +1930,7 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
                       </button>
                       <button
                         className="weave-action"
+                        disabled={isFilledShape}
                         title="Ripple a stretch of this wire"
                         onClick={() => shapeWire(strand.index, 'wave')}
                       >
@@ -1804,7 +1938,7 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
                       </button>
                       <button
                         className="weave-action"
-                        disabled={ctx.selectedIds.length === 0}
+                        disabled={isFilledShape || ctx.selectedIds.length === 0}
                         title="Bend this wire into the curve you drew on the canvas"
                         onClick={() => replaceWire(strand.index)}
                       >
@@ -1812,6 +1946,7 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
                       </button>
                       {op && (
                         <button
+                          disabled={isFilledShape}
                           title="Take the shape out of this wire again"
                           onClick={() => clearWireShape(strand.index, op.kind)}
                         >
@@ -1948,9 +2083,11 @@ function WeavePanel({ ctx }: { ctx: PanelContext }) {
           <div className="row weave-actions">
             <button
               className="weave-action"
-              title="Add the selected drawn curves as wires on top of the weave"
-              disabled={ctx.selectedIds.length === 0}
+              data-testid="weave-add-drawn"
+              title={isFilledShape ? 'Not available for a filled shape' : 'Add the selected drawn curves as wires on top of the weave'}
+              disabled={ctx.selectedIds.length === 0 || isFilledShape}
               onClick={() => {
+                if (isFilledShape) return;
                 const wireDiameterMm =
                   activeTechnique === 'cord'
                     ? (activeRecipe.params.strandWireMm ?? CORD_DEFAULTS.strandWireMm)

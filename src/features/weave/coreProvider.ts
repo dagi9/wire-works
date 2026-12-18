@@ -61,9 +61,11 @@ export function buildWeaveObject(
   }));
   const strands: WeaveStrandRecord[] = strandRecords(solved.weave);
   const technique = recipe.params.technique ?? 'weave';
-  const isShapeFill = technique === 'shape' && recipe.params.layout === 'fill';
   // A cord and a whip-stitch are measured along their axis, not across a panel.
   // A woven shape is measured around its outline and across its stack.
+  // A filled shape's counts are derived from the outline when the recipe is
+  // built, so the recipe — not the solved strands — is the single source of
+  // truth; drawn or replaced wires must not inflate the reported counts.
   const along =
     technique === 'weave'
       ? recipe.params.widthMm
@@ -88,8 +90,8 @@ export function buildWeaveObject(
     name,
     widthMm: along,
     heightMm: across,
-    warpCount: isShapeFill ? strands.filter((strand) => strand.role === 'base').length : recipe.params.endCount,
-    weftCount: isShapeFill ? strands.filter((strand) => strand.role === 'weft').length : recipe.params.pickCount,
+    warpCount: recipe.params.endCount,
+    weftCount: recipe.params.pickCount,
     wireDiameterMm: strandDiameter,
     pattern: recipe.source.kind === 'library' ? (recipe.source.patternId as PatternId) : 'plain',
     crossingIds: crossings.map((crossing) => crossing.id),

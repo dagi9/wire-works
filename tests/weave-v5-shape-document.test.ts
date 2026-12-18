@@ -20,6 +20,15 @@ const OUTLINE: ShapeOutline = {
   segments: [{ kind: 'arc', center: { x: 0, y: 0 }, radiusMm: 20, startAngleRad: 0, sweepAngleRad: Math.PI * 2 }]
 };
 
+const RECTANGLE: ShapeOutline = {
+  segments: [
+    { kind: 'line', from: { x: -20, y: -15 }, to: { x: 20, y: -15 } },
+    { kind: 'line', from: { x: 20, y: -15 }, to: { x: 20, y: 15 } },
+    { kind: 'line', from: { x: 20, y: 15 }, to: { x: -20, y: 15 } },
+    { kind: 'line', from: { x: -20, y: 15 }, to: { x: -20, y: -15 } }
+  ]
+};
+
 const PARAMS: WeaveRecipeParams = {
   widthMm: 40,
   heightMm: 30,
@@ -293,5 +302,132 @@ describe('weave — shape in the document', () => {
     expect(command.patch.kind).toBe('setStation');
     expect(command.patch.station).toBe(4);
     expect(command.patch.enabled).toBe(false);
+  });
+});
+
+describe('weave — shape fill counts, sources and overrides in the document', () => {
+  it('passes the command source into an outline weave and rejects draft/seed for fill', () => {
+    let state = createDocument('Shape source');
+    state = dispatch(state, {
+      type: 'weave.generate',
+      projectId: state.project.id,
+      version: 2,
+      technique: 'shape',
+      weaveId: 'wv_outline_seed',
+      featureId: 'feat_outline_seed',
+      name: 'Outline seeded',
+      widthMm: 0,
+      heightMm: 0,
+      warpCount: 3,
+      weftCount: 12,
+      wireDiameterMm: 1,
+      pattern: 'twill2',
+      layout: 'outline',
+      shapeMode: 'threading',
+      seed: 7,
+      outline: OUTLINE,
+      at: AT
+    });
+    const outlined = state.project.objects.wv_outline_seed;
+    expect(outlined.type).toBe('weave');
+    if (outlined.type !== 'weave') return;
+    expect(outlined.recipe?.source).toEqual({ kind: 'random', seed: 7 });
+
+    expect(() => dispatch(state, {
+      type: 'weave.generate',
+      projectId: state.project.id,
+      version: 2,
+      technique: 'shape',
+      weaveId: 'wv_fill_seed',
+      featureId: 'feat_fill_seed',
+      name: 'Fill seeded',
+      widthMm: 0,
+      heightMm: 0,
+      warpCount: 3,
+      weftCount: 12,
+      wireDiameterMm: 1,
+      pattern: 'twill2',
+      layout: 'fill',
+      shapeMode: 'threading',
+      seed: 7,
+      outline: OUTLINE,
+      at: AT
+    })).toThrow(/draft or seed is not supported for a filled shape/);
+  });
+
+  it('derives fill counts, keeps them honest through setOverride and resolve, and survives a cell flip', () => {
+    let state = createDocument('Filled overrides');
+    state = dispatch(state, {
+      type: 'weave.generate',
+      projectId: state.project.id,
+      version: 2,
+      technique: 'shape',
+      weaveId: 'wv_fill_override',
+      featureId: 'feat_fill_override',
+      name: 'Filled override',
+      widthMm: 40,
+      heightMm: 30,
+      warpCount: 3,
+      weftCount: 12,
+      wireDiameterMm: 1.2,
+      baseWireMm: 1.2,
+      weaveWireMm: 1.2,
+      nestStepMm: 2,
+      pattern: 'twill2',
+      layout: 'fill',
+      shapeMode: 'threading',
+      outline: RECTANGLE,
+      at: AT
+    });
+    const created = state.project.objects.wv_fill_override;
+    expect(created.type).toBe('weave');
+    if (created.type !== 'weave') return;
+    expect(created.recipe?.params.endCount).toBe(15);
+    expect(created.recipe?.params.pickCount).toBe(20);
+    expect(created.warpCount).toBe(15);
+    expect(created.weftCount).toBe(20);
+    expect(created.strands).toHaveLength(35);
+
+    state = dispatch(state, {
+      type: 'weave.setOverride',
+      projectId: state.project.id,
+      weaveId: 'wv_fill_override',
+      patch: { kind: 'flipCell', pick: 0, end: 0, state: 'D' },
+      at: AT
+    });
+    state = dispatch(state, {
+      type: 'weave.setOverride',
+      projectId: state.project.id,
+      weaveId: 'wv_fill_override',
+      patch: {
+        kind: 'addPath',
+        addition: {
+          id: 'add_extra',
+          role: 'weft',
+          wireDiameterMm: 1.2,
+          path: {
+            elements: [{ kind: 'line', from: { x: -10, y: 0, z: 0 }, to: { x: 10, y: 0, z: 0 } }],
+            lengthMm: 20
+          }
+        }
+      },
+      at: AT
+    });
+    state = dispatch(state, {
+      type: 'weave.resolve',
+      projectId: state.project.id,
+      weaveId: 'wv_fill_override',
+      at: AT
+    });
+    const resolved = state.project.objects.wv_fill_override;
+    expect(resolved.type).toBe('weave');
+    if (resolved.type !== 'weave') return;
+    // The recipe counts, not the strand list (which now includes the addition).
+    expect(resolved.recipe?.params.endCount).toBe(15);
+    expect(resolved.recipe?.params.pickCount).toBe(20);
+    expect(resolved.warpCount).toBe(15);
+    expect(resolved.weftCount).toBe(20);
+    expect(resolved.strands).toHaveLength(36);
+    expect(resolved.crossings['x_wv_fill_override_0_0']?.over).toBe('weft');
   });
 });

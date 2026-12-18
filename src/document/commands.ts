@@ -2518,13 +2518,21 @@ function applyCommandInner(project: Project, command: Command): Project {
             params.stackPitchMm = command.stackPitchMm;
             params.nestStepMm = command.nestStepMm;
             params.followSketch = command.followSketch ?? SHAPE_DEFAULTS.followSketch;
-            params.layout = command.layout ?? 'fill';
+            // A new-format command carries its layout and v2 semantics. An
+            // envelope written before fill mode omitted both; replaying it must
+            // leave the recipe layout/semantics untouched so the pre-M5 legacy
+            // outline v1 solver runs and the replayed recipe still matches the
+            // saved document. Adding `layout: 'outline'` or a v2 key here would
+            // change the replayed recipe and make old documents fail to load.
+            if (command.layout !== undefined) {
+              params.layout = command.layout;
+              params.shapeSemanticsVersion = 2;
+            }
             params.outline = resolveShapeOutline(project, {
               outline: command.outline,
               sketchId: command.sketchId,
               curveIds: command.curveIds
             });
-            params.shapeSemanticsVersion = 2;
           }
         }
         validateRecipeParams(params);
@@ -2534,7 +2542,8 @@ function applyCommandInner(project: Project, command: Command): Project {
           ? { object: buildShapeWeave(params, {
               name: command.name ?? defaultWeaveName(technique, params),
               weaveId,
-              pattern: command.pattern
+              pattern: command.pattern,
+              source
             }) }
           : resolveWeaveProvider({ version: 2, technique, weaveId }).generate({
               weaveId,
@@ -2642,7 +2651,10 @@ function applyCommandInner(project: Project, command: Command): Project {
         shapeMode: command.shapeMode ?? SHAPE_DEFAULTS.shapeMode,
         stackPitchMm: command.stackPitchMm,
         nestStepMm: command.nestStepMm,
-        layout: command.layout ?? 'fill',
+        // Pre-M5 convert envelopes omitted `layout`; keeping it omitted (with
+        // v2 semantics) replays the old outline recipe exactly. New-format
+        // convert commands carry the layout explicitly and fill is derived.
+        ...(command.layout !== undefined ? { layout: command.layout } : {}),
         outline: { ...canonical.outline, sketchId, curveIds: canonical.curveIds },
         shapeSemanticsVersion: 2
       };
@@ -2652,7 +2664,8 @@ function applyCommandInner(project: Project, command: Command): Project {
       const generated = buildShapeWeave(params, {
         name: command.name?.trim() || 'Woven object',
         weaveId,
-        pattern: command.pattern
+        pattern: command.pattern,
+        source: { kind: 'library', patternId: pattern.id }
       });
       const weave: WeaveObject = { ...generated, sketchContents };
       assertSmartWeaveValid(weave);

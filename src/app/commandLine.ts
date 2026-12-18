@@ -1394,6 +1394,10 @@ function parseWeaveGenerate(rest: string): WeaveCliResult {
     const wireDiameter = Number(kv.values.wire ?? numbers.base ?? 1);
     const baseWire = numbers.base ?? wireDiameter;
     const weaveWire = numbers.weavewire ?? numbers.weave ?? (technique === 'shape' ? wireDiameter * 0.8 : wireDiameter);
+    // New shape creations are fill by default; the envelope carries the layout
+    // so the model does not have to infer it. Legacy envelopes omit it and
+    // replay the pre-M5 outline path.
+    const resolvedLayout = technique === 'shape' ? (layout ?? 'fill') : layout;
     return {
       ok: true,
       command: {
@@ -1427,7 +1431,7 @@ function parseWeaveGenerate(rest: string): WeaveCliResult {
         turns: numbers.turns,
         coreTailMm: numbers.coretail,
         shapeMode: mode as 'threading' | 'crossing' | undefined,
-        layout: layout as 'fill' | 'outline' | undefined,
+        layout: resolvedLayout as 'fill' | 'outline' | undefined,
         stackPitchMm: numbers.stackpitch,
         nestStepMm: numbers.neststep,
         followSketch: follow,

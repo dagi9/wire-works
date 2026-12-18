@@ -637,16 +637,66 @@ function solveShapeRecipe(recipe: WeaveRecipe, overrides: WeaveOverrides): Solve
     throw new Error('A woven shape needs an outline to bend the base wires into');
   }
   if (params.layout === 'fill') {
+    if (recipe.source.kind !== 'library') {
+      throw new Error(
+        'A filled shape uses the plain or twill2 pattern — a draft or seed is not supported for a filled shape'
+      );
+    }
     const counts = shapeFillCounts(params);
     if (!counts) throw new Error('A filled shape needs an outline');
-    const matrix = matrixFromSource(
-      recipe.source,
-      Math.max(1, counts.baseWires),
-      Math.max(1, counts.weavingPasses)
-    );
-    const solved = solveFillShapeWeave(matrix, params);
-    const weave = withAdditions(solved, overrides);
-    return { weave, matrix, diagnostics: weave.diagnostics };
+    // When the recipe was built from the derived counts (the normal creation
+    // path) its matrix is already the fill grid; a recipe built directly with
+    // maker counts still gets a matrix rebuilt from the shape so the solved
+    // grid and the persisted recipe describe the same weave.
+    const grid =
+      recipe.params.endCount === counts.baseWires && recipe.params.pickCount === counts.weavingPasses
+        ? recipe.matrix
+        : matrixFromSource(
+            recipe.source,
+            Math.max(1, counts.baseWires),
+            Math.max(1, counts.weavingPasses)
+          );
+    const solved = solveFillShapeWeave(grid, params);
+
+    // Fill grids are derived from the outline, so structural edits that change
+    // the number of base wires or passes cannot be honoured. They must not be
+    // silently dropped: report them and keep the edits the fill grid can take.
+    const unsupported: string[] = [];
+    if (overrides.crossings && Object.keys(overrides.crossings).length > 0) unsupported.push('crossings');
+    if (overrides.baseWireOffsets && Object.keys(overrides.baseWireOffsets).length > 0) unsupported.push('base wire offsets');
+    if ((overrides.removedPicks?.length ?? 0) > 0) unsupported.push('removed picks');
+    if ((overrides.removedEnds?.length ?? 0) > 0) unsupported.push('removed base wires');
+    if ((overrides.addedPicks?.length ?? 0) > 0) unsupported.push('added picks');
+    if ((overrides.addedEnds?.length ?? 0) > 0) unsupported.push('added base wires');
+    if ((overrides.stationOff?.length ?? 0) > 0) unsupported.push('switched-off stations');
+
+    let working = grid;
+    for (const [key, state] of Object.entries(overrides.cells ?? {})) {
+      const [pickText, endText] = key.split(':');
+      const pick = Number(pickText);
+      const end = Number(endText);
+      if (!Number.isInteger(pick) || !Number.isInteger(end)) continue;
+      if (pick < 0 || pick >= working.pickCount || end < 0 || end >= working.endCount) continue;
+      working = setCell(working, pick, end, state);
+    }
+
+    // The fill grid has no stations to switch off and no rows/cols to remove,
+    // but loops, waves, drawn paths, 3D edits and additions are still honoured
+    // on the solved wires, in the same order as the outline pipeline.
+    let weave = solveFillShapeWeave(working, params);
+    weave = applyWireShapes(weave, overrides);
+    weave = applyWirePaths(weave, overrides);
+    weave = withAdditions(weave, overrides);
+    weave = applyStrandEdits(weave, recipe, overrides);
+    const diagnostics = [...weave.diagnostics];
+    if (unsupported.length > 0) {
+      diagnostics.push({
+        severity: 'error',
+        code: 'shape-fill-override-not-supported',
+        message: `These overrides are not supported for a filled shape: ${unsupported.join(', ')}.`
+      });
+    }
+    return { weave, matrix: working, diagnostics };
   }
   // The rows of the interlacement travel with their station, so a shape
   // weave never removes a pick — it switches the station off instead.

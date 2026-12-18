@@ -389,17 +389,20 @@ async function main() {
       if (!sourcePanel.hasSource) throw new Error(`The drawn-shape source did not become ready. Panel text: ${sourcePanel.text.replace(/\\s+/g, ' ').slice(0, 900)}`);
       const baseDiameter = await evaluate(`window.__kokoWeave.setControl('Base Ø', '1.2')`);
       const weaveDiameter = await evaluate(`window.__kokoWeave.setControl('Weave Ø', '1.2')`);
+      const clearance = await evaluate(`window.__kokoWeave.setControl('Clearance', '0.05')`);
       if (baseDiameter !== '1.2' || weaveDiameter !== '1.2') throw new Error(`Could not set 1.2 mm wires: base=${baseDiameter}, weave=${weaveDiameter}`);
+      if (clearance !== '0.05') throw new Error(`Could not set 0.05 mm clearance: ${clearance}`);
       await sleep(1500);
       const previewDiagnostic = await evaluate(`(() => { const panel = document.querySelector('[data-testid="weave-panel"]'); return { derivedCounts: document.querySelector('[data-testid="weave-shape-derived-counts"]')?.textContent?.replace(/\\s+/g, ' ').trim() || null, error: document.querySelector('[data-testid="weave-create-error"]')?.textContent?.replace(/\\s+/g, ' ').trim() || null, countsUnavailable: document.querySelector('[data-testid="weave-shape-counts-unavailable"]')?.textContent?.replace(/\\s+/g, ' ').trim() || null, panelText: panel ? panel.innerText.replace(/\\s+/g, ' ').slice(0, 1800) : null }; })()`);
       if (!previewDiagnostic.derivedCounts) {
         await screenshot('04-failed-fill-panel-diagnostic');
         throw new Error(`Derived fill counts did not render: ${JSON.stringify(previewDiagnostic)}`);
       }
-      const controls = await evaluate(`(() => { const form = document.querySelector('[data-testid="weave-new"]'); const visibleLabels = (form ? [...form.querySelectorAll('label')] : []).filter((label) => window.__kokoWeave.visible(label)).map((label) => label.textContent?.replace(/\\s+/g, ' ').trim()); return { technique: window.__kokoWeave.control('Technique').value, shape: window.__kokoWeave.control('Shape').value, pattern: document.querySelector('[data-testid="weave-pattern"]')?.value, fillChecked: document.querySelector('[data-testid="weave-layout-fill"]')?.checked, outlineChecked: document.querySelector('[data-testid="weave-layout-outline"]')?.checked, fillLabel: document.querySelector('[data-testid="weave-layout-fill"]')?.closest('label')?.textContent?.replace(/\\s+/g, ' ').trim(), derivedCounts: document.querySelector('[data-testid="weave-shape-derived-counts"]')?.textContent?.replace(/\\s+/g, ' ').trim(), baseWiresInputVisible: visibleLabels.some((text) => text === 'Base wires'), stationsInputVisible: visibleLabels.some((text) => text === 'Stations'), baseDiameter: window.__kokoWeave.control('Base Ø').value, weaveDiameter: window.__kokoWeave.control('Weave Ø').value }; })()`);
+      const controls = await evaluate(`(() => { const form = document.querySelector('[data-testid="weave-new"]'); const visibleLabels = (form ? [...form.querySelectorAll('label')] : []).filter((label) => window.__kokoWeave.visible(label)).map((label) => label.textContent?.replace(/\\s+/g, ' ').trim()); return { technique: window.__kokoWeave.control('Technique').value, shape: window.__kokoWeave.control('Shape').value, pattern: document.querySelector('[data-testid="weave-pattern"]')?.value, fillChecked: document.querySelector('[data-testid="weave-layout-fill"]')?.checked, outlineChecked: document.querySelector('[data-testid="weave-layout-outline"]')?.checked, fillLabel: document.querySelector('[data-testid="weave-layout-fill"]')?.closest('label')?.textContent?.replace(/\\s+/g, ' ').trim(), derivedCounts: document.querySelector('[data-testid="weave-shape-derived-counts"]')?.textContent?.replace(/\\s+/g, ' ').trim(), baseWiresInputVisible: visibleLabels.some((text) => text === 'Base wires'), stationsInputVisible: visibleLabels.some((text) => text === 'Stations'), baseDiameter: window.__kokoWeave.control('Base Ø').value, weaveDiameter: window.__kokoWeave.control('Weave Ø').value, clearance: window.__kokoWeave.control('Clearance').value }; })()`);
       if (!controls.fillChecked || controls.outlineChecked) throw new Error('Fill the shape (recommended) is not the selected default');
       if (controls.baseWiresInputVisible || controls.stationsInputVisible) throw new Error(`Fill mode still exposes ignored count inputs: ${JSON.stringify(controls)}`);
-      if (controls.derivedCounts !== '15 base wires × 20 passes') journeyFailures.push(`Panel derived counts are ${controls.derivedCounts}; expected 15 base wires × 20 passes`);
+      if (controls.baseDiameter !== '1.2' || controls.weaveDiameter !== '1.2' || controls.clearance !== '0.05') throw new Error(`Unexpected wire fixture: ${JSON.stringify(controls)}`);
+      if (controls.derivedCounts !== '12 base wires × 16 passes') throw new Error(`Panel derived counts are ${controls.derivedCounts}; expected 12 base wires × 16 passes`);
       const modeScreenshot = await screenshot('04-woven-shape-fill-panel-before-creation');
       await evaluate(`document.querySelector('[data-testid="weave-shape-derived-counts"]')?.scrollIntoView({ block: 'center' })`);
       await sleep(300);
@@ -419,24 +422,29 @@ async function main() {
       const state = await evaluate(`window.__kokoWeave.documentState()`);
       const project = state?.project;
       const weave = project ? Object.values(project.objects || {}).find((object) => object.type === 'weave') : null;
+      const commandDiagnostic = await evaluate(`(() => { const documentState = window.__kokoWeave.documentState(); const commands = (documentState?.commands || []).map((entry) => entry.command).filter((command) => command?.type === 'weave.generate' || command?.type === 'weave.convert'); const command = commands.at(-1) || null; const createdWeave = Object.values(documentState?.project?.objects || {}).find((object) => object.type === 'weave'); return { commandType: command?.type || null, commandLayout: command?.layout ?? null, recipeLayout: createdWeave?.recipe?.params?.layout ?? null, shapeSemanticsVersion: createdWeave?.recipe?.params?.shapeSemanticsVersion ?? null, clearanceMm: createdWeave?.recipe?.params?.clearanceMm ?? null }; })()`);
       const baseStrands = (weave?.strands || []).filter((strand) => strand.role === 'base').length;
       const weftStrands = (weave?.strands || []).filter((strand) => strand.role === 'weft').length;
       const stations = await evaluate(`document.querySelectorAll('[data-weave-station]').length`);
       const fillBases = await evaluate(`document.querySelectorAll('[data-testid="weave-fill-base"]').length`);
       const fillWefts = await evaluate(`document.querySelectorAll('[data-testid="weave-fill-weft"]').length`);
       if (weave?.recipe?.params?.layout !== 'fill') throw new Error('The created weave did not use fill layout');
-      if (baseStrands !== 15 || weftStrands !== 20) throw new Error(`Unexpected fill counts: ${baseStrands} base wires, ${weftStrands} weaving passes`);
-      if (creationState.crossings !== 300) throw new Error(`Unexpected crossing count: ${creationState.crossings}`);
+      if (commandDiagnostic.commandLayout !== 'fill' || commandDiagnostic.recipeLayout !== 'fill') throw new Error(`The UI command did not explicitly request fill: ${JSON.stringify(commandDiagnostic)}`);
+      if (commandDiagnostic.shapeSemanticsVersion !== 2) throw new Error(`The created weave did not use v2 shape semantics: ${JSON.stringify(commandDiagnostic)}`);
+      if (Math.abs((commandDiagnostic.clearanceMm ?? NaN) - 0.05) > 1e-9) throw new Error(`The created weave did not retain 0.05 mm clearance: ${JSON.stringify(commandDiagnostic)}`);
+      if (baseStrands !== 12 || weftStrands !== 16) throw new Error(`Unexpected fill counts: ${baseStrands} base wires, ${weftStrands} weaving passes`);
+      if (creationState.crossings !== 192) throw new Error(`Unexpected crossing count: ${creationState.crossings}`);
       if (stations !== 0 || creationState.stations !== 0) throw new Error(`Fill layout rendered ${stations}/${creationState.stations} outline stations`);
-      if (fillBases !== baseStrands || fillWefts !== weftStrands) throw new Error(`2D fill rendering mismatch: ${fillBases}/${baseStrands} bases, ${fillWefts}/${weftStrands} weaving wires`);
-      if (!creationState.baseSpacing.every((value) => Math.abs(value - 2) < 1e-9) || !creationState.weftSpacing.every((value) => Math.abs(value - 2) < 1e-9)) throw new Error(`Fill spacing is not exactly 2 mm: ${JSON.stringify(creationState.baseSpacing)} / ${JSON.stringify(creationState.weftSpacing)}`);
+      if (fillBases !== 12 || fillWefts !== 16 || fillBases !== baseStrands || fillWefts !== weftStrands) throw new Error(`2D fill rendering mismatch: ${fillBases}/${baseStrands} bases, ${fillWefts}/${weftStrands} weaving wires`);
+      if (!creationState.baseSpacing.every((value) => Math.abs(value - 2.5) < 1e-9) || !creationState.weftSpacing.every((value) => Math.abs(value - 2.5) < 1e-9)) throw new Error(`Fill spacing is not exactly 2.5 mm: ${JSON.stringify(creationState.baseSpacing)} / ${JSON.stringify(creationState.weftSpacing)}`);
       if (creationState.minSurfaceMarginMm < -1e-9) throw new Error(`A wire surface crosses the outline: margin ${creationState.minSurfaceMarginMm} mm`);
-      if (Math.abs(creationState.lateralClearanceMm - 1) > 1e-9) throw new Error(`Unexpected lateral clearance: ${creationState.lateralClearanceMm} mm`);
+      if (Math.abs(creationState.lateralClearanceMm - 1.25) > 1e-9) throw new Error(`Unexpected lateral clearance: ${creationState.lateralClearanceMm} mm`);
       if (Math.abs(creationState.endInsetMm - 0.6) > 1e-9) throw new Error(`Unexpected wire-end inset: ${creationState.endInsetMm} mm`);
       return {
         weaveId: weave?.id || null,
         layout: weave?.recipe?.params?.layout || null,
         pattern: weave?.recipe?.source?.patternId || null,
+        commandDiagnostic,
         baseStrands,
         weftStrands,
         crossings: creationState.crossings,
@@ -471,7 +479,53 @@ async function main() {
       await sleep(2200);
       const canvas = await evaluate(`(() => { const item = document.querySelector('.viewport-3d canvas'); const rect = item?.getBoundingClientRect(); return rect ? { width: rect.width, height: rect.height } : null; })()`);
       if (!canvas || canvas.width < 100 || canvas.height < 100) throw new Error('The 3D canvas is not visibly available');
-      return { canvas, screenshot: await screenshot('07-woven-shape-fill-created-3d') };
+      const sceneDiagnostic = await evaluate(`(() => {
+        const canvas = document.querySelector('.viewport-3d canvas');
+        const canvasKeys = Object.keys(canvas || {});
+        const fiberKey = canvasKeys.find((key) => key.startsWith('__reactFiber$')) || canvasKeys.find((key) => key.startsWith('__reactContainer$'));
+        let fiber = fiberKey ? canvas[fiberKey] : null;
+        let store = null;
+        let scene = null;
+        const consider = (value, depth = 0) => {
+          if (!value || depth > 5 || (store && scene)) return;
+          if (typeof value.getState === 'function') store = value;
+          else if (value.store && typeof value.store.getState === 'function') store = value.store;
+          else if (value.current && value.current.store && typeof value.current.store.getState === 'function') store = value.current.store;
+          if (value.scene && typeof value.scene.traverse === 'function') scene = value.scene;
+          else if (value.current && value.current.scene && typeof value.current.scene.traverse === 'function') scene = value.current.scene;
+        };
+        const considerHooks = (hook) => {
+          let current = hook;
+          let guard = 0;
+          while (current && guard < 100) {
+            consider(current.memoizedState);
+            current = current.next;
+            guard += 1;
+          }
+        };
+        while (fiber && !store) {
+          considerHooks(fiber.memoizedState);
+          consider(fiber.memoizedProps);
+          fiber = fiber.return;
+        }
+        if (!scene && store) scene = store.getState().scene;
+        if (!scene) return { sceneFound: false, baseMeshes: 0, weftMeshes: 0, strandMeshes: 0 };
+        const strandKeys = [];
+        scene.traverse((object) => {
+          const key = object.userData?.strandKey;
+          if (typeof key === 'string') strandKeys.push(key);
+        });
+        return {
+          sceneFound: true,
+          baseMeshes: strandKeys.filter((key) => key.startsWith('base:')).length,
+          weftMeshes: strandKeys.filter((key) => key.startsWith('weft:')).length,
+          strandMeshes: strandKeys.length,
+          uniqueStrandKeys: new Set(strandKeys).size
+        };
+      })()`);
+      if (!sceneDiagnostic.sceneFound) throw new Error(`Could not inspect the real 3D scene: ${JSON.stringify(sceneDiagnostic)}`);
+      if (sceneDiagnostic.baseMeshes !== 12 || sceneDiagnostic.weftMeshes !== 16 || sceneDiagnostic.strandMeshes !== 28 || sceneDiagnostic.uniqueStrandKeys !== 28) throw new Error(`The 3D viewport did not render the filled 12×16 grid: ${JSON.stringify(sceneDiagnostic)}`);
+      return { canvas, sceneDiagnostic, screenshot: await screenshot('07-woven-shape-fill-created-3d') };
     });
 
     await runStep('Inspect the design-health finding', async () => {

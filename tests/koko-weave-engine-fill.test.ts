@@ -1,11 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { buildRecipe, solveRecipe, type WeaveRecipeParams } from '../src/features/weave/engine/recipe';
+import {
+  applyOverridePatch,
+  buildRecipe,
+  emptyOverrides,
+  matrixFromSource,
+  solveRecipe,
+  type WeaveRecipeParams,
+  type WeaveSource
+} from '../src/features/weave/engine/recipe';
 import { buildShapeWeave } from '../src/features/weave/engine/shapeWeaveFactory';
 import { cellAt } from '../src/features/weave/engine/matrix/types';
 import { pathSample } from '../src/features/weave/engine/geometry/path3d';
 import { shapeFillCounts } from '../src/features/weave/engine/geometry/shapeFillWeave';
 import { sampleOutline, type OutlinePoint, type ShapeOutline } from '../src/features/weave/engine/geometry/outline';
 import { createDocument, dispatch } from '../src/document/store';
+import { projectWeaves } from '../src/app/weaveRendering';
 
 const RECTANGLE: ShapeOutline = {
   segments: [
@@ -80,9 +89,9 @@ const SHAPE_WIDTH_MM = 40;
 const SHAPE_HEIGHT_MM = 30;
 const BASE_WIRE_MM = 1.2;
 const WEAVE_WIRE_MM = 1.2;
-const SPACING_MM = 2;
-const EXPECTED_BASE_COUNT = Math.floor((SHAPE_HEIGHT_MM - BASE_WIRE_MM) / SPACING_MM) + 1;
-const EXPECTED_PASS_COUNT = Math.floor((SHAPE_WIDTH_MM - WEAVE_WIRE_MM) / SPACING_MM) + 1;
+const SPACING_MM = 2.5;
+const EXPECTED_BASE_COUNT = Math.floor((SHAPE_HEIGHT_MM - 2 * BASE_WIRE_MM) / SPACING_MM) + 1;
+const EXPECTED_PASS_COUNT = Math.floor((SHAPE_WIDTH_MM - 2 * WEAVE_WIRE_MM) / SPACING_MM) + 1;
 
 const BASE_PARAMS: WeaveRecipeParams = {
   widthMm: SHAPE_WIDTH_MM,
@@ -97,8 +106,7 @@ const BASE_PARAMS: WeaveRecipeParams = {
   allowBow: true,
   cylinderRadiusMm: null,
   technique: 'shape',
-  outline: RECTANGLE,
-  nestStepMm: SPACING_MM
+  outline: RECTANGLE
 };
 
 function recipe(params: Partial<WeaveRecipeParams> = {}, pattern: 'plain' | 'twill2' = 'twill2') {
@@ -116,12 +124,12 @@ describe('weave engine — shape fill', () => {
     const solved = solveRecipe(recipe({ layout: 'fill' }));
     const bases = solved.weave.strands.filter((strand) => strand.role === 'base');
     const wefts = solved.weave.strands.filter((strand) => strand.role === 'weft');
-    expect(EXPECTED_BASE_COUNT).toBe(15);
-    expect(EXPECTED_PASS_COUNT).toBe(20);
+    expect(EXPECTED_BASE_COUNT).toBe(12);
+    expect(EXPECTED_PASS_COUNT).toBe(16);
     expect(bases).toHaveLength(EXPECTED_BASE_COUNT);
     expect(wefts).toHaveLength(EXPECTED_PASS_COUNT);
     expect(solved.weave.crossings).toHaveLength(bases.length * wefts.length);
-    expect(solved.weave.crossings).toHaveLength(300);
+    expect(solved.weave.crossings).toHaveLength(192);
     expect(solved.weave.stations).toBeUndefined();
     expect(solved.diagnostics).toContainEqual(expect.objectContaining({
       severity: 'info',
@@ -199,15 +207,18 @@ describe('weave engine — shape fill', () => {
         layout: 'fill',
         outline,
         baseWireMm: 0.4,
-        weaveWireMm: 0.4,
-        nestStepMm: 2
+        weaveWireMm: 0.4
       }));
       expect(solved.weave.strands.length).toBeGreaterThan(0);
       const polygon = sampleOutline(outline).points;
+      const arc = outline.segments[0]?.kind === 'arc' ? outline.segments[0] : undefined;
       for (const strand of solved.weave.strands) {
         const radius = strand.wireDiameterMm / 2;
         for (const point of pathSample(strand.path, 200)) {
-          expect(outlineDistance(point, polygon)).toBeGreaterThanOrEqual(radius - 1e-6);
+          const distance = arc
+            ? Math.abs(Math.hypot(point.x - arc.center.x, point.y - arc.center.y) - arc.radiusMm)
+            : outlineDistance(point, polygon);
+          expect(distance).toBeGreaterThanOrEqual(radius - 1e-6);
         }
       }
     }
@@ -252,22 +263,224 @@ describe('weave engine — shape fill', () => {
       message: 'This shape cannot be filled with straight base wires yet — use Wrap the outline'
     }));
   });
-  it('solves a large sampled outline with forty wires in under two seconds', () => {
+  it('solves a large sampled outline with twenty-eight wires in under two seconds', () => {
     const outline = largeCircleOutline(200, 40);
     const started = performance.now();
     const solved = solveRecipe(recipe({
       layout: 'fill',
       outline,
-      baseWireMm: 1,
-      weaveWireMm: 1,
-      nestStepMm: 2
+      baseWireMm: 0.8,
+      weaveWireMm: 0.8
     }));
     const elapsedMs = performance.now() - started;
     const bases = solved.weave.strands.filter((strand) => strand.role === 'base');
     const wefts = solved.weave.strands.filter((strand) => strand.role === 'weft');
-    expect(bases).toHaveLength(40);
-    expect(wefts).toHaveLength(40);
+    expect(bases).toHaveLength(28);
+    expect(wefts).toHaveLength(28);
     expect(elapsedMs).toBeLessThan(2000);
+  });
+});
+
+describe('weave engine — fill validation and geometry rules', () => {
+  it('rejects a spacing that would create an oversized grid before allocating', () => {
+    expect(() => buildShapeWeave(
+      { ...BASE_PARAMS, layout: 'fill', nestStepMm: 0.001 },
+      { name: 'Oversized fill', weaveId: 'wv_oversized' }
+    )).toThrow(/per-axis limit|too large/i);
+  });
+
+  it('rejects non-finite nest steps with a clear diagnostic', () => {
+    for (const nestStepMm of [Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => buildShapeWeave(
+        { ...BASE_PARAMS, layout: 'fill', nestStepMm },
+        { name: 'Invalid spacing', weaveId: 'wv_invalid_spacing' }
+      )).toThrow(/nest step/i);
+    }
+  });
+
+  it('rejects a degenerate outline before allocating', () => {
+    const degenerate: ShapeOutline = {
+      segments: [
+        { kind: 'line', from: { x: -10, y: 0 }, to: { x: 10, y: 0 } },
+        { kind: 'line', from: { x: 10, y: 0 }, to: { x: -10, y: 0 } }
+      ]
+    };
+    expect(() => buildShapeWeave(
+      { ...BASE_PARAMS, layout: 'fill', outline: degenerate },
+      { name: 'Degenerate fill', weaveId: 'wv_degenerate' }
+    )).toThrow(/degenerate/i);
+  });
+
+  it('rejects a shape that fits base wires but no weaving pass', () => {
+    const square: ShapeOutline = {
+      segments: [
+        { kind: 'line', from: { x: -6.5, y: -6.5 }, to: { x: 6.5, y: -6.5 } },
+        { kind: 'line', from: { x: 6.5, y: -6.5 }, to: { x: 6.5, y: 6.5 } },
+        { kind: 'line', from: { x: 6.5, y: 6.5 }, to: { x: -6.5, y: 6.5 } },
+        { kind: 'line', from: { x: -6.5, y: 6.5 }, to: { x: -6.5, y: -6.5 } }
+      ]
+    };
+    const solved = solveRecipe(recipe({
+      layout: 'fill',
+      outline: square,
+      baseWireMm: 1,
+      weaveWireMm: 10,
+      clearanceMm: 0
+    }));
+    expect(solved.weave.strands).toHaveLength(0);
+    expect(solved.weave.crossings).toHaveLength(0);
+    expect(solved.diagnostics).toContainEqual(expect.objectContaining({
+      severity: 'error',
+      code: 'shape-fill-too-small'
+    }));
+    const error = solved.diagnostics.find((diagnostic) => diagnostic.code === 'shape-fill-too-small');
+    expect(error?.message).toContain('weaving pass');
+  });
+
+  it('rejects an explicit nest step below the physical minimum', () => {
+    expect(() => buildShapeWeave(
+      { ...BASE_PARAMS, layout: 'fill', nestStepMm: 1.5 },
+      { name: 'Too tight fill', weaveId: 'wv_too_tight' }
+    )).toThrow(/does not fit between the base wires/i);
+  });
+
+  it('uses the two millimetre floor for very thin wires', () => {
+    const counts = shapeFillCounts({
+      ...BASE_PARAMS,
+      layout: 'fill',
+      baseWireMm: 0.4,
+      weaveWireMm: 0.4,
+      clearanceMm: 0.05
+    });
+    expect(counts?.spacingMm).toBe(2);
+  });
+
+  it('fills the rectangle with the full inset grid and keeps every crossing inside', () => {
+    const solved = solveRecipe(recipe({ layout: 'fill' }));
+    const bases = solved.weave.strands.filter((strand) => strand.role === 'base');
+    const wefts = solved.weave.strands.filter((strand) => strand.role === 'weft');
+    expect(bases).toHaveLength(12);
+    expect(wefts).toHaveLength(16);
+    expect(solved.weave.crossings).toHaveLength(12 * 16);
+    for (const crossing of solved.weave.crossings) {
+      expect(crossing.xMm).toBeGreaterThanOrEqual(-SHAPE_WIDTH_MM / 2);
+      expect(crossing.xMm).toBeLessThanOrEqual(SHAPE_WIDTH_MM / 2);
+      expect(crossing.yMm).toBeGreaterThanOrEqual(-SHAPE_HEIGHT_MM / 2);
+      expect(crossing.yMm).toBeLessThanOrEqual(SHAPE_HEIGHT_MM / 2);
+    }
+  });
+
+  it('fills a circle with the full inset grid and keeps every crossing inside', () => {
+    const circle: ShapeOutline = {
+      segments: [{
+        kind: 'arc',
+        center: { x: 0, y: 0 },
+        radiusMm: 6,
+        startAngleRad: 0,
+        sweepAngleRad: Math.PI * 2
+      }]
+    };
+    const solved = solveRecipe(recipe({ layout: 'fill', outline: circle }));
+    const bases = solved.weave.strands.filter((strand) => strand.role === 'base');
+    const wefts = solved.weave.strands.filter((strand) => strand.role === 'weft');
+    expect(bases).toHaveLength(3);
+    expect(wefts).toHaveLength(3);
+    expect(solved.weave.crossings).toHaveLength(9);
+    for (const crossing of solved.weave.crossings) {
+      expect(Math.hypot(crossing.xMm, crossing.yMm)).toBeLessThan(6);
+    }
+    for (const strand of solved.weave.strands) {
+      const radius = strand.wireDiameterMm / 2;
+      for (const point of pathSample(strand.path, 200)) {
+        expect(6 - Math.hypot(point.x, point.y)).toBeGreaterThanOrEqual(radius - 1e-6);
+      }
+    }
+  });
+
+  it('fills a large circle with the full inset grid', () => {
+    const circle: ShapeOutline = {
+      segments: [{
+        kind: 'arc',
+        center: { x: 0, y: 0 },
+        radiusMm: 10,
+        startAngleRad: 0,
+        sweepAngleRad: Math.PI * 2
+      }]
+    };
+    const solved = solveRecipe(recipe({
+      layout: 'fill',
+      outline: circle,
+      baseWireMm: 0.4,
+      weaveWireMm: 0.4,
+      nestStepMm: 1
+    }));
+    const bases = solved.weave.strands.filter((strand) => strand.role === 'base');
+    const wefts = solved.weave.strands.filter((strand) => strand.role === 'weft');
+    expect(bases).toHaveLength(14);
+    expect(wefts).toHaveLength(14);
+    expect(solved.weave.crossings).toHaveLength(196);
+    for (const crossing of solved.weave.crossings) {
+      expect(Math.hypot(crossing.xMm, crossing.yMm)).toBeLessThan(10);
+    }
+    for (const strand of solved.weave.strands) {
+      const radius = strand.wireDiameterMm / 2;
+      for (const point of pathSample(strand.path, 200)) {
+        expect(10 - Math.hypot(point.x, point.y)).toBeGreaterThanOrEqual(radius - 1e-6);
+      }
+    }
+  });
+
+  it('does not synthesise outline stations for fill weaves', () => {
+    const fill = buildShapeWeave(
+      { ...BASE_PARAMS, layout: 'fill' },
+      { name: 'Fill stations', weaveId: 'wv_fill_stations' }
+    );
+    const outline = buildShapeWeave(
+      { ...BASE_PARAMS, layout: 'outline' },
+      { name: 'Outline stations', weaveId: 'wv_outline_stations' }
+    );
+    expect(projectWeaves([fill])[0].stations).toHaveLength(0);
+    expect(projectWeaves([outline])[0].stations.length).toBeGreaterThan(0);
+  });
+
+  it('uses analytic arc extents and keeps strands inside the true half-disc outline', () => {
+    const halfDisc: ShapeOutline = {
+      segments: [
+        {
+          kind: 'arc',
+          center: { x: 0, y: 0 },
+          radiusMm: 20,
+          startAngleRad: 0,
+          sweepAngleRad: Math.PI
+        },
+        { kind: 'line', from: { x: -20, y: 0 }, to: { x: 20, y: 0 } }
+      ]
+    };
+    const counts = shapeFillCounts({
+      ...BASE_PARAMS,
+      layout: 'fill',
+      outline: halfDisc,
+      baseWireMm: 0.4,
+      weaveWireMm: 0.4,
+      nestStepMm: 1.92
+    });
+    expect(counts?.baseWires).toBe(4);
+    const solved = solveRecipe(recipe({
+      layout: 'fill',
+      outline: halfDisc,
+      baseWireMm: 0.4,
+      weaveWireMm: 0.4,
+      nestStepMm: 1.92
+    }));
+    expect(solved.weave.strands.filter((strand) => strand.role === 'base')).toHaveLength(4);
+    for (const strand of solved.weave.strands) {
+      const radius = strand.wireDiameterMm / 2;
+      for (const point of pathSample(strand.path, 200)) {
+        const distanceToArc = Math.abs(Math.hypot(point.x, point.y) - 20);
+        const distanceToDiameter = Math.abs(point.y);
+        expect(Math.min(distanceToArc, distanceToDiameter)).toBeGreaterThanOrEqual(radius - 1e-6);
+      }
+    }
   });
 });
 
@@ -292,9 +505,24 @@ describe('weave engine — shape pattern', () => {
     expect(plainFill.pattern).toBe('plain');
     expect(defaultFill.pattern).toBe('twill2');
     expect(plainOutline.pattern).toBe('plain');
-    expect(solveRecipe(plainFill.recipe!).matrix.rows[0]).toBe('UDUDUDUDUDUDUDU');
-    expect(solveRecipe(defaultFill.recipe!).matrix.rows[0]).toBe('UUDDUUDDUUDDUUD');
+    expect(solveRecipe(plainFill.recipe!).matrix.rows[0]).toBe('UDUDUDUDUDUD');
+    expect(solveRecipe(defaultFill.recipe!).matrix.rows[0]).toBe('UUDDUUDDUUDD');
     expect(solveRecipe(plainOutline.recipe!).matrix.rows[0]).toBe('UDU');
+  });
+
+  it('derives fill counts before building the matrix and ignores huge maker counts', () => {
+    const started = performance.now();
+    const weave = buildShapeWeave(
+      { ...BASE_PARAMS, endCount: 5_000_000, pickCount: 20, layout: 'fill' },
+      { name: 'Huge maker counts', weaveId: 'wv_huge_counts', pattern: 'twill2' }
+    );
+    const elapsedMs = performance.now() - started;
+    expect(weave.recipe?.params.endCount).toBe(EXPECTED_BASE_COUNT);
+    expect(weave.recipe?.params.pickCount).toBe(EXPECTED_PASS_COUNT);
+    expect(weave.recipe?.params.nestStepMm).toBe(SPACING_MM);
+    expect(weave.strands).toHaveLength(EXPECTED_BASE_COUNT + EXPECTED_PASS_COUNT);
+    // The maker counts were never expanded into an interlacement matrix.
+    expect(elapsedMs).toBeLessThan(2000);
   });
 });
 
@@ -316,8 +544,8 @@ describe('weave engine — shape command defaults', () => {
       wireDiameterMm: 1.2,
       baseWireMm: BASE_WIRE_MM,
       weaveWireMm: WEAVE_WIRE_MM,
-      nestStepMm: SPACING_MM,
       pattern: 'twill2',
+      layout: 'fill',
       outline: RECTANGLE,
       at: '2026-12-18T00:00:00.000Z'
     });
@@ -390,7 +618,6 @@ describe('weave engine — shape command validation', () => {
       wireDiameterMm: BASE_WIRE_MM,
       baseWireMm: BASE_WIRE_MM,
       weaveWireMm: WEAVE_WIRE_MM,
-      nestStepMm: SPACING_MM,
       pattern: 'twill2',
       layout: 'fill',
       outline: smallOutline,
@@ -483,5 +710,79 @@ describe('weave engine — legacy shape outline', () => {
       lengthMm: strand.lengthMm,
       path: strand.path
     })));
+  });
+});
+
+describe('weave engine — filled shape sources and overrides', () => {
+  it('rejects a draft or seed source for a filled shape and honours it in outline mode', () => {
+    const randomSource: WeaveSource = { kind: 'random', seed: 7 };
+    expect(() => buildShapeWeave(
+      { ...BASE_PARAMS, layout: 'fill' },
+      { name: 'Filled random', weaveId: 'wv_fill_random', source: randomSource }
+    )).toThrow('A filled shape uses the plain or twill2 pattern — a draft or seed is not supported for a filled shape');
+
+    const outlined = buildShapeWeave(
+      { ...BASE_PARAMS, layout: 'outline' },
+      { name: 'Outline random', weaveId: 'wv_outline_random', source: randomSource }
+    );
+    expect(outlined.recipe?.source).toEqual(randomSource);
+    expect(solveRecipe(outlined.recipe!).matrix).toEqual(matrixFromSource(randomSource, 3, 12));
+  });
+
+  it('applies cell flips to the derived fill matrix and reports unsupported overrides', () => {
+    const overrides = applyOverridePatch(emptyOverrides(), { kind: 'flipCell', pick: 0, end: 0, state: 'D' });
+    const withStationOff = applyOverridePatch(overrides, { kind: 'setStation', station: 0, enabled: false });
+    const solved = solveRecipe(recipe({ layout: 'fill' }), withStationOff);
+
+    expect(solved.matrix.pickCount).toBe(EXPECTED_PASS_COUNT);
+    expect(solved.matrix.endCount).toBe(EXPECTED_BASE_COUNT);
+    expect(cellAt(solved.matrix, 0, 0)).toBe('D');
+    const crossing = solved.weave.crossings.find((item) => item.pickIndex === 0 && item.endIndex === 0);
+    expect(crossing?.warpOver).toBe(false);
+    const unsupported = solved.diagnostics.find((diagnostic) => diagnostic.code === 'shape-fill-override-not-supported');
+    expect(unsupported).toBeTruthy();
+    expect(unsupported?.message).toContain('switched-off stations');
+  });
+
+  it('honours additions, wire shapes and strand edits on a filled shape', () => {
+    const shaped = applyOverridePatch(emptyOverrides(), {
+      kind: 'shapeWire',
+      op: { end: 0, kind: 'loop', t: 0.25, radiusMm: 2 }
+    });
+    const replaced = applyOverridePatch(shaped, {
+      kind: 'replaceWirePath',
+      end: 1,
+      path: { elements: [], lengthMm: 0 }
+    });
+    const withAddition = applyOverridePatch(replaced, {
+      kind: 'addPath',
+      addition: {
+        id: 'add_hand',
+        role: 'weft',
+        wireDiameterMm: 1.2,
+        path: {
+          elements: [{ kind: 'line', from: { x: -10, y: 0, z: 0 }, to: { x: 10, y: 0, z: 0 } }],
+          lengthMm: 20
+        }
+      }
+    });
+    const reference = solveRecipe(recipe({ layout: 'fill' }), withAddition);
+    const edited = applyOverridePatch(withAddition, {
+      kind: 'moveStrand',
+      strandKey: 'weft:0',
+      dxMm: 1,
+      dyMm: 0,
+      dzMm: 0
+    });
+    const solved = solveRecipe(recipe({ layout: 'fill' }), edited);
+
+    const bases = solved.weave.strands.filter((strand) => strand.role === 'base');
+    expect(bases[0].handShaped).toBe(true);
+    expect(bases[1].path.elements).toHaveLength(0);
+    expect(solved.weave.strands.some((strand) => strand.id === 'add_hand')).toBe(true);
+    const weft0 = solved.weave.strands.find((strand) => strand.role === 'weft' && strand.index === 0);
+    const referenceWeft0 = reference.weave.strands.find((strand) => strand.role === 'weft' && strand.index === 0);
+    expect(weft0?.handShaped).toBe(true);
+    expect(weft0?.path).not.toEqual(referenceWeft0?.path);
   });
 });

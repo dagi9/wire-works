@@ -3,7 +3,13 @@ import { cellAt } from '../matrix/types';
 import type { WeaveDiagnostic } from '../matrix/rules';
 import type { WeaveRecipeParams } from '../recipe';
 import { clearanceReport, contactOffset, type WireClearanceOptions } from './clearance';
-import { sampleOutline, type OutlinePoint, type ShapeOutline } from './outline';
+import {
+  OUTLINE_TOLERANCE_MM,
+  sampleOutline,
+  type OutlinePoint,
+  type OutlinePolyline,
+  type ShapeOutline
+} from './outline';
 import { line, makePath, type Path3D, type Vec3 } from './path3d';
 import type { SolvedCrossing, SolvedStrand, SolvedWeave } from './solve';
 
@@ -41,6 +47,157 @@ function boundaryDistance(point: OutlinePoint, polygon: OutlinePoint[]): number 
     distance = Math.min(distance, pointSegmentDistance(point, polygon[index], polygon[(index + 1) % polygon.length]));
   }
   return distance;
+}
+
+const MAX_FILL_AXIS_COUNT = 200;
+const MIN_FILL_SPACING_MM = 2;
+
+export function minimumFillSpacingMm(
+  baseWireMm: number,
+  weaveWireMm: number,
+  clearanceMm: number
+): number {
+  return baseWireMm + weaveWireMm + 2 * clearanceMm;
+}
+
+interface OutlineBounds {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
+
+function angleWithinSweep(angle: number, start: number, sweep: number): boolean {
+  const tolerance = 1e-9;
+  const normalize = (value: number): number => ((value % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+  if (sweep >= 0) {
+    const relative = normalize(angle - start);
+    return relative <= sweep + tolerance || Math.abs(relative - sweep) <= tolerance;
+  }
+  const relative = normalize(start - angle);
+  return relative <= -sweep + tolerance || Math.abs(relative + sweep) <= tolerance;
+}
+
+function outlineBounds(outline: ShapeOutline): OutlineBounds {
+  let minX = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  const include = (point: OutlinePoint): void => {
+    if (point.x < minX) minX = point.x;
+    if (point.x > maxX) maxX = point.x;
+    if (point.y < minY) minY = point.y;
+    if (point.y > maxY) maxY = point.y;
+  };
+  for (const segment of outline.segments) {
+    if (segment.kind === 'line') {
+      include(segment.from);
+      include(segment.to);
+      continue;
+    }
+    if (segment.kind === 'poly') {
+      for (const point of segment.points) include(point);
+      continue;
+    }
+    const radius = Math.abs(segment.radiusMm);
+    if (radius <= EPS) {
+      include(segment.center);
+      continue;
+    }
+    const start = segment.startAngleRad;
+    const sweep = segment.sweepAngleRad;
+    include({
+      x: segment.center.x + radius * Math.cos(start),
+      y: segment.center.y + radius * Math.sin(start)
+    });
+    include({
+      x: segment.center.x + radius * Math.cos(start + sweep),
+      y: segment.center.y + radius * Math.sin(start + sweep)
+    });
+    for (const angle of [0, Math.PI / 2, Math.PI, (3 * Math.PI) / 2]) {
+      if (angleWithinSweep(angle, start, sweep)) {
+        include({
+          x: segment.center.x + radius * Math.cos(angle),
+          y: segment.center.y + radius * Math.sin(angle)
+        });
+      }
+    }
+  }
+  return { minX, maxX, minY, maxY };
+}
+
+function outlineHasArcs(outline: ShapeOutline): boolean {
+  return outline.segments.some((segment) => segment.kind === 'arc');
+}
+
+function fillSagittaMm(outline: ShapeOutline): number {
+  return outlineHasArcs(outline) ? OUTLINE_TOLERANCE_MM : 0;
+}
+
+function isConvexPolygon(points: OutlinePoint[]): boolean {
+  const count = points.length;
+  if (count < 3) return false;
+  let sign = 0;
+  for (let index = 0; index < count; index++) {
+    const a = points[index];
+    const b = points[(index + 1) % count];
+    const c = points[(index + 2) % count];
+    const cross = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    if (Math.abs(cross) <= 1e-12) continue;
+    const current = cross > 0 ? 1 : -1;
+    if (sign === 0) sign = current;
+    else if (sign !== current) return false;
+  }
+  return sign !== 0;
+}
+
+interface InscribedRect {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
+
+function largestInscribedRect(
+  bounds: OutlineBounds,
+  polygon: OutlinePoint[],
+  requiredRadiusMm: number,
+  sagittaMm: number
+): InscribedRect {
+  const maxInset = Math.min(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY) / 2;
+  const tolerance = requiredRadiusMm + sagittaMm;
+  const fits = (inset: number): boolean => {
+    const minX = bounds.minX + inset;
+    const maxX = bounds.maxX - inset;
+    const minY = bounds.minY + inset;
+    const maxY = bounds.maxY - inset;
+    return (
+      pointInPolygon({ x: minX, y: minY }, polygon)
+      && pointInPolygon({ x: maxX, y: minY }, polygon)
+      && pointInPolygon({ x: minX, y: maxY }, polygon)
+      && pointInPolygon({ x: maxX, y: maxY }, polygon)
+      && boundaryDistance({ x: minX, y: minY }, polygon) >= tolerance - 1e-9
+      && boundaryDistance({ x: maxX, y: minY }, polygon) >= tolerance - 1e-9
+      && boundaryDistance({ x: minX, y: maxY }, polygon) >= tolerance - 1e-9
+      && boundaryDistance({ x: maxX, y: maxY }, polygon) >= tolerance - 1e-9
+    );
+  };
+  if (!fits(maxInset)) {
+    return { minX: bounds.minX, maxX: bounds.maxX, minY: bounds.minY, maxY: bounds.maxY };
+  }
+  let low = 0;
+  let high = maxInset;
+  for (let iteration = 0; iteration < 60; iteration++) {
+    const mid = (low + high) / 2;
+    if (fits(mid)) high = mid;
+    else low = mid;
+  }
+  return {
+    minX: bounds.minX + high,
+    maxX: bounds.maxX - high,
+    minY: bounds.minY + high,
+    maxY: bounds.maxY - high
+  };
 }
 
 interface PolygonEdge {
@@ -327,7 +484,8 @@ function clearanceTrimmedSegment(
 }
 
 function positions(extentMin: number, extentMax: number, count: number, spacingMm: number): number[] {
-  if (count <= 1) return [(extentMin + extentMax) / 2];
+  if (count <= 0) return [];
+  if (count === 1) return [(extentMin + extentMax) / 2];
   const extent = extentMax - extentMin;
   const offset = (extent - (count - 1) * spacingMm) / 2;
   return Array.from({ length: count }, (_, index) => extentMin + offset + index * spacingMm);
@@ -354,6 +512,14 @@ interface ShapeFillGeometryCounts {
   baseAxis: 'x' | 'y';
   longExtentMm: number;
   shortExtentMm: number;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  rectMinX: number;
+  rectMaxX: number;
+  rectMinY: number;
+  rectMaxY: number;
 }
 
 function deriveShapeFillCounts(
@@ -363,22 +529,80 @@ function deriveShapeFillCounts(
   clearanceMm: number,
   nestStepMm?: number
 ): ShapeFillGeometryCounts {
-  const polygon = sampleOutline(outline).points;
-  const xs = polygon.map((point) => point.x);
-  const ys = polygon.map((point) => point.y);
-  const width = Math.max(...xs) - Math.min(...xs);
-  const height = Math.max(...ys) - Math.min(...ys);
+  if (!Number.isFinite(baseWireMm) || baseWireMm <= 0) {
+    throw new Error('The base wire diameter must be a finite number greater than zero.');
+  }
+  if (!Number.isFinite(weaveWireMm) || weaveWireMm <= 0) {
+    throw new Error('The weaving wire diameter must be a finite number greater than zero.');
+  }
+  if (!Number.isFinite(clearanceMm) || clearanceMm < 0) {
+    throw new Error('The clearance must be a finite number greater than or equal to zero.');
+  }
+  const bounds = outlineBounds(outline);
+  if (
+    !Number.isFinite(bounds.minX)
+    || !Number.isFinite(bounds.maxX)
+    || !Number.isFinite(bounds.minY)
+    || !Number.isFinite(bounds.maxY)
+    || bounds.maxX - bounds.minX <= EPS
+    || bounds.maxY - bounds.minY <= EPS
+  ) {
+    throw new Error('The shape outline is degenerate (zero width or height) and cannot be filled.');
+  }
+  const width = bounds.maxX - bounds.minX;
+  const height = bounds.maxY - bounds.minY;
   const baseAxis: 'x' | 'y' = width >= height ? 'x' : 'y';
-  const longExtentMm = baseAxis === 'x' ? width : height;
-  const shortExtentMm = baseAxis === 'x' ? height : width;
-  const spacingMm = nestStepMm ?? Math.max(baseWireMm + clearanceMm, 2);
+  const sampled = sampleOutline(outline);
+  const polygon = sampled.points;
+  const sagittaMm = fillSagittaMm(outline);
+  const requiredRadiusMm = Math.max(baseWireMm, weaveWireMm) / 2 + sagittaMm;
+  const inscribed = isConvexPolygon(polygon)
+    ? largestInscribedRect(bounds, polygon, requiredRadiusMm, sagittaMm)
+    : bounds;
+  const inscribedWidth = inscribed.maxX - inscribed.minX;
+  const inscribedHeight = inscribed.maxY - inscribed.minY;
+  const longExtentMm = baseAxis === 'x' ? inscribedWidth : inscribedHeight;
+  const shortExtentMm = baseAxis === 'x' ? inscribedHeight : inscribedWidth;
+  const dMin = minimumFillSpacingMm(baseWireMm, weaveWireMm, clearanceMm);
+  let spacingMm: number;
+  if (nestStepMm === undefined) {
+    spacingMm = Math.max(dMin, MIN_FILL_SPACING_MM);
+  } else {
+    if (!Number.isFinite(nestStepMm) || nestStepMm <= 0) {
+      throw new Error('The nest step must be a finite number greater than zero.');
+    }
+    spacingMm = nestStepMm;
+  }
+  const baseCount = Math.floor((shortExtentMm - baseWireMm) / spacingMm) + 1;
+  const passCount = Math.floor((longExtentMm - weaveWireMm) / spacingMm) + 1;
+  if (!Number.isFinite(baseCount) || !Number.isFinite(passCount)) {
+    throw new Error('The fill grid counts are not finite. Check the shape size, wire diameters and nest step.');
+  }
+  if (baseCount > MAX_FILL_AXIS_COUNT || passCount > MAX_FILL_AXIS_COUNT) {
+    throw new Error(
+      `The fill grid is too large: one axis needs ${Math.max(baseCount, passCount)} wires or passes, above the ${MAX_FILL_AXIS_COUNT} per-axis limit. Use a wider nest step or a smaller shape.`
+    );
+  }
+  if (nestStepMm !== undefined && nestStepMm < dMin) {
+    throw new Error(
+      `The weaving wire does not fit between the base wires at this spacing — use a wider spacing or thinner wire (minimum ${dMin.toFixed(2)} mm for ${baseWireMm} mm base, ${weaveWireMm} mm weave and ${clearanceMm} mm clearance).`
+    );
+  }
   return {
-    baseCount: Math.floor((shortExtentMm - baseWireMm) / spacingMm) + 1,
-    passCount: Math.floor((longExtentMm - weaveWireMm) / spacingMm) + 1,
+    baseCount,
+    passCount,
     spacingMm,
     baseAxis,
     longExtentMm,
-    shortExtentMm
+    shortExtentMm,
+    minX: bounds.minX,
+    maxX: bounds.maxX,
+    minY: bounds.minY,
+    maxY: bounds.maxY,
+    rectMinX: inscribed.minX,
+    rectMaxX: inscribed.maxX,
+    rectMinY: inscribed.minY,
+    rectMaxY: inscribed.maxY
   };
 }
 
@@ -405,8 +629,6 @@ export function solveFillShapeWeave(
   const diagnostics: WeaveDiagnostic[] = [];
   const outline = params.outline;
   if (!outline) throw new Error('A filled shape needs an outline');
-  const counts = shapeFillCounts(params);
-  if (!counts) throw new Error('A filled shape needs fill parameters and an outline');
   const geometry = deriveShapeFillCounts(
     outline,
     params.baseWireMm,
@@ -414,19 +636,14 @@ export function solveFillShapeWeave(
     params.clearanceMm,
     params.nestStepMm
   );
-  const polygon = sampleOutline(outline).points;
-  const xs = polygon.map((point) => point.x);
-  const ys = polygon.map((point) => point.y);
-  const minX = Math.min(...xs);
-  const maxX = Math.max(...xs);
-  const minY = Math.min(...ys);
-  const maxY = Math.max(...ys);
+  const sampled = sampleOutline(outline);
+  const polygon = sampled.points;
   const baseAxis = geometry.baseAxis;
   const longExtent = geometry.longExtentMm;
   const shortExtent = geometry.shortExtentMm;
-  const spacing = counts.spacingMm;
-  const baseCount = counts.baseWires;
-  const passCount = counts.weavingPasses;
+  const spacing = geometry.spacingMm;
+  const baseCount = geometry.baseCount;
+  const passCount = geometry.passCount;
   const clearanceOptions: WireClearanceOptions = {
     baseWireMm: params.baseWireMm,
     weaveWireMm: params.weaveWireMm,
@@ -443,12 +660,15 @@ export function solveFillShapeWeave(
     fix: `Base wires are spaced ${spacing.toFixed(2)} mm across the shape.`
   });
 
-  if (baseCount < 2) {
+  if (baseCount < 2 || passCount < 1) {
+    const missingBase = baseCount < 2;
+    const missingPass = passCount < 1;
+    const passWord = passCount === 1 ? 'pass' : 'passes';
     diagnostics.push({
       severity: 'error',
       code: 'shape-fill-too-small',
-      message: `The shape is too small to fill: it fits only ${Math.max(0, baseCount)} base wire${baseCount === 1 ? '' : 's'}. A filled weave needs at least 2 base wires.`,
-      fix: 'Make the shape larger or reduce the base-wire spacing.'
+      message: `The shape is too small to fill: it fits only ${Math.max(0, baseCount)} base wires${missingBase ? ' (at least 2 are needed)' : ''}${missingPass ? ` and ${Math.max(0, passCount)} weaving ${passWord} (at least 1 is needed)` : ''}. A filled weave needs at least 2 base wires and 1 weaving pass.`,
+      fix: 'Make the shape larger or reduce the wire spacing.'
     });
     return {
       technique: 'shape',
@@ -471,15 +691,23 @@ export function solveFillShapeWeave(
   }
 
   const baseAcross = positions(
-    baseAxis === 'x' ? minY : minX,
-    baseAxis === 'x' ? maxY : maxX,
+    baseAxis === 'x'
+      ? geometry.rectMinY + params.baseWireMm / 2
+      : geometry.rectMinX + params.baseWireMm / 2,
+    baseAxis === 'x'
+      ? geometry.rectMaxY - params.baseWireMm / 2
+      : geometry.rectMaxX - params.baseWireMm / 2,
     baseCount,
     spacing
   );
   const baseIntervals = baseAcross.map((across) => interiorIntervals(polygon, baseAxis, across));
   const passAcross = positions(
-    baseAxis === 'x' ? minX : minY,
-    baseAxis === 'x' ? maxX : maxY,
+    baseAxis === 'x'
+      ? geometry.rectMinX + params.weaveWireMm / 2
+      : geometry.rectMinY + params.weaveWireMm / 2,
+    baseAxis === 'x'
+      ? geometry.rectMaxX - params.weaveWireMm / 2
+      : geometry.rectMaxY - params.weaveWireMm / 2,
     passCount,
     spacing
   );
@@ -515,6 +743,7 @@ export function solveFillShapeWeave(
     };
   }
 
+  const clearanceSagittaMm = fillSagittaMm(outline);
   const edges = prepareEdges(polygon);
   const baseSegments: AxisSegment[] = [];
   for (const intervals of baseIntervals) {
@@ -522,7 +751,7 @@ export function solveFillShapeWeave(
       polygon,
       edges,
       intervals[0],
-      params.baseWireMm / 2
+      params.baseWireMm / 2 + clearanceSagittaMm
     );
     if (!segment) {
       diagnostics.push({
@@ -558,7 +787,7 @@ export function solveFillShapeWeave(
       polygon,
       edges,
       intervals[0],
-      params.weaveWireMm / 2
+      params.weaveWireMm / 2 + clearanceSagittaMm
     );
     if (!segment) {
       diagnostics.push({
@@ -603,12 +832,13 @@ export function solveFillShapeWeave(
   });
 
   const crossings: SolvedCrossing[] = [];
+  const gridPoint = (passIndex: number, endIndex: number): OutlinePoint => baseAxis === 'x'
+    ? { x: passAcross[passIndex], y: baseAcross[endIndex] }
+    : { x: baseAcross[endIndex], y: passAcross[passIndex] };
   passSegments.forEach((pass, passIndex) => {
     const contacts: { point: OutlinePoint; zMm: number; endIndex: number }[] = [];
     baseSegments.forEach((base, endIndex) => {
-      const point = baseAxis === 'x'
-        ? { x: pass.start.x, y: base.start.y }
-        : { x: base.start.x, y: pass.start.y };
+      const point = gridPoint(passIndex, endIndex);
       if (!contains(pass, point) || !contains(base, point)) return;
       const state = cellAt(matrix, passIndex, endIndex);
       contacts.push({ point, zMm: state === 'U' ? -h : h, endIndex });
@@ -630,15 +860,19 @@ export function solveFillShapeWeave(
       lengthMm: path.lengthMm,
       path
     });
-    contacts.forEach((contact) => crossings.push({
-      id: `fill_x_${passIndex}_${contact.endIndex}`,
-      pickIndex: passIndex,
-      endIndex: contact.endIndex,
-      xMm: contact.point.x,
-      yMm: contact.point.y,
-      zMm: contact.zMm,
-      warpOver: cellAt(matrix, passIndex, contact.endIndex) === 'U'
-    }));
+    baseSegments.forEach((_base, endIndex) => {
+      const point = gridPoint(passIndex, endIndex);
+      const state = cellAt(matrix, passIndex, endIndex);
+      crossings.push({
+        id: `fill_x_${passIndex}_${endIndex}`,
+        pickIndex: passIndex,
+        endIndex,
+        xMm: point.x,
+        yMm: point.y,
+        zMm: state === 'U' ? -h : h,
+        warpOver: state === 'U'
+      });
+    });
   });
 
   return {
