@@ -190,10 +190,12 @@ function modernWeave(weave: WeaveObject): RenderedWeave {
     zMm: 0,
     warpOver: crossing.over === 'warp'
   }));
-  // A woven shape has stations along its outline: the places where the maker
-  // can switch a weaving wire on or off.
+  // A woven outline has stations along its edge: the places where the maker
+  // can switch a weaving wire on or off. A filled shape is a grid of crossings,
+  // not an outline station strip, so it gets no synthesised stations.
+  const isFill = recipe?.params.layout === 'fill';
   const stations: RenderedWeaveStation[] =
-    recipe?.params.technique === 'shape' && recipe.params.outline
+    !isFill && recipe?.params.technique === 'shape' && recipe.params.outline
       ? shapeStations(recipe.params.outline, recipe.params.pickCount, overrides.stationOff ?? []).map(
           (station) => {
             const localPoint: Vec3 = { x: station.point.x, y: station.point.y, z: 0 };

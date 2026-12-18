@@ -14,8 +14,22 @@ import { dxfFromProject } from '../src/export/dxf';
 import { stlAsciiFromProject } from '../src/export/interchange';
 import { stepBytes } from '../src/export/step';
 import { svgDocumentForProject } from '../src/export/svg';
+import type { ShapeOutline } from '../src/features/weave/engine/geometry/outline';
 
 const AT = '2026-12-15T00:00:00.000Z';
+
+const LEGACY_CIRCLE: ShapeOutline = {
+  segments: [{ kind: 'arc', center: { x: 0, y: 0 }, radiusMm: 20, startAngleRad: 0, sweepAngleRad: Math.PI * 2 }]
+};
+
+const RECTANGLE_40X30: ShapeOutline = {
+  segments: [
+    { kind: 'line', from: { x: -20, y: -15 }, to: { x: 20, y: -15 } },
+    { kind: 'line', from: { x: 20, y: -15 }, to: { x: 20, y: 15 } },
+    { kind: 'line', from: { x: 20, y: 15 }, to: { x: -20, y: 15 } },
+    { kind: 'line', from: { x: -20, y: 15 }, to: { x: -20, y: -15 } }
+  ]
+};
 
 class MemoryStorage {
   private readonly values = new Map<string, string>();
@@ -327,5 +341,122 @@ describe('M1 — A1/A4 embedded weave compatibility', () => {
     const before = useAppStore.getState().doc.commands.length;
     fireEvent.click(screen.getByRole('button', { name: 'Make strand' }));
     expect(useAppStore.getState().doc.commands).toHaveLength(before);
+  });
+});
+
+describe('M1 — legacy weave replay after the fill-mode change', () => {
+  it('replays a legacy weave.convert envelope without layout as the pre-M5 outline', () => {
+    let state = squareDocument();
+    state = dispatch(state, {
+      type: 'weave.convert',
+      projectId: state.project.id,
+      sourceSketchId: 'sk_source',
+      curveIds: ['crv_1', 'crv_2', 'crv_3', 'crv_4'],
+      weaveId: 'wv_legacy_convert',
+      featureId: 'feat_legacy_convert',
+      sketchId: 'wsk_legacy_convert',
+      name: 'Legacy converted',
+      warpCount: 3,
+      weftCount: 3,
+      wireDiameterMm: 0.8,
+      pattern: 'plain',
+      at: '2026-12-16T00:00:00.000Z'
+    });
+    const weave = state.project.objects.wv_legacy_convert;
+    expect(weave.type).toBe('weave');
+    if (weave.type !== 'weave') return;
+    // Pre-M5 convert kept v2 semantics but had no layout key and solved the
+    // outline, not a fill.
+    expect(weave.recipe?.params.shapeSemanticsVersion).toBe(2);
+    expect(weave.recipe?.params.layout).toBeUndefined();
+    expect(weave.recipe?.params.endCount).toBe(3);
+    expect(weave.recipe?.params.pickCount).toBe(3);
+    expect((weave.strands ?? []).filter((strand) => strand.role === 'base')).toHaveLength(3);
+    expect((weave.strands ?? []).filter((strand) => strand.role === 'weft')).toHaveLength(3);
+    expect(Object.keys(weave.crossings ?? {})).toHaveLength(9);
+
+    const loaded = parseDocument(serializeDocument(state));
+    expect(loaded.project).toEqual(state.project);
+    expect(loaded.commands).toEqual(state.commands);
+  });
+
+  it('replays a legacy shape generate envelope without layout as the pre-M5 outline v1', () => {
+    let state = createDocument('Legacy shape replay');
+    state = dispatch(state, {
+      type: 'weave.generate',
+      projectId: state.project.id,
+      version: 2,
+      technique: 'shape',
+      weaveId: 'wv_legacy_shape',
+      featureId: 'feat_legacy_shape',
+      name: 'Legacy shape',
+      widthMm: 40,
+      heightMm: 30,
+      warpCount: 3,
+      weftCount: 12,
+      wireDiameterMm: 1,
+      baseWireMm: 1,
+      weaveWireMm: 0.8,
+      nestStepMm: 2,
+      pattern: 'twill2',
+      outline: LEGACY_CIRCLE,
+      at: '2026-12-16T00:00:00.000Z'
+    });
+    const weave = state.project.objects.wv_legacy_shape;
+    expect(weave.type).toBe('weave');
+    if (weave.type !== 'weave') return;
+    // The pre-M5 generate shape had neither a layout key nor v2 semantics.
+    expect(weave.recipe?.params.layout).toBeUndefined();
+    expect(weave.recipe?.params.shapeSemanticsVersion).toBeUndefined();
+    expect(weave.warpCount).toBe(3);
+    expect(weave.weftCount).toBe(12);
+    expect(weave.recipe?.params.endCount).toBe(3);
+    expect(weave.recipe?.params.pickCount).toBe(12);
+    expect(weave.strands).toHaveLength(15);
+    expect(Object.keys(weave.crossings ?? {})).toHaveLength(36);
+
+    const loaded = parseDocument(serializeDocument(state));
+    expect(loaded.project).toEqual(state.project);
+    expect(loaded.commands).toEqual(state.commands);
+  });
+
+  it('replays a new-format fill command with explicit layout and derived counts', () => {
+    let state = createDocument('New format fill replay');
+    state = dispatch(state, {
+      type: 'weave.generate',
+      projectId: state.project.id,
+      version: 2,
+      technique: 'shape',
+      weaveId: 'wv_new_fill',
+      featureId: 'feat_new_fill',
+      name: 'New fill',
+      widthMm: 40,
+      heightMm: 30,
+      warpCount: 5_000_000,
+      weftCount: 20,
+      wireDiameterMm: 1.2,
+      baseWireMm: 1.2,
+      weaveWireMm: 1.2,
+      nestStepMm: 2,
+      pattern: 'twill2',
+      layout: 'fill',
+      shapeMode: 'threading',
+      outline: RECTANGLE_40X30,
+      at: '2026-12-16T00:00:00.000Z'
+    });
+    const weave = state.project.objects.wv_new_fill;
+    expect(weave.type).toBe('weave');
+    if (weave.type !== 'weave') return;
+    expect(weave.recipe?.params.layout).toBe('fill');
+    expect(weave.recipe?.params.shapeSemanticsVersion).toBe(2);
+    expect(weave.recipe?.params.endCount).toBe(15);
+    expect(weave.recipe?.params.pickCount).toBe(20);
+    expect(weave.warpCount).toBe(15);
+    expect(weave.weftCount).toBe(20);
+    expect(weave.strands).toHaveLength(35);
+
+    const loaded = parseDocument(serializeDocument(state));
+    expect(loaded.project).toEqual(state.project);
+    expect(loaded.commands).toEqual(state.commands);
   });
 });
